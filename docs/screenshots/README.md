@@ -1,6 +1,6 @@
 # Screenshots
 
-Captured from the local fixture edition after the editorial UI redesign.
+Captured from the local fixture edition after the placeholder-media treatment (thin media slots instead of atmospheric blocks).
 
 | File | Screen |
 | --- | --- |
@@ -13,4 +13,4 @@ Captured from the local fixture edition after the editorial UI redesign.
 | `mobile-*.png` | Mobile viewport captures (390×844) |
 | `phase1_walkthrough.webm` | Earlier Phase 1 walkthrough (historical) |
 
-Project-store redesign captures (desktop + mobile folds/full pages + walkthrough) live at `/cursor/stores/self/media/ui-redesign/`.
+Before/after placeholder-treatment captures live at `/cursor/stores/self/media/placeholder-treatment/`.

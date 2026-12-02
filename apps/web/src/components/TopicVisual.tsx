@@ -23,50 +23,67 @@ function topicPair(topics: string[], experience?: string): [string, string] {
     const tint = EXPERIENCE_TINT[experience]!;
     const key = (topics[0] ?? "world").toLowerCase();
     const base = TOPIC_COLORS[key] ?? TOPIC_COLORS.world!;
-    // Blend experience identity into topic atmosphere
     return [tint[0], base[1]];
   }
   const key = (topics[0] ?? "world").toLowerCase();
   return TOPIC_COLORS[key] ?? TOPIC_COLORS.world!;
 }
 
+/**
+ * Reserved media slot for story photography / charts.
+ * Without `src`, renders a minimal topic mark — not a fake photo block —
+ * so hierarchy stays typographic until real media is wired in.
+ */
 export function TopicVisual({
   topics = [],
   publishers = [],
   compact = false,
   experience,
+  src,
+  alt,
 }: {
   topics?: string[];
   publishers?: string[];
   compact?: boolean;
   experience?: string;
+  /** Optional real photography or chart asset. When set, the slot expands. */
+  src?: string;
+  alt?: string;
 }) {
   const [a, b] = topicPair(topics, experience);
   const label = topics[0] ?? "Story";
   const mark = label.slice(0, 1).toUpperCase();
-  const caption = [
-    label,
-    publishers[0] ? `· ${publishers[0]}` : null,
-  ]
+  const caption = [label, publishers[0] ? `· ${publishers[0]}` : null]
     .filter(Boolean)
     .join(" ");
+  const filled = Boolean(src);
+  const sizeClass = compact ? "media-slot--compact" : "media-slot--lead";
 
   return (
-    <div
-      className={`topic-visual animate-fade${compact ? " compact" : ""}`}
+    <figure
+      className={`media-slot ${sizeClass} ${filled ? "is-filled" : "is-empty"} animate-fade`}
       style={
         {
           ["--topic-a" as string]: a,
           ["--topic-b" as string]: b,
         } as React.CSSProperties
       }
-      role="img"
-      aria-label={`Visual mark for ${label}`}
+      data-media={filled ? "image" : "placeholder"}
+      aria-hidden={filled ? undefined : true}
     >
-      <span className="topic-mark" aria-hidden="true">
-        {mark}
-      </span>
-      <span className="topic-caption">{caption}</span>
-    </div>
+      {filled ? (
+        <img
+          className="media-slot-image"
+          src={src}
+          alt={alt || `Illustration for ${label}`}
+        />
+      ) : (
+        <div className="media-slot-fallback">
+          <span className="media-slot-accent" />
+          <span className="media-slot-mark">{mark}</span>
+          <span className="media-slot-caption">{caption}</span>
+        </div>
+      )}
+    </figure>
   );
 }

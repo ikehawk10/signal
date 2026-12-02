@@ -14,6 +14,8 @@ export function StoryCard({
   publishers = [],
   variant = "standard",
   experience,
+  mediaSrc,
+  mediaAlt,
 }: {
   clusterId: string;
   title: string;
@@ -25,9 +27,13 @@ export function StoryCard({
   publishers?: string[];
   variant?: "lead" | "standard" | "compact";
   experience?: string;
+  /** Optional real media for the reserved slot (photography / chart). */
+  mediaSrc?: string;
+  mediaAlt?: string;
 }) {
   const isLead = variant === "lead";
   const isCompact = variant === "compact";
+  const hasMedia = Boolean(mediaSrc);
 
   const meta = (
     <div className="story-meta-row">
@@ -124,25 +130,42 @@ export function StoryCard({
 
   if (isLead) {
     return (
-      <article className="story-lead animate-rise">
+      <article className={`story-lead animate-rise${hasMedia ? " has-media" : ""}`}>
         <div className="story-copy">
           {meta}
+          {!hasMedia ? (
+            <TopicVisual
+              topics={topics}
+              publishers={publishers}
+              experience={experience}
+            />
+          ) : null}
           {body}
         </div>
-        <TopicVisual topics={topics} publishers={publishers} experience={experience} />
+        {hasMedia ? (
+          <TopicVisual
+            topics={topics}
+            publishers={publishers}
+            experience={experience}
+            src={mediaSrc}
+            alt={mediaAlt}
+          />
+        ) : null}
       </article>
     );
   }
 
   return (
-    <article className={`story-supporting animate-rise`}>
+    <article className="story-supporting animate-rise">
       {isCompact ? (
-        <div className="story-compact-layout">
+        <div className={`story-compact-layout${hasMedia ? " has-media" : ""}`}>
           <TopicVisual
             topics={topics}
             publishers={publishers}
             compact
             experience={experience}
+            src={mediaSrc}
+            alt={mediaAlt}
           />
           <div>
             {meta}
