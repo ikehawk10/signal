@@ -20,6 +20,15 @@
 - Human-scored faithfulness calibration on a large golden set (heuristics + structural gates only)
 - GDELT / paid aggregator adapters (interfaces ready via feed `kind`)
 - Conversational exploration, audio/voice (explicitly out)
+- Public deploy (blocked): pipeline API must stay token-gated / not exposed
+
+## Review follow-ups (addressed)
+
+- LLM prompt wrapping now allowlists legitimate source URLs for citation grounding
+- Insufficient-evidence publisher leans (e.g. Al Jazeera) stay `unknown`
+- `POST /api/pipeline` refuses production without `SIGNAL_PIPELINE_TOKEN`
+- Following rebuilds no longer invent “material update” from a synthetic baseline
+- Preferences `depth` influences analyze verbosity
 
 ## Agent delegation notes
 

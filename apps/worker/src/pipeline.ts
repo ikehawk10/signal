@@ -136,10 +136,19 @@ async function rebuildClusters(db: Awaited<ReturnType<typeof getDb>>) {
     .orderBy(desc(schema.rawArticles.publishedAt));
 
   // Clear prior cluster membership for idempotent rebuild (demo-scale).
-  // Order respects FKs: edition items → editions → narrative events → analyses → membership → clusters.
+  // Order respects FKs: edition items → editions → detach narrative events → analyses → membership → clusters.
+  // Detach (null cluster_id) instead of deleting so Following history survives and rebuilds stay idempotent.
   await db.delete(schema.editionItems);
   await db.delete(schema.editions);
-  await db.delete(schema.narrativeEvents);
+  const linkedEvents = await db.select().from(schema.narrativeEvents);
+  for (const event of linkedEvents) {
+    if (event.clusterId) {
+      await db
+        .update(schema.narrativeEvents)
+        .set({ clusterId: null })
+        .where(eq(schema.narrativeEvents.id, event.id));
+    }
+  }
   await db.delete(schema.clusterArticles);
   await db.delete(schema.storyAnalyses);
   await db.delete(schema.storyClusters);
@@ -219,6 +228,7 @@ async function rebuildClusters(db: Awaited<ReturnType<typeof getDb>>) {
 async function analyzeClusters(
   db: Awaited<ReturnType<typeof getDb>>,
   clusterIds: string[],
+  depth: "short" | "standard" = "standard",
 ) {
   const modelInfos = new Set<string>();
   for (const clusterId of clusterIds) {
@@ -243,6 +253,7 @@ async function analyzeClusters(
     const result = await analyzeStory({
       clusterTitle: cluster.canonicalTitle,
       topics: (cluster.primaryTopics as string[]) ?? [],
+      depth,
       sources: articles.map((a) => ({
         articleId: a.id,
         url: a.url,
@@ -272,6 +283,7 @@ async function buildEdition(
   warnings: string[],
   modelInfo: string,
   isFixture: boolean,
+  liveInserted = 0,
 ) {
   const clusters = await db.select().from(schema.storyClusters);
   const analyses = await db.select().from(schema.storyAnalyses);
@@ -366,12 +378,6 @@ async function buildEdition(
   await db.delete(schema.notifications).where(eq(schema.notifications.userId, userId));
 
   for (const narrative of narratives) {
-    // Re-seed a baseline "previously reported" note so history is visible before updates.
-    await db.insert(schema.narrativeEvents).values({
-      narrativeId: narrative.id,
-      kind: "previously_reported",
-      summary: `Baseline history for “${narrative.title}” retained across edition rebuilds.`,
-    });
     const topics = (narrative.topics as string[]).map((t) => t.toLowerCase());
     const titleTokens = narrative.title
       .toLowerCase()
@@ -402,9 +408,21 @@ async function buildEdition(
         .select()
         .from(schema.narrativeEvents)
         .where(eq(schema.narrativeEvents.narrativeId, narrative.id));
-      const kind = prior.some((p) => p.kind === "previously_reported")
-        ? "material_update"
-        : "previously_reported";
+      const alreadyLinked = prior.some(
+        (p) =>
+          p.summary.includes(match.canonicalTitle) ||
+          (p.clusterId != null && p.clusterId === match.id),
+      );
+      // Idempotent rebuilds stay "previously reported". Material updates only when
+      // live ingest actually added articles and this title is newly linked.
+      const kind =
+        !isFixture && liveInserted > 0 && !alreadyLinked
+          ? "material_update"
+          : "previously_reported";
+      if (alreadyLinked && kind === "previously_reported") {
+        // Skip duplicate history rows on rebuild.
+        continue;
+      }
       await db.insert(schema.narrativeEvents).values({
         narrativeId: narrative.id,
         clusterId: match.id,
@@ -471,7 +489,7 @@ async function main() {
 
   const clusterIds = await rebuildClusters(db);
   console.log(`Built ${clusterIds.length} clusters.`);
-  const models = await analyzeClusters(db, clusterIds);
+  const models = await analyzeClusters(db, clusterIds, prefs.depth);
   const modelInfo = models.join(",") || "heuristic-v1";
   const edition = await buildEdition(
     db,
@@ -480,6 +498,7 @@ async function main() {
     warnings,
     modelInfo,
     fixtureOnly || liveInserted === 0,
+    liveInserted,
   );
 
   console.log(

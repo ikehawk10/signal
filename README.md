@@ -27,6 +27,8 @@ Or one shot: `pnpm setup && pnpm dev`.
 
 **Note:** Phase 1 uses embedded PGlite (Postgres-compatible). Prefer regenerating editions via **Preferences → Regenerate** (or `POST /api/pipeline`) while the web server is running. If you run `pnpm pipeline` in another process, the UI reopens the DB via a refresh stamp; if anything looks stale, restart `pnpm dev`.
 
+**Pipeline API guard:** `POST /api/pipeline` is for local single-user use. In `NODE_ENV=development` it is open; in production it **requires** `SIGNAL_PIPELINE_TOKEN` and header `x-signal-pipeline-token`. Do not publicly deploy this endpoint ungated.
+
 ### Optional live RSS
 
 ```bash

@@ -53,10 +53,8 @@ const DOCUMENTED_LEANS: Record<
     lean: "center_right",
     evidence: ["WSJ opinion historically center-right; news separate."],
   },
-  "al jazeera": {
-    lean: "center",
-    evidence: ["International coverage; lean marked unknown/center pending stronger docs."],
-  },
+  // Al Jazeera intentionally omitted: evidence is insufficient for a confident
+  // documented lean — lookupSourceLean returns explicit unknown.
 };
 
 export function lookupSourceLean(publisher: string): SourceLeanIndicator {
