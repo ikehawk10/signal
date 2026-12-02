@@ -1,0 +1,21 @@
+{
+  "name": "@signal/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pipeline": "tsx src/pipeline.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@signal/db": "workspace:*",
+    "@signal/domain": "workspace:*",
+    "@signal/llm": "workspace:*",
+    "@signal/news": "workspace:*",
+    "drizzle-orm": "^0.44.1"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
+  }
+}

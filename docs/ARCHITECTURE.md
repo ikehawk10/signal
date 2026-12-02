@@ -1,6 +1,8 @@
 # Architecture — Signal
 
-> Proposal for review. Distinguishes **CONFIRMED** preferences, **ASSUMPTIONS**, and **RECOMMENDATIONS**. Costs and provider terms change; re-verify before purchasing.
+> Phase 1 implemented. Distinguishes **CONFIRMED** preferences, **ASSUMPTIONS**, and **RECOMMENDATIONS**. Costs and provider terms change; re-verify before purchasing.
+
+**Phase 1 runtime note:** the modular monolith lives under `apps/*` and `packages/*`. Local DB is embedded **PGlite** (Postgres-compatible Drizzle schema) for zero-config demos; `DATABASE_URL` Postgres cutover remains the production path.
 
 ---
 

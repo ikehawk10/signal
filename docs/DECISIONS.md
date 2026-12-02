@@ -145,7 +145,11 @@ Format inspired by lightweight ADRs without the ceremony.
 
 | ID | Date | Decision | Decided by |
 | --- | --- | --- | --- |
-| — | — | — | — |
+| D1 | 2026-12-02 | **(A) Single-user first** — Phase 1 product brief supersedes open debate | Isaac (Phase 1 brief) |
+| D2 | 2026-12-02 | **(A) RSS / permitted feeds first** (+ labeled fixtures); avoid NewsAPI floor | Isaac (Phase 1 brief) |
+| D3 | 2026-12-02 | **Bias/framing indicators required**; claim-level labels with unknown/evidence; lean ≠ reliability | Isaac (Phase 1 brief) |
+| D4 | 2026-12-02 | Adapter + OpenAI optional default; heuristic fallback when no key | Phase 1 implementation |
+| D5 | 2026-12-02 | Local PGlite for zero-config; Postgres schema retained for cutover | Phase 1 implementation |
 
 ---
 

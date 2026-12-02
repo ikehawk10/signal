@@ -1,0 +1,16 @@
+node_modules
+.pnpm-store
+dist
+.next
+.turbo
+*.log
+.env
+.env.local
+.data
+.data/**
+!.data/.gitkeep
+coverage
+.DS_Store
+*.tsbuildinfo
+playwright-report
+test-results

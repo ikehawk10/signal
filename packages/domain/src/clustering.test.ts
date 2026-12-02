@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import {
+  canonicalizeUrl,
+  clusterArticles,
+  contentHash,
+  titleSimilarity,
+} from "./clustering.js";
+
+describe("clustering", () => {
+  it("canonicalizes urls and strips tracking", () => {
+    expect(
+      canonicalizeUrl("https://Example.com/Path/?utm_source=x&id=1#frag"),
+    ).toBe("https://example.com/Path?id=1");
+  });
+
+  it("scores similar titles highly", () => {
+    const s = titleSimilarity(
+      "Senate advances climate funding bill after late debate",
+      "Senate advances climate funding measure following debate",
+    );
+    expect(s).toBeGreaterThan(0.34);
+  });
+
+  it("merges duplicates by URL and similar titles", () => {
+    const clusters = clusterArticles([
+      {
+        id: "1",
+        title: "Central bank holds rates steady amid inflation cooling",
+        url: "https://news.example/a?utm_campaign=1",
+        publisher: "Reuters",
+      },
+      {
+        id: "2",
+        title: "Central bank holds rates steady as inflation cools",
+        url: "https://other.example/b",
+        publisher: "AP",
+      },
+      {
+        id: "3",
+        title: "Local museum opens new wing for modern sculpture",
+        url: "https://arts.example/c",
+        publisher: "Guardian",
+      },
+      {
+        id: "4",
+        title: "Central bank holds rates steady amid inflation cooling",
+        url: "https://news.example/a",
+        publisher: "Reuters",
+      },
+    ]);
+    expect(clusters.length).toBe(2);
+    const rates = clusters.find((c) =>
+      c.canonicalTitle.toLowerCase().includes("central bank"),
+    );
+    expect(rates?.articleIds.sort()).toEqual(["1", "2", "4"]);
+  });
+
+  it("hashes content deterministically", () => {
+    expect(contentHash(["a", "b"])).toBe(contentHash(["a", "b"]));
+    expect(contentHash(["a", "b"])).not.toBe(contentHash(["a", "c"]));
+  });
+});

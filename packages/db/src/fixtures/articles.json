@@ -1,0 +1,138 @@
+[
+  {
+    "externalId": "fix-1",
+    "url": "https://www.reuters.com/fixture/central-banks-hold-rates",
+    "title": "Major central banks hold interest rates steady as inflation cools",
+    "snippet": "Officials signaled patience after fresh data showed consumer prices easing for a third consecutive month, while warning services inflation remains sticky.",
+    "publisher": "Reuters",
+    "publishedAt": "2026-12-01T14:00:00.000Z",
+    "topics": ["business", "world"],
+    "globalImportance": 0.82,
+    "discoveryScore": 0.2,
+    "clusterKey": "central-banks-rates"
+  },
+  {
+    "externalId": "fix-1b",
+    "url": "https://apnews.com/fixture/central-banks-hold",
+    "title": "Central banks keep rates unchanged amid cooling inflation",
+    "snippet": "The Associated Press reports policymakers left benchmarks unchanged and emphasized data dependence rather than a preset cutting path.",
+    "publisher": "Associated Press",
+    "publishedAt": "2026-12-01T15:30:00.000Z",
+    "topics": ["business"],
+    "globalImportance": 0.8,
+    "discoveryScore": 0.2,
+    "clusterKey": "central-banks-rates"
+  },
+  {
+    "externalId": "fix-2",
+    "url": "https://www.bbc.com/fixture/security-council-border",
+    "title": "UN Security Council meets over escalating border conflict",
+    "snippet": "Diplomats convened an emergency session after artillery exchanges intensified overnight. Humanitarian agencies warned of displacement near the frontier.",
+    "publisher": "BBC News",
+    "publishedAt": "2026-12-02T08:00:00.000Z",
+    "topics": ["security", "world"],
+    "globalImportance": 0.95,
+    "discoveryScore": 0.15,
+    "clusterKey": "border-conflict"
+  },
+  {
+    "externalId": "fix-2b",
+    "url": "https://www.aljazeera.com/fixture/border-talks",
+    "title": "Border conflict draws urgent diplomacy as civilian areas hit",
+    "snippet": "Regional mediators proposed a temporary corridor for civilians while both sides traded blame for the overnight strikes.",
+    "publisher": "Al Jazeera",
+    "publishedAt": "2026-12-02T09:15:00.000Z",
+    "topics": ["security", "world"],
+    "globalImportance": 0.93,
+    "discoveryScore": 0.15,
+    "clusterKey": "border-conflict"
+  },
+  {
+    "externalId": "fix-3",
+    "url": "https://www.theguardian.com/fixture/chip-fabs",
+    "title": "Chipmakers race to expand AI fabrication capacity",
+    "snippet": "Leading foundries outlined multi-year investment plans for advanced packaging and power delivery as demand for training clusters outpaces supply.",
+    "publisher": "The Guardian",
+    "publishedAt": "2026-12-01T18:00:00.000Z",
+    "topics": ["technology", "business"],
+    "globalImportance": 0.7,
+    "discoveryScore": 0.35
+  },
+  {
+    "externalId": "fix-4",
+    "url": "https://www.npr.org/fixture/climate-adaptation-fund",
+    "title": "Climate adaptation fund clears procedural hurdle ahead of summit",
+    "snippet": "Negotiators agreed on a monitoring framework for disbursements, though contributors still disagree on total capitalization targets.",
+    "publisher": "NPR",
+    "publishedAt": "2026-12-01T12:00:00.000Z",
+    "topics": ["climate", "world"],
+    "globalImportance": 0.68,
+    "discoveryScore": 0.45
+  },
+  {
+    "externalId": "fix-5",
+    "url": "https://www.wsj.com/fixture/hospital-cyber",
+    "title": "Hospital networks tighten cyber defenses after coordinated probes",
+    "snippet": "Security teams reported scanning activity against clinical systems; officials said no confirmed patient-data exfiltration has been verified.",
+    "publisher": "Wall Street Journal",
+    "publishedAt": "2026-12-02T11:00:00.000Z",
+    "topics": ["health", "technology", "security"],
+    "globalImportance": 0.72,
+    "discoveryScore": 0.4
+  },
+  {
+    "externalId": "fix-6",
+    "url": "https://www.reuters.com/fixture/vaccine-trial",
+    "title": "Late-stage vaccine trial reports durable immune response",
+    "snippet": "Researchers said antibody levels remained elevated at six months in a randomized study, cautioning that real-world effectiveness still needs confirmation.",
+    "publisher": "Reuters",
+    "publishedAt": "2026-12-01T16:45:00.000Z",
+    "topics": ["health", "science"],
+    "globalImportance": 0.66,
+    "discoveryScore": 0.5
+  },
+  {
+    "externalId": "fix-7",
+    "url": "https://www.bbc.com/fixture/manuscript-archive",
+    "title": "Quiet restoration brings rare manuscripts online for public study",
+    "snippet": "Conservators finished digitizing a regional archive of scientific notebooks, making high-resolution scans freely available to teachers and researchers.",
+    "publisher": "BBC News",
+    "publishedAt": "2026-11-30T10:00:00.000Z",
+    "topics": ["culture", "science"],
+    "globalImportance": 0.35,
+    "discoveryScore": 0.92
+  },
+  {
+    "externalId": "fix-8",
+    "url": "https://www.theguardian.com/fixture/reef-recovery",
+    "title": "Community-led reef restoration shows measurable coral recovery",
+    "snippet": "A multi-year project reported higher live-coral cover on trial plots compared with controls, while scientists stressed results are local and not a global fix.",
+    "publisher": "The Guardian",
+    "publishedAt": "2026-11-29T09:00:00.000Z",
+    "topics": ["climate", "science"],
+    "globalImportance": 0.42,
+    "discoveryScore": 0.88
+  },
+  {
+    "externalId": "fix-9",
+    "url": "https://apnews.com/fixture/trade-talks",
+    "title": "Trade negotiators narrow differences on digital customs rules",
+    "snippet": "Draft text on data documentation for cross-border shipments moved forward, though agricultural tariff disputes remain unresolved.",
+    "publisher": "Associated Press",
+    "publishedAt": "2026-12-02T07:20:00.000Z",
+    "topics": ["business", "world"],
+    "globalImportance": 0.58,
+    "discoveryScore": 0.3
+  },
+  {
+    "externalId": "fix-10",
+    "url": "https://www.npr.org/fixture/urban-heat",
+    "title": "Cities test reflective pavement to blunt extreme heat",
+    "snippet": "Pilot neighborhoods recorded lower surface temperatures during heat waves; researchers are measuring effects on nighttime warmth and runoff.",
+    "publisher": "NPR",
+    "publishedAt": "2026-11-28T13:00:00.000Z",
+    "topics": ["climate", "local"],
+    "globalImportance": 0.4,
+    "discoveryScore": 0.85
+  }
+]
