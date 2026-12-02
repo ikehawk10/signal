@@ -1,5 +1,7 @@
+import { DevPanel } from "@/components/DevPanel";
 import { EditionBanner } from "@/components/EditionBanner";
 import { SiteHeader } from "@/components/SiteHeader";
+import { EmptyState } from "@/components/StatusBlock";
 import { StoryCard } from "@/components/StoryCard";
 import { getEditionItems, getNotifications } from "@/lib/data";
 
@@ -13,45 +15,65 @@ export default async function DiscoveryPage() {
   const unread = notifications.filter((n) => !n.read).length;
 
   return (
-    <main>
-      <SiteHeader current="/discovery" unread={unread} />
-      <div className="container" style={{ paddingBottom: "4rem" }}>
+    <main className="experience-shell" data-experience="discovery">
+      <SiteHeader current="/discovery" unread={unread} experience="discovery" />
+      <div className="container" style={{ paddingBottom: "3.5rem" }}>
         <EditionBanner
           title="The Discovery"
           subtitle="One or two overlooked, interesting, or constructive stories outside your usual beat — curiosity without clickbait."
           date={edition?.editionDate}
           isFixture={edition?.isFixture}
+          experience="discovery"
         />
+
         {!items.length ? (
-          <p style={{ padding: "1rem 0" }}>No discovery picks in the latest edition.</p>
+          <EmptyState title="No discovery picks">
+            <p>No overlooked stories in the latest edition.</p>
+          </EmptyState>
         ) : (
-          items.map((item) => (
-            <div key={item.id}>
-              <hr className="rule" />
-              <StoryCard
-                clusterId={item.clusterId}
-                title={item.cluster.canonicalTitle}
-                analysis={item.analysis}
-                experienceNote="Outside usual interests"
-                isFixture={item.articles.some((a) => a.isFixture) || edition?.isFixture}
-              />
-              {item.analysis.discoveryAngle ? (
-                <div className="panel" style={{ padding: "1rem", marginBottom: "0.75rem" }}>
-                  <p>
-                    <strong>Why it may be overlooked.</strong>{" "}
-                    {item.analysis.discoveryAngle.whyOverlooked}
-                  </p>
-                  <p>
-                    <strong>Curiosity, not bait.</strong>{" "}
-                    {item.analysis.discoveryAngle.curiosityHook}
-                  </p>
-                  {item.analysis.discoveryAngle.positiveOrConstructive ? (
-                    <span className="badge accent">Constructive / positive angle</span>
+          <>
+            <div className="story-list">
+              {items.map((item, index) => (
+                <div key={item.id}>
+                  <StoryCard
+                    clusterId={item.clusterId}
+                    title={item.cluster.canonicalTitle}
+                    analysis={item.analysis}
+                    experienceNote="Outside usual interests"
+                    isFixture={
+                      item.articles.some((a) => a.isFixture) || edition?.isFixture
+                    }
+                    topics={item.cluster.primaryTopics as string[]}
+                    publishers={item.articles.map((a) => a.publisher)}
+                    variant={index === 0 ? "lead" : "standard"}
+                    experience="discovery"
+                  />
+                  {item.analysis.discoveryAngle ? (
+                    <aside className="discovery-aside animate-rise">
+                      <p style={{ marginTop: 0 }}>
+                        <strong>Why it may be overlooked.</strong>{" "}
+                        {item.analysis.discoveryAngle.whyOverlooked}
+                      </p>
+                      <p>
+                        <strong>Curiosity, not bait.</strong>{" "}
+                        {item.analysis.discoveryAngle.curiosityHook}
+                      </p>
+                      {item.analysis.discoveryAngle.positiveOrConstructive ? (
+                        <span className="badge accent">Constructive / positive angle</span>
+                      ) : null}
+                    </aside>
                   ) : null}
                 </div>
-              ) : null}
+              ))}
             </div>
-          ))
+
+            <DevPanel
+              modelInfo={edition?.modelInfo}
+              isFixture={edition?.isFixture}
+              warnings={(edition?.warningsJson as string[]) ?? []}
+              analysisModes={items.map((i) => i.analysis.analysisMode)}
+            />
+          </>
         )}
       </div>
     </main>

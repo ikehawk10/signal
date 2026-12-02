@@ -1,15 +1,16 @@
-# Phase 1 screenshots
+# Screenshots
 
-Captured from the local fixture edition.
+Captured from the local fixture edition after the editorial UI redesign.
 
 | File | Screen |
 | --- | --- |
-| `briefing.png` | The Briefing (finite edition + end) |
-| `horizon.png` | The Horizon |
-| `following.png` | Following narratives + history |
-| `discovery.png` | The Discovery |
-| `preferences.png` | Preferences |
-| `story-detail.png` | Story cluster with citations/sources |
-| `phase1_walkthrough.webm` | Short navigation walkthrough |
+| `briefing.png` | The Briefing — lead + supporting hierarchy |
+| `horizon.png` | The Horizon — longer-view layers |
+| `following.png` | Following — narrative timeline |
+| `discovery.png` | The Discovery — curiosity without clickbait |
+| `preferences.png` | Preferences + pipeline controls |
+| `story-detail.png` | Story cluster with progressive disclosure |
+| `mobile-*.png` | Mobile viewport captures (390×844) |
+| `phase1_walkthrough.webm` | Earlier Phase 1 walkthrough (historical) |
 
-Project-store copies also live at `/cursor/stores/self/media/phase-1/` (same filenames).
+Project-store redesign captures (desktop + mobile folds/full pages + walkthrough) live at `/cursor/stores/self/media/ui-redesign/`.

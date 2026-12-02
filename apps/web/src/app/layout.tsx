@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
-import { Source_Sans_3, Source_Serif_4, IBM_Plex_Mono } from "next/font/google";
+import { DM_Sans, Newsreader, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
 
-const sans = Source_Sans_3({
+const sans = DM_Sans({
   subsets: ["latin"],
   variable: "--font-sans",
   display: "swap",
 });
 
-const serif = Source_Serif_4({
+const serif = Newsreader({
   subsets: ["latin"],
   variable: "--font-serif",
   display: "swap",
@@ -33,8 +33,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body
         style={
           {
-            ["--sans" as string]: "var(--font-sans), 'Source Sans 3', sans-serif",
-            ["--serif" as string]: "var(--font-serif), 'Source Serif 4', serif",
+            ["--sans" as string]: "var(--font-sans), 'DM Sans', sans-serif",
+            ["--serif" as string]: "var(--font-serif), 'Newsreader', serif",
             ["--mono" as string]: "var(--font-mono), 'IBM Plex Mono', monospace",
           } as React.CSSProperties
         }
