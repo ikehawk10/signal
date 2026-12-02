@@ -25,7 +25,7 @@
   --exp-discovery: #6b5a3e;
   --exp-preferences: #4a5560;
 
-  /* Topic atmospheres for visual fallbacks */
+  /* Topic accent tints for media-slot marks (not decorative photo blocks) */
   --topic-world: #2a4558;
   --topic-politics: #3a4554;
   --topic-business: #1f4a52;
@@ -329,9 +329,16 @@ main {
 /* ——— Story compositions ——— */
 .story-lead {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-  gap: 1.75rem 2rem;
+  grid-template-columns: 1fr;
+  gap: 0.85rem;
   padding: 1.75rem 0 1.5rem;
+  align-items: start;
+}
+
+/* Side media only when real photography / charts are present */
+.story-lead.has-media {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+  gap: 1.75rem 2rem;
   align-items: stretch;
 }
 
@@ -353,7 +360,13 @@ main {
 
 .story-compact-layout {
   display: grid;
-  grid-template-columns: 112px minmax(0, 1fr);
+  grid-template-columns: 0.2rem minmax(0, 1fr);
+  gap: 0.85rem;
+  align-items: stretch;
+}
+
+.story-compact-layout.has-media {
+  grid-template-columns: 96px minmax(0, 1fr);
   gap: 0.95rem;
   align-items: start;
 }
@@ -396,71 +409,119 @@ main {
   font-weight: 560;
 }
 
-/* ——— Topic visual ——— */
-.topic-visual {
+/* ——— Media slots (photos/charts later; minimal placeholders now) ——— */
+.media-slot {
+  margin: 0;
   position: relative;
   overflow: hidden;
-  min-height: 220px;
-  border-radius: 0;
-  color: white;
+  min-width: 0;
+}
+
+.media-slot-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.media-slot-fallback {
   display: flex;
-  align-items: flex-end;
-  padding: 1.1rem 1.15rem;
-  isolation: isolate;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
 }
 
-.topic-visual::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(120% 90% at 12% 18%, rgba(255, 255, 255, 0.18), transparent 55%),
-    linear-gradient(155deg, var(--topic-a, #2a4558) 0%, var(--topic-b, #1a2834) 58%, #0e141b 100%);
-  z-index: -2;
+.media-slot-accent {
+  flex: 0 0 auto;
+  width: 1.65rem;
+  height: 2px;
+  background: var(--topic-a, var(--accent));
 }
 
-.topic-visual::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  opacity: 0.22;
-  background:
-    repeating-linear-gradient(
-      -18deg,
-      transparent 0 10px,
-      rgba(255, 255, 255, 0.035) 10px 11px
-    );
-  z-index: -1;
-}
-
-.topic-visual .topic-mark {
+.media-slot-mark {
   font-family: var(--serif);
-  font-size: clamp(4rem, 8vw, 6.5rem);
-  line-height: 0.85;
-  opacity: 0.22;
-  position: absolute;
-  right: 0.6rem;
-  top: 0.4rem;
-  letter-spacing: -0.04em;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--topic-a, var(--accent));
+  letter-spacing: -0.02em;
   user-select: none;
-  pointer-events: none;
 }
 
-.topic-visual .topic-caption {
-  font-size: 0.78rem;
-  letter-spacing: 0.12em;
+.media-slot-caption {
+  font-size: 0.72rem;
+  letter-spacing: 0.11em;
   text-transform: uppercase;
-  opacity: 0.88;
+  color: var(--ink-muted);
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
-.topic-visual.compact {
-  min-height: 112px;
-  padding: 0.75rem 0.85rem;
+/* Lead empty: thin typographic strip — not a fake photo */
+.media-slot--lead.is-empty {
+  padding: 0.55rem 0 0.15rem;
+  border: none;
+  background: transparent;
+  color: inherit;
+  min-height: 0;
 }
 
-.topic-visual.compact .topic-mark {
-  font-size: 3.2rem;
+.media-slot--lead.is-empty .media-slot-fallback {
+  width: 100%;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+/* Lead filled: reserved editorial media plane */
+.media-slot--lead.is-filled {
+  min-height: 0;
+  aspect-ratio: 4 / 3;
+  background: color-mix(in srgb, var(--topic-a, var(--accent)) 12%, var(--surface-tint));
+}
+
+.story-lead.has-media .media-slot--lead.is-filled {
+  height: 100%;
+  min-height: 14rem;
+  aspect-ratio: auto;
+}
+
+/* Compact empty: vertical accent rail only */
+.media-slot--compact.is-empty {
+  align-self: stretch;
+  min-height: 2.75rem;
+  width: 0.2rem;
+  padding: 0;
+  background: transparent;
+}
+
+.media-slot--compact.is-empty .media-slot-fallback {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 2.75rem;
+}
+
+.media-slot--compact.is-empty .media-slot-accent {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 2.75rem;
+  background: color-mix(in srgb, var(--topic-a, var(--accent)) 72%, var(--rule));
+}
+
+.media-slot--compact.is-empty .media-slot-mark,
+.media-slot--compact.is-empty .media-slot-caption {
+  display: none;
+}
+
+/* Compact filled: small thumbnail ready for photography */
+.media-slot--compact.is-filled {
+  width: 96px;
+  aspect-ratio: 1;
+  background: color-mix(in srgb, var(--topic-a, var(--accent)) 12%, var(--surface-tint));
 }
 
 /* ——— Media intelligence ——— */
@@ -671,10 +732,21 @@ main {
 
 /* ——— Story detail ——— */
 .story-detail-hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(160px, 0.55fr);
-  gap: 1.25rem;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  align-items: stretch;
+  max-width: 42rem;
+}
+
+.story-detail-hero .media-slot--lead.is-empty {
+  padding-top: 0.15rem;
+}
+
+.story-detail-hero.has-media .media-slot--lead.is-filled {
+  aspect-ratio: 16 / 9;
+  min-height: 0;
+  max-width: 42rem;
 }
 
 .story-detail-header {
@@ -868,13 +940,16 @@ main {
 }
 
 @media (max-width: 860px) {
-  .story-lead {
+  .story-lead,
+  .story-lead.has-media {
     grid-template-columns: 1fr;
-    gap: 1rem;
+    gap: 0.85rem;
   }
 
-  .topic-visual {
-    min-height: 160px;
+  .story-lead.has-media .media-slot--lead.is-filled {
+    aspect-ratio: 16 / 9;
+    min-height: 0;
+    height: auto;
   }
 
   .story-grid {
@@ -882,12 +957,16 @@ main {
     gap: 0;
   }
 
-  .story-detail-hero {
-    grid-template-columns: 1fr !important;
+  .story-compact-layout {
+    grid-template-columns: 0.2rem minmax(0, 1fr);
   }
 
-  .story-compact-layout {
-    grid-template-columns: 1fr;
+  .story-compact-layout.has-media {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+
+  .media-slot--compact.is-filled {
+    width: 72px;
   }
 }
 

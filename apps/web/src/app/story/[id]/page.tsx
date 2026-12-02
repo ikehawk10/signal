@@ -36,23 +36,20 @@ export default async function StoryPage({
           <h1 className="brand">{cluster.canonicalTitle}</h1>
 
           <div className="story-detail-hero">
-            <div>
-              <div className="story-meta-row">
-                {topics.map((t) => (
-                  <span className="badge" key={t}>
-                    {t}
-                  </span>
-                ))}
-                {isFixture ? <span className="badge fixture">Fixture data</span> : null}
-              </div>
-              {analysis ? <MediaIndicators analysis={analysis} /> : null}
+            <div className="story-meta-row">
+              {topics.map((t) => (
+                <span className="badge" key={t}>
+                  {t}
+                </span>
+              ))}
+              {isFixture ? <span className="badge fixture">Fixture data</span> : null}
             </div>
             <TopicVisual
               topics={topics}
               publishers={articles.map((a) => a.publisher)}
-              compact
               experience="briefing"
             />
+            {analysis ? <MediaIndicators analysis={analysis} /> : null}
           </div>
         </header>
 
