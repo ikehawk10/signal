@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { DevPanel } from "@/components/DevPanel";
 import { EditionBanner } from "@/components/EditionBanner";
 import { SiteHeader } from "@/components/SiteHeader";
+import { EmptyState } from "@/components/StatusBlock";
 import { StoryCard } from "@/components/StoryCard";
 import {
   getEditionItems,
@@ -19,40 +21,53 @@ export default async function FollowingPage() {
   const unread = notifications.filter((n) => !n.read).length;
 
   return (
-    <main>
-      <SiteHeader current="/following" unread={unread} />
-      <div className="container" style={{ paddingBottom: "4rem" }}>
+    <main className="experience-shell" data-experience="following">
+      <SiteHeader current="/following" unread={unread} experience="following" />
+      <div className="container" style={{ paddingBottom: "3.5rem" }}>
         <EditionBanner
           title="Following"
           subtitle="Persistent narratives with history — material updates distinguished from what was already reported."
           date={edition?.editionDate}
           isFixture={edition?.isFixture}
+          experience="following"
         />
 
-        <section style={{ padding: "0.5rem 0 1rem" }}>
-          <div className="kicker">Narratives you follow</div>
+        <section style={{ padding: "0.25rem 0 0.5rem" }}>
+          <div className="kicker" style={{ padding: "1rem 0 0.15rem" }}>
+            Narratives you follow
+          </div>
           {narratives.length === 0 ? (
-            <p className="muted">No narratives yet. Seed creates a starter narrative.</p>
+            <EmptyState title="No narratives yet">
+              <p className="muted">Seed creates a starter narrative you can follow.</p>
+            </EmptyState>
           ) : (
             narratives.map((n) => (
-              <article key={n.id} className="animate-rise" style={{ padding: "1rem 0" }}>
-                <h2 className="story-title" style={{ fontSize: "1.35rem" }}>
-                  {n.title}
-                </h2>
-                <p className="muted">{n.description}</p>
-                <ul style={{ paddingLeft: "1.1rem" }}>
+              <article key={n.id} className="narrative-card animate-rise">
+                <h2 className="story-title">{n.title}</h2>
+                <p className="muted" style={{ margin: "0.25rem 0 0", maxWidth: "40rem" }}>
+                  {n.description}
+                </p>
+                <ul className="event-list">
                   {n.events.map((e) => (
-                    <li key={e.id} style={{ marginBottom: "0.45rem" }}>
-                      <span className={e.kind === "material_update" ? "badge accent" : "badge"}>
-                        {e.kind === "material_update" ? "Material new" : "Previously reported"}
-                      </span>{" "}
-                      {e.summary}
-                      {e.clusterId ? (
-                        <>
-                          {" "}
-                          <Link href={`/story/${e.clusterId}`}>Open story</Link>
-                        </>
-                      ) : null}
+                    <li key={e.id}>
+                      <span
+                        className={
+                          e.kind === "material_update" ? "badge accent" : "badge"
+                        }
+                      >
+                        {e.kind === "material_update"
+                          ? "Material new"
+                          : "Previously reported"}
+                      </span>
+                      <div>
+                        {e.summary}
+                        {e.clusterId ? (
+                          <>
+                            {" "}
+                            <Link href={`/story/${e.clusterId}`}>Open story</Link>
+                          </>
+                        ) : null}
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -61,33 +76,45 @@ export default async function FollowingPage() {
           )}
         </section>
 
-        <hr className="rule" />
-        <div className="kicker">Linked stories in today’s edition</div>
-        {items.map((item) => (
-          <div key={item.id}>
-            <hr className="rule" />
-            <StoryCard
-              clusterId={item.clusterId}
-              title={item.cluster.canonicalTitle}
-              analysis={item.analysis}
-              experienceNote="Followed narrative"
-              isFixture={item.articles.some((a) => a.isFixture) || edition?.isFixture}
-            />
-          </div>
-        ))}
+        {items.length ? (
+          <>
+            <hr className="rule-strong" />
+            <div className="kicker" style={{ padding: "1rem 0 0.25rem" }}>
+              Linked stories in today’s edition
+            </div>
+            <div className="story-list">
+              {items.map((item, index) => (
+                <StoryCard
+                  key={item.id}
+                  clusterId={item.clusterId}
+                  title={item.cluster.canonicalTitle}
+                  analysis={item.analysis}
+                  experienceNote="Followed narrative"
+                  isFixture={
+                    item.articles.some((a) => a.isFixture) || edition?.isFixture
+                  }
+                  topics={item.cluster.primaryTopics as string[]}
+                  publishers={item.articles.map((a) => a.publisher)}
+                  variant={index === 0 ? "lead" : "standard"}
+                  experience="following"
+                />
+              ))}
+            </div>
+          </>
+        ) : null}
 
         {notifications.length ? (
           <>
             <hr className="rule" />
-            <section style={{ padding: "1rem 0 2rem" }}>
+            <section style={{ padding: "1.25rem 0 1rem" }}>
               <div className="kicker">In-app notifications</div>
-              <p className="muted" style={{ fontSize: "0.92rem" }}>
-                Meaningful-update notifications only. Push delivery is prepared in preferences
-                but not wired to external infra in Phase 1.
+              <p className="muted" style={{ fontSize: "0.92rem", maxWidth: "38rem" }}>
+                Meaningful-update notifications only. Push delivery is prepared in
+                preferences but not wired to external infra in Phase 1.
               </p>
               <ul style={{ paddingLeft: "1.1rem" }}>
                 {notifications.slice(0, 8).map((n) => (
-                  <li key={n.id}>
+                  <li key={n.id} style={{ marginBottom: "0.4rem" }}>
                     <strong>{n.title}</strong> — {n.body}
                   </li>
                 ))}
@@ -95,6 +122,13 @@ export default async function FollowingPage() {
             </section>
           </>
         ) : null}
+
+        <DevPanel
+          modelInfo={edition?.modelInfo}
+          isFixture={edition?.isFixture}
+          warnings={(edition?.warningsJson as string[]) ?? []}
+          analysisModes={items.map((i) => i.analysis.analysisMode)}
+        />
       </div>
     </main>
   );

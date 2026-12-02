@@ -1,54 +1,45 @@
 import Link from "next/link";
 
 const NAV = [
-  { href: "/briefing", label: "The Briefing" },
-  { href: "/horizon", label: "The Horizon" },
+  { href: "/briefing", label: "Briefing" },
+  { href: "/horizon", label: "Horizon" },
   { href: "/following", label: "Following" },
-  { href: "/discovery", label: "The Discovery" },
+  { href: "/discovery", label: "Discovery" },
   { href: "/preferences", label: "Preferences" },
 ] as const;
 
 export function SiteHeader({
   current,
   unread = 0,
+  experience = "briefing",
 }: {
   current: string;
   unread?: number;
+  experience?:
+    | "briefing"
+    | "horizon"
+    | "following"
+    | "discovery"
+    | "preferences"
+    | "story";
 }) {
   return (
-    <header style={{ padding: "1.75rem 0 0.5rem" }}>
+    <header className="site-header" data-experience={experience}>
       <div className="container">
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "baseline",
-            gap: "1rem",
-            flexWrap: "wrap",
-          }}
-        >
+        <div className="site-header-top">
           <div>
             <div className="kicker">Less noise. More understanding.</div>
-            <Link href="/briefing" className="brand" style={{ fontSize: "2.35rem" }}>
+            <Link href="/briefing" className="brand brand-link" aria-label="Signal home">
               Signal
             </Link>
           </div>
-          <div className="muted" style={{ fontSize: "0.92rem" }}>
+          <div className="muted" style={{ fontSize: "0.88rem", paddingBottom: "0.55rem" }}>
             Single-user edition
             {unread > 0 ? ` · ${unread} update${unread === 1 ? "" : "s"}` : ""}
           </div>
         </div>
-        <div className="masthead-rule" style={{ marginTop: "0.85rem" }} />
-        <nav
-          className="nav"
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "0.9rem 1.25rem",
-            padding: "0.85rem 0 0.25rem",
-            fontSize: "0.95rem",
-          }}
-        >
+        <div className="masthead-rule" />
+        <nav className="nav" aria-label="Primary">
           {NAV.map((item) => (
             <Link
               key={item.href}

@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { DevPanel } from "@/components/DevPanel";
 import { EditionBanner } from "@/components/EditionBanner";
 import { SiteHeader } from "@/components/SiteHeader";
+import { EmptyState } from "@/components/StatusBlock";
 import { StoryCard } from "@/components/StoryCard";
 import { getEditionItems, getNotifications } from "@/lib/data";
 
@@ -12,11 +14,14 @@ export default async function BriefingPage() {
     getNotifications(),
   ]);
   const unread = notifications.filter((n) => !n.read).length;
+  const [lead, ...rest] = items;
+  const supporting = rest.slice(0, 2);
+  const remaining = rest.slice(2);
 
   return (
-    <main>
-      <SiteHeader current="/briefing" unread={unread} />
-      <div className="container" style={{ paddingBottom: "4rem" }}>
+    <main className="experience-shell" data-experience="briefing">
+      <SiteHeader current="/briefing" unread={unread} experience="briefing" />
+      <div className="container" style={{ paddingBottom: "3.5rem" }}>
         <EditionBanner
           title="The Briefing"
           subtitle="A finite morning edition: what happened, why it matters, and what may follow — then a deliberate end."
@@ -24,36 +29,102 @@ export default async function BriefingPage() {
           modelInfo={edition?.modelInfo}
           isFixture={edition?.isFixture}
           warnings={(edition?.warningsJson as string[]) ?? []}
+          experience="briefing"
         />
 
         {!edition ? (
           <EmptyState />
+        ) : items.length === 0 ? (
+          <EmptyState title="Briefing is empty">
+            <p>The latest edition has no briefing items yet. Regenerate from Preferences.</p>
+          </EmptyState>
         ) : (
           <>
-            {items.map((item) => (
-              <div key={item.id}>
-                <hr className="rule" />
-                <StoryCard
-                  clusterId={item.clusterId}
-                  title={item.cluster.canonicalTitle}
-                  analysis={item.analysis}
-                  rank={item.rank}
-                  isFixture={item.articles.some((a) => a.isFixture) || edition.isFixture}
-                />
-              </div>
-            ))}
-            <hr className="rule" />
-            <section className="animate-rise" style={{ padding: "1.5rem 0 2rem" }}>
+            {lead ? (
+              <StoryCard
+                clusterId={lead.clusterId}
+                title={lead.cluster.canonicalTitle}
+                analysis={lead.analysis}
+                rank={lead.rank}
+                isFixture={lead.articles.some((a) => a.isFixture) || edition.isFixture}
+                topics={lead.cluster.primaryTopics as string[]}
+                publishers={lead.articles.map((a) => a.publisher)}
+                variant="lead"
+                experience="briefing"
+              />
+            ) : null}
+
+            {supporting.length ? (
+              <>
+                <hr className="rule-strong" />
+                <div className="kicker" style={{ padding: "1rem 0 0.25rem" }}>
+                  Also in today’s briefing
+                </div>
+                <div className="story-grid">
+                  {supporting.map((item) => (
+                    <StoryCard
+                      key={item.id}
+                      clusterId={item.clusterId}
+                      title={item.cluster.canonicalTitle}
+                      analysis={item.analysis}
+                      rank={item.rank}
+                      isFixture={
+                        item.articles.some((a) => a.isFixture) || edition.isFixture
+                      }
+                      topics={item.cluster.primaryTopics as string[]}
+                      publishers={item.articles.map((a) => a.publisher)}
+                      variant="compact"
+                      experience="briefing"
+                    />
+                  ))}
+                </div>
+              </>
+            ) : null}
+
+            {remaining.length ? (
+              <>
+                <hr className="rule" style={{ marginTop: "0.5rem" }} />
+                <div className="kicker" style={{ padding: "1rem 0 0.25rem" }}>
+                  More from the edition
+                </div>
+                <div className="story-grid">
+                  {remaining.map((item) => (
+                    <StoryCard
+                      key={item.id}
+                      clusterId={item.clusterId}
+                      title={item.cluster.canonicalTitle}
+                      analysis={item.analysis}
+                      rank={item.rank}
+                      isFixture={
+                        item.articles.some((a) => a.isFixture) || edition.isFixture
+                      }
+                      topics={item.cluster.primaryTopics as string[]}
+                      publishers={item.articles.map((a) => a.publisher)}
+                      variant="compact"
+                      experience="briefing"
+                    />
+                  ))}
+                </div>
+              </>
+            ) : null}
+
+            <hr className="rule-strong" style={{ marginTop: "0.5rem" }} />
+            <section className="end-block animate-rise">
               <div className="kicker">End of briefing</div>
-              <h2 className="story-title" style={{ fontSize: "1.5rem" }}>
-                You’re caught up for today.
-              </h2>
-              <p className="muted" style={{ maxWidth: "36rem" }}>
+              <h2>You’re caught up for today.</h2>
+              <p className="muted" style={{ maxWidth: "36rem", margin: 0 }}>
                 No infinite scroll. If something material changes in a followed narrative, it
                 will appear under Following and in in-app notifications — not as a feed of
                 noise.
               </p>
-              <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", marginTop: "1rem" }}>
+              <div
+                style={{
+                  display: "flex",
+                  gap: "0.75rem",
+                  flexWrap: "wrap",
+                  marginTop: "1.15rem",
+                }}
+              >
                 <Link className="btn secondary" href="/horizon">
                   Explore The Horizon
                 </Link>
@@ -62,21 +133,16 @@ export default async function BriefingPage() {
                 </Link>
               </div>
             </section>
+
+            <DevPanel
+              modelInfo={edition.modelInfo}
+              isFixture={edition.isFixture}
+              warnings={(edition.warningsJson as string[]) ?? []}
+              analysisModes={items.map((i) => i.analysis.analysisMode)}
+            />
           </>
         )}
       </div>
     </main>
-  );
-}
-
-function EmptyState() {
-  return (
-    <section style={{ padding: "2rem 0" }}>
-      <p>
-        No edition yet. From the repo root run{" "}
-        <code style={{ fontFamily: "var(--mono)" }}>pnpm setup</code> (or{" "}
-        <code style={{ fontFamily: "var(--mono)" }}>pnpm pipeline:fixture</code> after migrate/seed).
-      </p>
-    </section>
   );
 }

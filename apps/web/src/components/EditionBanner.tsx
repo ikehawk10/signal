@@ -1,10 +1,9 @@
 export function EditionBanner({
   date,
-  modelInfo,
   isFixture,
-  warnings,
   title,
   subtitle,
+  experience = "briefing",
 }: {
   date?: string;
   modelInfo?: string;
@@ -12,25 +11,30 @@ export function EditionBanner({
   warnings?: string[];
   title: string;
   subtitle: string;
+  experience?:
+    | "briefing"
+    | "horizon"
+    | "following"
+    | "discovery"
+    | "preferences";
 }) {
   return (
-    <section style={{ padding: "1.5rem 0 0.5rem" }} className="animate-rise">
-      <div className="kicker">{date ? `Edition · ${date}` : "Edition"}</div>
+    <section className="edition-banner animate-rise" data-experience={experience}>
+      <div className="kicker experience-label">
+        <span className="experience-mark" aria-hidden="true" />
+        {date ? `Edition · ${date}` : "Edition"}
+      </div>
       <h1
         className="brand"
-        style={{ fontSize: "clamp(1.8rem, 4vw, 2.6rem)", margin: "0.2rem 0 0.45rem" }}
+        style={{ fontSize: "clamp(1.75rem, 3.6vw, 2.35rem)", margin: "0.35rem 0 0.5rem" }}
       >
         {title}
       </h1>
-      <p className="muted" style={{ maxWidth: "40rem", margin: 0 }}>
+      <p className="muted" style={{ maxWidth: "38rem", margin: 0, fontSize: "1.02rem" }}>
         {subtitle}
       </p>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", marginTop: "0.85rem" }}>
-        {isFixture ? <span className="badge fixture">Fixture / demo corpus labeled</span> : null}
-        {modelInfo ? <span className="badge">Analysis · {modelInfo}</span> : null}
-        {warnings?.length ? (
-          <span className="badge warn">{warnings.length} pipeline warning(s)</span>
-        ) : null}
+      <div className="story-meta-row" style={{ marginTop: "0.95rem" }}>
+        {isFixture ? <span className="badge fixture">Fixture / demo corpus</span> : null}
       </div>
     </section>
   );
