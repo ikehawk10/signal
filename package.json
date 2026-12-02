@@ -1,0 +1,28 @@
+{
+  "name": "signal",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Personalized AI news intelligence — less noise, more understanding.",
+  "packageManager": "pnpm@10.33.4",
+  "scripts": {
+    "dev": "pnpm --filter @signal/web dev",
+    "build": "pnpm -r --if-present build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "eval": "pnpm --filter @signal/evals eval",
+    "db:migrate": "pnpm --filter @signal/db migrate",
+    "db:seed": "pnpm --filter @signal/db seed",
+    "pipeline": "pnpm --filter @signal/worker pipeline",
+    "pipeline:fixture": "pnpm --filter @signal/worker pipeline -- --fixture",
+    "setup": "pnpm install && pnpm db:migrate && pnpm db:seed && pnpm pipeline:fixture"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.29",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

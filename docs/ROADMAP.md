@@ -8,7 +8,7 @@
 
 Do not start Phase N+1 until Phase N acceptance criteria are met **or** consciously waived in [DECISIONS.md](DECISIONS.md).
 
-**CONFIRMED:** no application feature implementation in the current docs-only proposal PR.
+**Update (2026-12-02):** Phase 1 implementation PR delivers a runnable integrated app covering skeleton + ingest/cluster + summarization/labels + eval harness + personalization/history + framing indicators in one pass (compressing proposal Phases 1–6 learning goals into a demoable local product). Remaining Phase 3 “5 weekdays of daily use” and large human-scored golden sets still need Isaac.
 
 ---
 

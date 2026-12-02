@@ -1,6 +1,8 @@
 # Product Vision — Signal
 
-> Proposal for review. Labels below mark what is **CONFIRMED**, what is an **ASSUMPTION**, and what is a **RECOMMENDATION**.
+> Phase 1 in progress / shipped locally. Labels below mark what is **CONFIRMED**, what is an **ASSUMPTION**, and what is a **RECOMMENDATION**.
+
+**Phase 1 product brief supersedes proposal D1–D3:** single-user first; RSS/permitted feeds first; bias/framing indicators required. Four experiences ship in Phase 1: Briefing, Horizon, Following, Discovery.
 
 ---
 
