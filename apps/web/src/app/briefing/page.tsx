@@ -4,14 +4,15 @@ import { EditionBanner } from "@/components/EditionBanner";
 import { SiteHeader } from "@/components/SiteHeader";
 import { EmptyState } from "@/components/StatusBlock";
 import { StoryCard } from "@/components/StoryCard";
-import { getEditionItems, getNotifications } from "@/lib/data";
+import { getEditionItems, getNotifications, getPipelineMetrics } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
 export default async function BriefingPage() {
-  const [{ edition, items }, notifications] = await Promise.all([
+  const [{ edition, items }, notifications, metrics] = await Promise.all([
     getEditionItems("briefing"),
     getNotifications(),
+    getPipelineMetrics(),
   ]);
   const unread = notifications.filter((n) => !n.read).length;
   const [lead, ...rest] = items;
@@ -139,6 +140,8 @@ export default async function BriefingPage() {
               isFixture={edition.isFixture}
               warnings={(edition.warningsJson as string[]) ?? []}
               analysisModes={items.map((i) => i.analysis.analysisMode)}
+              metrics={metrics}
+              editionVersion={edition.version}
             />
           </>
         )}

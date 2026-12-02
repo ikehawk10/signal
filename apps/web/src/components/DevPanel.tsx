@@ -1,35 +1,79 @@
+import type { PipelineMetrics } from "@signal/domain";
+
 export function DevPanel({
   modelInfo,
   isFixture,
   warnings = [],
   analysisModes = [],
+  metrics,
+  editionVersion,
   extra,
 }: {
   modelInfo?: string;
   isFixture?: boolean;
   warnings?: string[];
   analysisModes?: string[];
+  metrics?: PipelineMetrics | null;
+  editionVersion?: number;
   extra?: React.ReactNode;
 }) {
   const modes = [...new Set(analysisModes.filter(Boolean))];
 
   return (
     <details className="dev-panel">
-      <summary>Developer panel · diagnostics</summary>
+      <summary>Developer panel · pipeline diagnostics</summary>
       <div className="dev-panel-body">
         <div>
           Analysis model: <code>{modelInfo ?? "unknown"}</code>
         </div>
+        {typeof editionVersion === "number" ? (
+          <div>
+            Edition version: <code>v{editionVersion}</code>
+          </div>
+        ) : null}
         {modes.length ? (
           <div>
-            Story analysis modes:{" "}
-            <code>{modes.join(", ")}</code>
+            Story analysis modes: <code>{modes.join(", ")}</code>
           </div>
         ) : null}
         <div>
           Corpus:{" "}
           <code>{isFixture ? "fixture / demo (labeled in UI)" : "live or mixed"}</code>
         </div>
+        {metrics ? (
+          <div style={{ marginTop: "0.55rem" }}>
+            <div className="kicker">Pipeline metrics</div>
+            <ul style={{ margin: "0.35rem 0 0", paddingLeft: "1.1rem" }}>
+              <li>
+                Mode <code>{metrics.mode}</code> · articles{" "}
+                <code>
+                  {metrics.articlesInserted}/{metrics.articlesSeen}
+                </code>{" "}
+                · clusters <code>{metrics.clustersBuilt}</code>
+              </li>
+              {metrics.llm ? (
+                <li>
+                  LLM <code>{metrics.llm.provider}</code> · calls{" "}
+                  <code>{metrics.llm.calls}</code> · cache{" "}
+                  <code>{metrics.llm.cacheHits}</code> · ~$
+                  <code>{metrics.llm.estimatedCostUsd.toFixed(4)}</code> ·{" "}
+                  <code>{metrics.llm.totalLatencyMs}ms</code>
+                  {metrics.llm.degraded ? " · DEGRADED" : ""}
+                </li>
+              ) : null}
+              {metrics.sourceHealth?.length ? (
+                <li>
+                  Source health:{" "}
+                  {metrics.sourceHealth
+                    .map((s) => `${s.name}:${s.ok ? "ok" : "fail"}`)
+                    .join(" · ")}
+                </li>
+              ) : (
+                <li>Source health: fixture-only run</li>
+              )}
+            </ul>
+          </div>
+        ) : null}
         {warnings.length ? (
           <div>
             Pipeline warnings:

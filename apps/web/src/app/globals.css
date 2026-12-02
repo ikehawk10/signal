@@ -1010,3 +1010,57 @@ main {
     font-size: 1.7rem;
   }
 }
+
+/* Story exploration chat — editorial, not a consumer chat-app look */
+.story-chat {
+  margin-top: 1.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid color-mix(in oklab, var(--rule) 80%, transparent);
+}
+
+.chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0.85rem 0 1rem;
+  max-width: 40rem;
+}
+
+.chat-bubble {
+  padding: 0.7rem 0.85rem;
+  border-left: 2px solid var(--rule);
+  background: color-mix(in oklab, var(--paper) 92%, var(--ink) 8%);
+}
+
+.chat-bubble.user {
+  border-left-color: var(--accent);
+}
+
+.chat-compose {
+  display: flex;
+  gap: 0.5rem;
+  max-width: 40rem;
+  align-items: center;
+}
+
+.chat-compose input {
+  flex: 1;
+  font: inherit;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 2px;
+}
+
+.forecast-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0 0;
+  max-width: 42rem;
+}
+
+.forecast-list li {
+  padding: 0.65rem 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--rule) 70%, transparent);
+}

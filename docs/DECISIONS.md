@@ -150,6 +150,11 @@ Format inspired by lightweight ADRs without the ceremony.
 | D3 | 2026-12-02 | **Bias/framing indicators required**; claim-level labels with unknown/evidence; lean ≠ reliability | Isaac (Phase 1 brief) |
 | D4 | 2026-12-02 | Adapter + OpenAI optional default; heuristic fallback when no key | Phase 1 implementation |
 | D5 | 2026-12-02 | Local PGlite for zero-config; Postgres schema retained for cutover | Phase 1 implementation |
+| D6 | 2026-12-02 | **No vector DB** for clustering — title/entity/time/topic heuristics suffice at corpus scale | Phase 2 lead |
+| D7 | 2026-12-02 | **Versioned editions** (`version` + `is_current`) instead of destructive same-day overwrite | Phase 2 lead |
+| D8 | 2026-12-02 | **Staged analysis** always runs (heuristic or LLM); stages persisted for inspectability | Phase 2 lead |
+| D9 | 2026-12-02 | **Coverage modes** headline/excerpt only from RSS; refuse full/paywall bypass | Phase 2 lead |
+| D10 | 2026-12-02 | Story chat grounded + voice-ready schema; **no realtime voice** | Phase 2 lead |
 
 ---
 

@@ -3,8 +3,9 @@ import { notFound } from "next/navigation";
 import { DevPanel } from "@/components/DevPanel";
 import { MediaIndicators } from "@/components/MediaIndicators";
 import { SiteHeader } from "@/components/SiteHeader";
+import { StoryChat } from "@/components/StoryChat";
 import { TopicVisual } from "@/components/TopicVisual";
-import { getNotifications, getStory } from "@/lib/data";
+import { getNotifications, getPipelineMetrics, getStory } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
@@ -14,10 +15,14 @@ export default async function StoryPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const [story, notifications] = await Promise.all([getStory(id), getNotifications()]);
+  const [story, notifications, metrics] = await Promise.all([
+    getStory(id),
+    getNotifications(),
+    getPipelineMetrics(),
+  ]);
   if (!story) notFound();
   const unread = notifications.filter((n) => !n.read).length;
-  const { cluster, articles, analysis, modelInfo } = story;
+  const { cluster, articles, analysis, modelInfo, links, stages } = story;
   const topics = cluster.primaryTopics as string[];
   const isFixture = articles.some((a) => a.isFixture);
 
@@ -43,6 +48,11 @@ export default async function StoryPage({
                 </span>
               ))}
               {isFixture ? <span className="badge fixture">Fixture data</span> : null}
+              {cluster.stableKey ? (
+                <span className="badge" title="Stable cluster key">
+                  id:{cluster.stableKey.slice(0, 8)}
+                </span>
+              ) : null}
             </div>
             <TopicVisual
               topics={topics}
@@ -52,6 +62,19 @@ export default async function StoryPage({
             {analysis ? <MediaIndicators analysis={analysis} /> : null}
           </div>
         </header>
+
+        {analysis?.ranking ? (
+          <section className="story-section animate-rise">
+            <h2 className="kicker">Why included</h2>
+            <p style={{ margin: 0, maxWidth: "42rem" }}>{analysis.ranking.whyIncluded}</p>
+            <p className="muted" style={{ fontSize: "0.9rem", maxWidth: "42rem" }}>
+              {analysis.ranking.precisionNote}
+              {analysis.ranking.filterBubbleGuard
+                ? ` ${analysis.ranking.filterBubbleGuard}`
+                : ""}
+            </p>
+          </section>
+        ) : null}
 
         {analysis ? (
           <>
@@ -69,6 +92,27 @@ export default async function StoryPage({
               <h2 className="kicker">Implications</h2>
               <p style={{ margin: 0, maxWidth: "42rem" }}>{analysis.implications}</p>
             </section>
+
+            {analysis.evidenceIntegrity ? (
+              <details className="expandable story-section">
+                <summary style={{ fontFamily: "var(--sans)" }}>
+                  Evidence integrity
+                </summary>
+                <ul style={{ paddingLeft: "1.1rem" }}>
+                  <li>
+                    Grounded claims: {analysis.evidenceIntegrity.groundedClaimCount} ·
+                    unsupported: {analysis.evidenceIntegrity.unsupportedClaimCount}
+                  </li>
+                  <li>Coverage mode: {analysis.evidenceIntegrity.coverageMode}</li>
+                  {analysis.evidenceIntegrity.independenceNotes.map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
+                  {analysis.evidenceIntegrity.contradictionNotes.map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
 
             <details className="expandable story-section" open={false}>
               <summary style={{ fontFamily: "var(--sans)" }}>
@@ -118,6 +162,23 @@ export default async function StoryPage({
                 ))}
               </ul>
             </details>
+
+            {stages?.length ? (
+              <details className="expandable story-section">
+                <summary style={{ fontFamily: "var(--sans)" }}>
+                  Analysis stages
+                </summary>
+                <ol style={{ paddingLeft: "1.1rem" }}>
+                  {(stages as Array<{ stage: string; summary: string; status: string }>).map(
+                    (s) => (
+                      <li key={s.stage}>
+                        <strong>{s.stage}</strong> [{s.status}] — {s.summary}
+                      </li>
+                    ),
+                  )}
+                </ol>
+              </details>
+            ) : null}
           </>
         ) : (
           <section className="story-section">
@@ -128,25 +189,33 @@ export default async function StoryPage({
         <section className="story-section">
           <h2 className="kicker">Sources in cluster</h2>
           <ul className="source-list">
-            {articles.map((a) => (
-              <li key={a.id}>
-                <a href={a.url} target="_blank" rel="noopener noreferrer">
-                  {a.publisher}: {a.title}
-                </a>
-                <div className="muted" style={{ fontSize: "0.9rem", marginTop: "0.25rem" }}>
-                  {a.snippet}
-                  {a.isFixture ? " · Fixture" : ""}
-                </div>
-              </li>
-            ))}
+            {articles.map((a) => {
+              const rel = links.find((l) => l.articleId === a.id)?.relationKind;
+              return (
+                <li key={a.id}>
+                  <a href={a.url} target="_blank" rel="noopener noreferrer">
+                    {a.publisher}: {a.title}
+                  </a>
+                  <div className="muted" style={{ fontSize: "0.9rem", marginTop: "0.25rem" }}>
+                    {a.snippet}
+                    {a.isFixture ? " · Fixture" : ""}
+                    {rel ? ` · ${rel}` : ""}
+                    {a.coverageMode ? ` · coverage:${a.coverageMode}` : ""}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </section>
+
+        <StoryChat clusterId={id} />
 
         <DevPanel
           modelInfo={modelInfo}
           isFixture={isFixture}
           analysisModes={analysis ? [analysis.analysisMode] : []}
           warnings={analysis?.warnings ?? []}
+          metrics={metrics}
         />
       </div>
     </main>

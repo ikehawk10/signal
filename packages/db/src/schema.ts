@@ -25,6 +25,13 @@ export const sourceFeeds = pgTable("source_feeds", {
   configJson: jsonb("config_json").notNull().default({}),
   enabled: boolean("enabled").notNull().default(true),
   licenseNotes: text("license_notes").notNull().default(""),
+  topicsJson: jsonb("topics_json").notNull().default([]),
+  coverageMode: text("coverage_mode").notNull().default("excerpt"),
+  scheduleMinutes: integer("schedule_minutes").notNull().default(60),
+  healthJson: jsonb("health_json").notNull().default({}),
+  lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+  lastError: text("last_error"),
+  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
 });
 
 export const rawArticles = pgTable(
@@ -34,6 +41,7 @@ export const rawArticles = pgTable(
     sourceFeedId: uuid("source_feed_id").references(() => sourceFeeds.id),
     externalId: text("external_id").notNull(),
     url: text("url").notNull(),
+    canonicalUrl: text("canonical_url").notNull().default(""),
     title: text("title").notNull(),
     snippet: text("snippet").notNull().default(""),
     publisher: text("publisher").notNull(),
@@ -43,24 +51,33 @@ export const rawArticles = pgTable(
     rawPayloadJson: jsonb("raw_payload_json").notNull().default({}),
     contentHash: text("content_hash").notNull(),
     topics: jsonb("topics").notNull().default([]),
+    coverageMode: text("coverage_mode").notNull().default("excerpt"),
+    freshnessHours: doublePrecision("freshness_hours"),
+    provenanceJson: jsonb("provenance_json").notNull().default({}),
     isFixture: boolean("is_fixture").notNull().default(false),
     ingestedAt: timestamp("ingested_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("raw_articles_url_uidx").on(t.url)],
 );
 
-export const storyClusters = pgTable("story_clusters", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  canonicalTitle: text("canonical_title").notNull(),
-  firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
-  lastUpdatedAt: timestamp("last_updated_at", { withTimezone: true }).notNull().defaultNow(),
-  fingerprint: text("fingerprint").notNull(),
-  primaryTopics: jsonb("primary_topics").notNull().default([]),
-  status: text("status").notNull().default("active"),
-  globalImportance: doublePrecision("global_importance").notNull().default(0.5),
-  discoveryScore: doublePrecision("discovery_score").notNull().default(0.3),
-  narrativeId: uuid("narrative_id"),
-});
+export const storyClusters = pgTable(
+  "story_clusters",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    canonicalTitle: text("canonical_title").notNull(),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastUpdatedAt: timestamp("last_updated_at", { withTimezone: true }).notNull().defaultNow(),
+    fingerprint: text("fingerprint").notNull(),
+    stableKey: text("stable_key").notNull().default(""),
+    primaryTopics: jsonb("primary_topics").notNull().default([]),
+    entitiesJson: jsonb("entities_json").notNull().default([]),
+    significanceJson: jsonb("significance_json").notNull().default({}),
+    status: text("status").notNull().default("active"),
+    globalImportance: doublePrecision("global_importance").notNull().default(0.5),
+    discoveryScore: doublePrecision("discovery_score").notNull().default(0.3),
+    narrativeId: uuid("narrative_id"),
+  },
+);
 
 export const clusterArticles = pgTable(
   "cluster_articles",
@@ -73,6 +90,7 @@ export const clusterArticles = pgTable(
       .notNull()
       .references(() => rawArticles.id),
     similarityScore: doublePrecision("similarity_score").notNull().default(1),
+    relationKind: text("relation_kind").notNull().default("corroboration"),
     isRepresentative: boolean("is_representative").notNull().default(false),
   },
   (t) => [uniqueIndex("cluster_articles_uidx").on(t.clusterId, t.articleId)],
@@ -110,6 +128,7 @@ export const storyAnalyses = pgTable("story_analyses", {
     .references(() => storyClusters.id),
   analysisJson: jsonb("analysis_json").notNull(),
   modelInfo: text("model_info").notNull().default("heuristic"),
+  stagesJson: jsonb("stages_json").notNull().default([]),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -121,13 +140,22 @@ export const editions = pgTable(
       .notNull()
       .references(() => users.id),
     editionDate: text("edition_date").notNull(), // YYYY-MM-DD
+    version: integer("version").notNull().default(1),
+    isCurrent: boolean("is_current").notNull().default(true),
     status: text("status").notNull().default("ready"),
     generatedAt: timestamp("generated_at", { withTimezone: true }).notNull().defaultNow(),
     modelInfo: text("model_info").notNull().default("heuristic"),
     warningsJson: jsonb("warnings_json").notNull().default([]),
     isFixture: boolean("is_fixture").notNull().default(false),
+    metricsJson: jsonb("metrics_json").notNull().default({}),
   },
-  (t) => [uniqueIndex("editions_user_date_uidx").on(t.userId, t.editionDate)],
+  (t) => [
+    uniqueIndex("editions_user_date_version_uidx").on(
+      t.userId,
+      t.editionDate,
+      t.version,
+    ),
+  ],
 );
 
 export const editionItems = pgTable("edition_items", {
@@ -141,6 +169,7 @@ export const editionItems = pgTable("edition_items", {
   experience: text("experience").notNull(), // briefing | horizon | discovery | following
   rank: integer("rank").notNull(),
   relevanceScore: doublePrecision("relevance_score").notNull().default(0),
+  rankingJson: jsonb("ranking_json").notNull().default({}),
   analysisJson: jsonb("analysis_json").notNull(),
 });
 
@@ -163,6 +192,83 @@ export const evalRuns = pgTable("eval_runs", {
   startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
   finishedAt: timestamp("finished_at", { withTimezone: true }),
   summaryJson: jsonb("summary_json").notNull().default({}),
+});
+
+export const pipelineRuns = pgTable("pipeline_runs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  jobKey: text("job_key").notNull(),
+  status: text("status").notNull().default("running"),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+  metricsJson: jsonb("metrics_json").notNull().default({}),
+  errorText: text("error_text"),
+});
+
+export const jobs = pgTable(
+  "jobs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    jobKey: text("job_key").notNull(),
+    kind: text("kind").notNull(),
+    status: text("status").notNull().default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    payloadJson: jsonb("payload_json").notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("jobs_job_key_uidx").on(t.jobKey)],
+);
+
+export const llmUsage = pgTable("llm_usage", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  operation: text("operation").notNull(),
+  inputTokensEst: integer("input_tokens_est").notNull().default(0),
+  outputTokensEst: integer("output_tokens_est").notNull().default(0),
+  latencyMs: integer("latency_ms").notNull().default(0),
+  estimatedCostUsd: doublePrecision("estimated_cost_usd").notNull().default(0),
+  cacheHit: boolean("cache_hit").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  metaJson: jsonb("meta_json").notNull().default({}),
+});
+
+export const storyChats = pgTable("story_chats", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id),
+  clusterId: uuid("cluster_id")
+    .notNull()
+    .references(() => storyClusters.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const chatMessages = pgTable("chat_messages", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  chatId: uuid("chat_id")
+    .notNull()
+    .references(() => storyChats.id),
+  role: text("role").notNull(),
+  text: text("text").notNull(),
+  citationsJson: jsonb("citations_json").notNull().default([]),
+  modality: text("modality").notNull().default("text"),
+  audioUrl: text("audio_url"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const forecasts = pgTable("forecasts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  clusterId: uuid("cluster_id").references(() => storyClusters.id),
+  userId: uuid("user_id").references(() => users.id),
+  text: text("text").notNull(),
+  horizon: text("horizon").notNull().default("near-term"),
+  status: text("status").notNull().default("open"),
+  source: text("source").notNull().default("signal_analysis"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  revisitedAt: timestamp("revisited_at", { withTimezone: true }),
+  revisitNote: text("revisit_note"),
 });
 
 export type User = typeof users.$inferSelect;

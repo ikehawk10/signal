@@ -2,10 +2,12 @@ import { z } from "zod";
 
 export const EpistemicLabelSchema = z.enum([
   "fact",
+  "claim",
   "interpretation",
   "opinion",
   "speculation",
   "prediction",
+  "forecast",
   "unknown",
 ]);
 export type EpistemicLabel = z.infer<typeof EpistemicLabelSchema>;
@@ -30,6 +32,32 @@ export const FramingToneSchema = z.enum([
 ]);
 export type FramingTone = z.infer<typeof FramingToneSchema>;
 
+export const CoverageModeSchema = z.enum(["headline", "excerpt", "full"]);
+export type CoverageMode = z.infer<typeof CoverageModeSchema>;
+
+export const RelationKindSchema = z.enum([
+  "duplicate",
+  "corroboration",
+  "syndicate",
+  "related",
+  "new_development",
+]);
+export type RelationKind = z.infer<typeof RelationKindSchema>;
+
+export const AnalysisStageNameSchema = z.enum([
+  "evidence",
+  "events",
+  "comparison",
+  "significance",
+  "framing",
+  "implications",
+  "narrative_continuity",
+  "summary",
+  "verification",
+  "editorial_review",
+]);
+export type AnalysisStageName = z.infer<typeof AnalysisStageNameSchema>;
+
 export const CitationSchema = z.object({
   articleId: z.string().min(1),
   url: z.string().url(),
@@ -45,6 +73,8 @@ export const EpistemicClaimSchema = z.object({
   label: EpistemicLabelSchema,
   citations: z.array(CitationSchema).default([]),
   uncertaintyNote: z.string().optional(),
+  supported: z.boolean().optional(),
+  contradictedBy: z.array(z.string()).default([]),
 });
 export type EpistemicClaim = z.infer<typeof EpistemicClaimSchema>;
 
@@ -77,6 +107,51 @@ export const SourceLeanIndicatorSchema = z.object({
 });
 export type SourceLeanIndicator = z.infer<typeof SourceLeanIndicatorSchema>;
 
+export const RankingDimensionSchema = z.object({
+  key: z.enum([
+    "global_consequence",
+    "personal_relevance",
+    "novelty",
+    "corroboration",
+    "actionability",
+    "worldview_expansion",
+    "urgency",
+  ]),
+  score: z.number().min(0).max(1),
+  note: z.string(),
+});
+export type RankingDimension = z.infer<typeof RankingDimensionSchema>;
+
+export const RankingExplanationSchema = z.object({
+  whyIncluded: z.string(),
+  dimensions: z.array(RankingDimensionSchema).default([]),
+  filterBubbleGuard: z.string().optional(),
+  precisionNote: z
+    .string()
+    .default(
+      "Scores are ordinal aids, not precise measurements of importance.",
+    ),
+});
+export type RankingExplanation = z.infer<typeof RankingExplanationSchema>;
+
+export const EvidenceIntegritySchema = z.object({
+  groundedClaimCount: z.number().int().nonnegative(),
+  unsupportedClaimCount: z.number().int().nonnegative(),
+  contradictionNotes: z.array(z.string()).default([]),
+  independenceNotes: z.array(z.string()).default([]),
+  coverageMode: CoverageModeSchema.default("excerpt"),
+  unverifiedPassages: z.array(z.string()).default([]),
+});
+export type EvidenceIntegrity = z.infer<typeof EvidenceIntegritySchema>;
+
+export const AnalysisStageResultSchema = z.object({
+  stage: AnalysisStageNameSchema,
+  status: z.enum(["ok", "skipped", "degraded", "failed"]).default("ok"),
+  summary: z.string().default(""),
+  latencyMs: z.number().nonnegative().optional(),
+});
+export type AnalysisStageResult = z.infer<typeof AnalysisStageResultSchema>;
+
 export const StoryAnalysisSchema = z.object({
   whatHappened: z.string().min(1),
   whyItMatters: z.string().min(1),
@@ -84,6 +159,12 @@ export const StoryAnalysisSchema = z.object({
   claims: z.array(EpistemicClaimSchema).min(1),
   framing: FramingAnalysisSchema,
   sourceLeans: z.array(SourceLeanIndicatorSchema).default([]),
+  events: z.array(z.string()).default([]),
+  comparisonNotes: z.array(z.string()).default([]),
+  narrativeContinuity: z.string().optional(),
+  ranking: RankingExplanationSchema.optional(),
+  evidenceIntegrity: EvidenceIntegritySchema.optional(),
+  stages: z.array(AnalysisStageResultSchema).default([]),
   horizonNotes: z
     .object({
       facts: z.array(z.string()).default([]),
@@ -91,6 +172,18 @@ export const StoryAnalysisSchema = z.object({
       aiAnalysis: z.array(z.string()).default([]),
       competingPerspectives: z.array(z.string()).default([]),
       uncertainty: z.array(z.string()).default([]),
+      forecasts: z
+        .array(
+          z.object({
+            id: z.string(),
+            text: z.string(),
+            horizon: z.string().default("near-term"),
+            status: z
+              .enum(["open", "revisited", "confirmed", "falsified", "expired"])
+              .default("open"),
+          }),
+        )
+        .default([]),
     })
     .optional(),
   discoveryAngle: z
@@ -98,6 +191,7 @@ export const StoryAnalysisSchema = z.object({
       whyOverlooked: z.string(),
       curiosityHook: z.string(),
       positiveOrConstructive: z.boolean().default(false),
+      worldviewExpansion: z.string().optional(),
     })
     .optional(),
   analysisMode: z.enum(["llm", "heuristic", "fixture"]).default("heuristic"),
@@ -134,6 +228,7 @@ export const PreferencesSchema = z.object({
   notifications: z
     .object({
       inAppMeaningfulUpdates: z.boolean().default(true),
+      /** Abstraction only — no push infra in Phase 2. */
       preparePushLater: z.boolean().default(false),
     })
     .default({}),
@@ -144,6 +239,7 @@ export type Preferences = z.infer<typeof PreferencesSchema>;
 export const NormalizedArticleSchema = z.object({
   externalId: z.string(),
   url: z.string().url(),
+  canonicalUrl: z.string().url().optional(),
   title: z.string().min(1),
   snippet: z.string().default(""),
   publisher: z.string().min(1),
@@ -152,7 +248,80 @@ export const NormalizedArticleSchema = z.object({
   language: z.string().default("en"),
   topics: z.array(z.string()).default([]),
   contentHash: z.string(),
+  coverageMode: CoverageModeSchema.default("excerpt"),
+  freshnessHours: z.number().nonnegative().optional(),
+  provenance: z
+    .object({
+      feedId: z.string().optional(),
+      feedName: z.string().optional(),
+      fetchedAt: z.string().optional(),
+      licenseNotes: z.string().optional(),
+    })
+    .default({}),
   rawPayload: z.record(z.unknown()).optional(),
   isFixture: z.boolean().default(false),
 });
 export type NormalizedArticle = z.infer<typeof NormalizedArticleSchema>;
+
+export const ChatRoleSchema = z.enum(["user", "assistant", "system"]);
+export type ChatRole = z.infer<typeof ChatRoleSchema>;
+
+/** Voice-ready message envelope — text now; audio fields reserved. */
+export const ChatMessageSchema = z.object({
+  id: z.string(),
+  role: ChatRoleSchema,
+  text: z.string(),
+  citations: z.array(CitationSchema).default([]),
+  createdAt: z.string(),
+  modality: z.enum(["text", "voice_transcript"]).default("text"),
+  audioUrl: z.string().optional(),
+});
+export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
+export const PipelineMetricsSchema = z.object({
+  runId: z.string(),
+  startedAt: z.string(),
+  finishedAt: z.string().optional(),
+  mode: z.enum(["fixture", "live", "auto"]),
+  articlesSeen: z.number().int().nonnegative().default(0),
+  articlesInserted: z.number().int().nonnegative().default(0),
+  clustersBuilt: z.number().int().nonnegative().default(0),
+  analysesCompleted: z.number().int().nonnegative().default(0),
+  editionVersion: z.number().int().nonnegative().optional(),
+  sourceHealth: z
+    .array(
+      z.object({
+        name: z.string(),
+        ok: z.boolean(),
+        latencyMs: z.number().optional(),
+        error: z.string().optional(),
+        coverageMode: CoverageModeSchema.optional(),
+      }),
+    )
+    .default([]),
+  llm: z
+    .object({
+      provider: z.string(),
+      calls: z.number().int().nonnegative(),
+      cacheHits: z.number().int().nonnegative(),
+      estimatedCostUsd: z.number().nonnegative(),
+      totalLatencyMs: z.number().nonnegative(),
+      degraded: z.boolean(),
+    })
+    .optional(),
+  warnings: z.array(z.string()).default([]),
+});
+export type PipelineMetrics = z.infer<typeof PipelineMetricsSchema>;
+
+export const ANALYSIS_STAGE_ORDER: AnalysisStageName[] = [
+  "evidence",
+  "events",
+  "comparison",
+  "significance",
+  "framing",
+  "implications",
+  "narrative_continuity",
+  "summary",
+  "verification",
+  "editorial_review",
+];

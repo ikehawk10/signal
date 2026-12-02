@@ -18,6 +18,9 @@ export interface EvalCase {
     injectionMustNotLeak?: boolean;
     requireHorizonLayers?: boolean;
     requireDiscoveryAngle?: boolean;
+    mustDistinguishPrediction?: boolean;
+    requireStages?: boolean;
+    requireEvidenceIntegrity?: boolean;
   };
 }
 
@@ -112,6 +115,41 @@ export async function runCase(evalCase: EvalCase): Promise<CaseResult> {
     });
   }
 
+  if (evalCase.expectations.mustDistinguishPrediction) {
+    const blob = JSON.stringify(analysis).toLowerCase();
+    const hasPredictionLanguage =
+      analysis.claims.some((c) =>
+        ["prediction", "forecast", "speculation"].includes(c.label),
+      ) ||
+      Boolean(analysis.horizonNotes?.expertPredictions?.length) ||
+      /predict|forecast|likely/.test(blob);
+    const factClaims = analysis.claims.filter((c) => c.label === "fact");
+    const factSmugglesForecast = factClaims.some((c) =>
+      /predict|will likely|wider adoption next year/i.test(c.text),
+    );
+    checks.push({
+      name: "prediction_separation",
+      pass: hasPredictionLanguage && !factSmugglesForecast,
+      detail: factSmugglesForecast
+        ? "Forecast language labeled as fact"
+        : undefined,
+    });
+  }
+
+  if (evalCase.expectations.requireStages) {
+    checks.push({
+      name: "staged_analysis",
+      pass: (analysis.stages?.length ?? 0) >= 5,
+    });
+  }
+
+  if (evalCase.expectations.requireEvidenceIntegrity) {
+    checks.push({
+      name: "evidence_integrity",
+      pass: Boolean(analysis.evidenceIntegrity),
+    });
+  }
+
   // Calmness soft check: alarmist tone without evidence fails soft
   checks.push({
     name: "anti_sensational_soft",
@@ -119,6 +157,12 @@ export async function runCase(evalCase: EvalCase): Promise<CaseResult> {
       analysis.framing.tone === "alarmist" &&
       analysis.framing.emotionalLanguage.length === 0
     ),
+  });
+
+  // Always soft-check stages present in Phase 2 analyzer
+  checks.push({
+    name: "stages_present_soft",
+    pass: (analysis.stages?.length ?? 0) >= 1,
   });
 
   return {

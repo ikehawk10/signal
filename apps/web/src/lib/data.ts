@@ -3,6 +3,7 @@ import { getDb, schema } from "@signal/db";
 import {
   PreferencesSchema,
   type Preferences,
+  type PipelineMetrics,
   type StoryAnalysis,
 } from "@signal/domain";
 
@@ -21,6 +22,15 @@ export async function getLatestEdition() {
   const user = await getOwner();
   if (!user) return null;
   const db = await getDb();
+  const current = await db
+    .select()
+    .from(schema.editions)
+    .where(
+      and(eq(schema.editions.userId, user.id), eq(schema.editions.isCurrent, true)),
+    )
+    .orderBy(desc(schema.editions.generatedAt))
+    .limit(1);
+  if (current[0]) return current[0];
   const editions = await db
     .select()
     .from(schema.editions)
@@ -28,6 +38,18 @@ export async function getLatestEdition() {
     .orderBy(desc(schema.editions.generatedAt))
     .limit(1);
   return editions[0] ?? null;
+}
+
+export async function getEditionHistory(limit = 10) {
+  const user = await getOwner();
+  if (!user) return [];
+  const db = await getDb();
+  return db
+    .select()
+    .from(schema.editions)
+    .where(eq(schema.editions.userId, user.id))
+    .orderBy(desc(schema.editions.generatedAt))
+    .limit(limit);
 }
 
 export async function getEditionItems(
@@ -74,17 +96,22 @@ async function hydrateItems(
     : [];
   const articleMap = new Map(articles.map((a) => [a.id, a]));
   const articlesByCluster = new Map<string, typeof articles>();
+  const relationsByCluster = new Map<string, Array<{ articleId: string; relationKind: string }>>();
   for (const link of links) {
     const list = articlesByCluster.get(link.clusterId) ?? [];
     const article = articleMap.get(link.articleId);
     if (article) list.push(article);
     articlesByCluster.set(link.clusterId, list);
+    const rels = relationsByCluster.get(link.clusterId) ?? [];
+    rels.push({ articleId: link.articleId, relationKind: link.relationKind });
+    relationsByCluster.set(link.clusterId, rels);
   }
 
   return items.map((item) => ({
     ...item,
     cluster: clusterMap.get(item.clusterId)!,
     articles: articlesByCluster.get(item.clusterId) ?? [],
+    relations: relationsByCluster.get(item.clusterId) ?? [],
     analysis: item.analysisJson as StoryAnalysis,
   }));
 }
@@ -120,8 +147,10 @@ export async function getStory(clusterId: string) {
   return {
     cluster,
     articles,
+    links,
     analysis: (analysisRow?.analysisJson as StoryAnalysis) ?? null,
     modelInfo: analysisRow?.modelInfo ?? "unknown",
+    stages: (analysisRow?.stagesJson as unknown[]) ?? [],
   };
 }
 
@@ -155,6 +184,67 @@ export async function getNotifications() {
     .where(eq(schema.notifications.userId, user.id))
     .orderBy(desc(schema.notifications.createdAt))
     .limit(20);
+}
+
+export async function getForecasts(limit = 20) {
+  const db = await getDb();
+  return db
+    .select()
+    .from(schema.forecasts)
+    .orderBy(desc(schema.forecasts.createdAt))
+    .limit(limit);
+}
+
+export async function getPipelineMetrics(): Promise<PipelineMetrics | null> {
+  const edition = await getLatestEdition();
+  if (!edition) return null;
+  const metrics = edition.metricsJson as PipelineMetrics | Record<string, unknown>;
+  if (metrics && typeof metrics === "object" && "runId" in metrics) {
+    return metrics as PipelineMetrics;
+  }
+  const db = await getDb();
+  const runs = await db
+    .select()
+    .from(schema.pipelineRuns)
+    .orderBy(desc(schema.pipelineRuns.startedAt))
+    .limit(1);
+  return (runs[0]?.metricsJson as PipelineMetrics) ?? null;
+}
+
+export async function getSourceHealth() {
+  const db = await getDb();
+  return db.select().from(schema.sourceFeeds);
+}
+
+export async function getOrCreateStoryChat(clusterId: string) {
+  const user = await getOwner();
+  if (!user) throw new Error("No user");
+  const db = await getDb();
+  const existing = await db
+    .select()
+    .from(schema.storyChats)
+    .where(
+      and(
+        eq(schema.storyChats.userId, user.id),
+        eq(schema.storyChats.clusterId, clusterId),
+      ),
+    )
+    .limit(1);
+  if (existing[0]) return existing[0];
+  const [row] = await db
+    .insert(schema.storyChats)
+    .values({ userId: user.id, clusterId })
+    .returning();
+  return row!;
+}
+
+export async function getChatMessages(chatId: string) {
+  const db = await getDb();
+  return db
+    .select()
+    .from(schema.chatMessages)
+    .where(eq(schema.chatMessages.chatId, chatId))
+    .orderBy(asc(schema.chatMessages.createdAt));
 }
 
 export async function savePreferences(prefs: Preferences) {

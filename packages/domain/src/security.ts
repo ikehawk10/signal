@@ -70,3 +70,78 @@ export function filterGroundedCitations<T extends { url: string }>(
   const allowed = new Set(allowedUrls.map((u) => u.trim()));
   return citations.filter((c) => allowed.has(c.url.trim()));
 }
+
+const BLOCKED_HOST_PATTERNS = [
+  /^localhost$/i,
+  /^127\./,
+  /^10\./,
+  /^192\.168\./,
+  /^172\.(1[6-9]|2\d|3[0-1])\./,
+  /^0\.0\.0\.0$/,
+  /^\[::1\]$/,
+  /^metadata\.google\.internal$/i,
+  /^169\.254\./,
+];
+
+/**
+ * SSRF guard for outbound feed fetches. Only http(s) to public hosts.
+ * Callers should still use an allowlisted feed registry.
+ */
+export function assertSafeOutboundUrl(url: string): {
+  ok: boolean;
+  reason?: string;
+} {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { ok: false, reason: "Invalid URL" };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, reason: `Blocked protocol ${parsed.protocol}` };
+  }
+  const host = parsed.hostname;
+  if (!host) return { ok: false, reason: "Missing host" };
+  for (const re of BLOCKED_HOST_PATTERNS) {
+    if (re.test(host)) {
+      return { ok: false, reason: `Blocked host ${host}` };
+    }
+  }
+  if (host.endsWith(".local") || host.endsWith(".internal")) {
+    return { ok: false, reason: `Blocked host ${host}` };
+  }
+  return { ok: true };
+}
+
+/** Soft push abstraction — records intent only; no delivery infra. */
+export interface PushIntent {
+  channel: "in_app" | "push_deferred";
+  userId: string;
+  title: string;
+  body: string;
+  meta?: Record<string, unknown>;
+}
+
+export function buildPushIntent(
+  input: Omit<PushIntent, "channel"> & { preparePushLater: boolean },
+): PushIntent[] {
+  const intents: PushIntent[] = [
+    {
+      channel: "in_app",
+      userId: input.userId,
+      title: input.title,
+      body: input.body,
+      meta: input.meta,
+    },
+  ];
+  if (input.preparePushLater) {
+    intents.push({
+      channel: "push_deferred",
+      userId: input.userId,
+      title: input.title,
+      body: input.body,
+      meta: { ...input.meta, status: "not_delivered_no_push_infra" },
+    });
+  }
+  return intents;
+}

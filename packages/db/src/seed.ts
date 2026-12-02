@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { PreferencesSchema } from "@signal/domain";
+import { SOURCE_REGISTRY } from "@signal/news";
 import { closeDb, getDb, schema } from "./client.js";
 import fixtureArticles from "./fixtures/articles.json" with { type: "json" };
 
@@ -40,53 +41,23 @@ async function main() {
 
   const feedExisting = await db.select().from(schema.sourceFeeds);
   if (feedExisting.length === 0) {
-    await db.insert(schema.sourceFeeds).values([
-      {
-        kind: "fixture",
-        name: "Phase 1 fixture corpus",
-        configJson: { path: "fixtures/articles.json" },
-        enabled: true,
-        licenseNotes:
-          "Synthetic fixture headlines/snippets for demo only. Not real news. Clearly labeled in UI.",
-      },
-      {
-        kind: "rss",
-        name: "Reuters World RSS",
-        configJson: {
-          url: "https://www.reutersagency.com/feed/?taxonomy=best-topics&post_type=best",
-        },
-        enabled: true,
-        licenseNotes:
-          "RSS metadata for personal non-substitutive use; link out; do not republish full text.",
-      },
-      {
-        kind: "rss",
-        name: "NPR News RSS",
-        configJson: { url: "https://feeds.npr.org/1001/rss.xml" },
-        enabled: true,
-        licenseNotes:
-          "NPR RSS terms: attribution + link-back; snippets only; no full-text hosting.",
-      },
-      {
-        kind: "rss",
-        name: "BBC World RSS",
-        configJson: { url: "http://feeds.bbci.co.uk/news/world/rss.xml" },
-        enabled: true,
-        licenseNotes:
-          "BBC RSS for personal use with linking; do not scrape paywalled/full body beyond feed fields.",
-      },
-      {
-        kind: "rss",
-        name: "The Guardian World RSS",
-        configJson: { url: "https://www.theguardian.com/world/rss" },
-        enabled: true,
-        licenseNotes:
-          "Guardian Open Platform / RSS: use feed fields with attribution; no wholesale republication.",
-      },
-    ]);
+    await db.insert(schema.sourceFeeds).values(
+      SOURCE_REGISTRY.map((entry) => ({
+        kind: entry.kind,
+        name: entry.name,
+        configJson: entry.url
+          ? { url: entry.url, registryId: entry.id }
+          : { path: "fixtures/articles.json", registryId: entry.id },
+        enabled: entry.enabledByDefault,
+        licenseNotes: entry.licenseNotes,
+        topicsJson: entry.topics,
+        coverageMode: entry.coverageMode,
+        scheduleMinutes: entry.scheduleMinutes,
+        healthJson: {},
+      })),
+    );
   }
 
-  // Ensure a followed narrative exists for Following experience
   const narratives = await db
     .select()
     .from(schema.narratives)
@@ -101,14 +72,12 @@ async function main() {
         topics: ["security", "world"],
       })
       .returning();
-    await db
-      .insert(schema.narrativeEvents)
-      .values({
-        narrativeId: n!.id,
-        kind: "previously_reported",
-        summary:
-          "Earlier coverage noted rising artillery exchanges and an initial call for talks.",
-      });
+    await db.insert(schema.narrativeEvents).values({
+      narrativeId: n!.id,
+      kind: "previously_reported",
+      summary:
+        "Earlier coverage noted rising artillery exchanges and an initial call for talks.",
+    });
 
     const current = PreferencesSchema.parse(
       (await db.select().from(schema.users).where(eq(schema.users.id, userId)))[0]
@@ -121,7 +90,9 @@ async function main() {
       .where(eq(schema.users.id, userId));
   }
 
-  console.log(`Seeded user ${email} (${userId}). Fixture article count available: ${fixtureArticles.length}`);
+  console.log(
+    `Seeded user ${email} (${userId}). Fixture article count available: ${fixtureArticles.length}. Registry feeds: ${SOURCE_REGISTRY.length}.`,
+  );
   await closeDb();
 }
 

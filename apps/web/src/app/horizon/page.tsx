@@ -3,14 +3,16 @@ import { EditionBanner } from "@/components/EditionBanner";
 import { SiteHeader } from "@/components/SiteHeader";
 import { EmptyState } from "@/components/StatusBlock";
 import { StoryCard } from "@/components/StoryCard";
-import { getEditionItems, getNotifications } from "@/lib/data";
+import { getEditionItems, getForecasts, getNotifications, getPipelineMetrics } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
 export default async function HorizonPage() {
-  const [{ edition, items }, notifications] = await Promise.all([
+  const [{ edition, items }, notifications, forecasts, metrics] = await Promise.all([
     getEditionItems("horizon"),
     getNotifications(),
+    getForecasts(12),
+    getPipelineMetrics(),
   ]);
   const unread = notifications.filter((n) => !n.read).length;
   const [lead, ...rest] = items;
@@ -85,11 +87,36 @@ export default async function HorizonPage() {
               </>
             ) : null}
 
+            {forecasts.length ? (
+              <section className="story-section">
+                <h2 className="kicker">Forecast register</h2>
+                <p className="muted" style={{ marginTop: 0, maxWidth: "40rem" }}>
+                  Open forecasts from analysis — facts vs predictions vs Signal analysis stay
+                  separated. Revisit status updates when you regenerate with new evidence.
+                </p>
+                <ul className="forecast-list">
+                  {forecasts.map((f) => (
+                    <li key={f.id}>
+                      <span className="badge">{f.status}</span>{" "}
+                      <span className="badge">{f.horizon}</span> {f.text}
+                      {f.revisitNote ? (
+                        <div className="muted" style={{ fontSize: "0.9rem" }}>
+                          Revisit: {f.revisitNote}
+                        </div>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+
             <DevPanel
               modelInfo={edition?.modelInfo}
               isFixture={edition?.isFixture}
               warnings={(edition?.warningsJson as string[]) ?? []}
               analysisModes={items.map((i) => i.analysis.analysisMode)}
+              metrics={metrics}
+              editionVersion={edition?.version}
             />
           </>
         )}
@@ -114,6 +141,18 @@ function HorizonLayers({
         <Layer title="AI analysis" items={notes.aiAnalysis} />
         <Layer title="Competing perspectives" items={notes.competingPerspectives} />
         <Layer title="Uncertainty" items={notes.uncertainty} />
+        {notes.forecasts?.length ? (
+          <div className="layer">
+            <strong>Tracked forecasts</strong>
+            <ul style={{ margin: "0.25rem 0 0", paddingLeft: "1.1rem" }}>
+              {notes.forecasts.map((f) => (
+                <li key={f.id}>
+                  [{f.status}] {f.text}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </div>
     </details>
   );

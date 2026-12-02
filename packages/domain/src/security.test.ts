@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  assertSafeOutboundUrl,
   citationsAreGrounded,
   filterGroundedCitations,
   sanitizeUntrustedText,
@@ -51,5 +52,12 @@ describe("prompt injection resistance", () => {
         ["https://reuters.com/real"],
       ),
     ).toEqual([{ url: "https://reuters.com/real" }]);
+  });
+
+  it("blocks SSRF to private hosts", () => {
+    expect(assertSafeOutboundUrl("http://127.0.0.1/rss").ok).toBe(false);
+    expect(assertSafeOutboundUrl("http://169.254.169.254/latest").ok).toBe(false);
+    expect(assertSafeOutboundUrl("file:///etc/passwd").ok).toBe(false);
+    expect(assertSafeOutboundUrl("https://feeds.npr.org/1001/rss.xml").ok).toBe(true);
   });
 });
