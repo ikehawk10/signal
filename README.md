@@ -4,7 +4,7 @@
 
 Personalized AI news intelligence — a calm modern newspaper that maximizes informedness while minimizing time, sensationalism, anxiety, and media manipulation.
 
-> **Phase 2 status:** Intelligence engine — live-capable acquisition, relation-aware clustering, editorial ranking, staged analysis, evidence integrity, versioned editions, story chat, expanded evals. Fixture path **verified**. Live LLM **not live-validated** without an API key (heuristic DEGRADED path labeled). No public deploy; no unapproved paid spend.
+> **Phase 2 status:** Intelligence engine — live-capable acquisition, relation-aware clustering, editorial ranking, single-pass analysis + checklist, evidence integrity, versioned edition snapshots, story chat, expanded evals. Fixture path **verified** with consumer DEGRADED labels. Live LLM **not live-validated** without an API key. No public deploy; no unapproved paid spend.
 
 ## Experiences
 
@@ -44,7 +44,7 @@ export OPENAI_MODEL=gpt-4o-mini   # optional
 pnpm pipeline:fixture
 ```
 
-Without a key, analysis uses a **clearly labeled DEGRADED heuristic** staged path.
+Without a key, analysis uses a **clearly labeled DEGRADED heuristic** single-pass path (checklist is retrospective, not multi-call stages).
 
 ### Optional Postgres
 

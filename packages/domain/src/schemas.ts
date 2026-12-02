@@ -149,6 +149,10 @@ export const AnalysisStageResultSchema = z.object({
   status: z.enum(["ok", "skipped", "degraded", "failed"]).default("ok"),
   summary: z.string().default(""),
   latencyMs: z.number().nonnegative().optional(),
+  /** How this stage was produced — checklist items are not separate model calls. */
+  execution: z
+    .enum(["single_pass_checklist", "separate_call"])
+    .default("single_pass_checklist"),
 });
 export type AnalysisStageResult = z.infer<typeof AnalysisStageResultSchema>;
 
@@ -164,6 +168,10 @@ export const StoryAnalysisSchema = z.object({
   narrativeContinuity: z.string().optional(),
   ranking: RankingExplanationSchema.optional(),
   evidenceIntegrity: EvidenceIntegritySchema.optional(),
+  /** Actual analyzer execution mode — not a multi-call stage machine unless set. */
+  analysisPass: z
+    .enum(["single_pass_heuristic", "single_pass_llm", "multi_stage"])
+    .default("single_pass_heuristic"),
   stages: z.array(AnalysisStageResultSchema).default([]),
   horizonNotes: z
     .object({

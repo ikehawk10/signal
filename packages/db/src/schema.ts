@@ -163,9 +163,8 @@ export const editionItems = pgTable("edition_items", {
   editionId: uuid("edition_id")
     .notNull()
     .references(() => editions.id),
-  clusterId: uuid("cluster_id")
-    .notNull()
-    .references(() => storyClusters.id),
+  /** Nullable so archived editions keep analysis snapshots after cluster graph rebuild. */
+  clusterId: uuid("cluster_id").references(() => storyClusters.id),
   experience: text("experience").notNull(), // briefing | horizon | discovery | following
   rank: integer("rank").notNull(),
   relevanceScore: doublePrecision("relevance_score").notNull().default(0),

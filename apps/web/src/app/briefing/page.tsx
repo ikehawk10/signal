@@ -43,7 +43,7 @@ export default async function BriefingPage() {
           <>
             {lead ? (
               <StoryCard
-                clusterId={lead.clusterId}
+                clusterId={lead.clusterId ?? lead.cluster.id}
                 title={lead.cluster.canonicalTitle}
                 analysis={lead.analysis}
                 rank={lead.rank}
@@ -65,7 +65,7 @@ export default async function BriefingPage() {
                   {supporting.map((item) => (
                     <StoryCard
                       key={item.id}
-                      clusterId={item.clusterId}
+                      clusterId={item.clusterId ?? item.cluster.id}
                       title={item.cluster.canonicalTitle}
                       analysis={item.analysis}
                       rank={item.rank}
@@ -92,7 +92,7 @@ export default async function BriefingPage() {
                   {remaining.map((item) => (
                     <StoryCard
                       key={item.id}
-                      clusterId={item.clusterId}
+                      clusterId={item.clusterId ?? item.cluster.id}
                       title={item.cluster.canonicalTitle}
                       analysis={item.analysis}
                       rank={item.rank}

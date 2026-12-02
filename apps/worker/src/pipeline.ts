@@ -10,6 +10,7 @@ import {
   PreferencesSchema,
   PipelineMetricsSchema,
   buildPushIntent,
+  classifyRelation,
   clusterArticles,
   contentHash,
   explainInclusion,
@@ -185,13 +186,21 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
   return { inserted, warnings, health: result.health };
 }
 
-async function rebuildClusters(db: Awaited<ReturnType<typeof getDb>>) {
-  const articles = await db
+async function rebuildClusters(
+  db: Awaited<ReturnType<typeof getDb>>,
+  opts: { fixtureOnly: boolean },
+) {
+  const allArticles = await db
     .select()
     .from(schema.rawArticles)
     .orderBy(desc(schema.rawArticles.publishedAt));
+  // Keep fixture and live corpora separate — never silently mix in one edition graph.
+  const articles = opts.fixtureOnly
+    ? allArticles.filter((a) => a.isFixture)
+    : allArticles.filter((a) => !a.isFixture);
 
-  // Detach narrative events; clear graph. Edition history shells kept separately.
+  // Preserve archived edition_items (analysis_json snapshots). Detach FKs before
+  // rotating the cluster graph so history remains readable.
   const linkedEvents = await db.select().from(schema.narrativeEvents);
   for (const event of linkedEvents) {
     if (event.clusterId) {
@@ -201,10 +210,37 @@ async function rebuildClusters(db: Awaited<ReturnType<typeof getDb>>) {
         .where(eq(schema.narrativeEvents.id, event.id));
     }
   }
-  await db.delete(schema.editionItems);
+  const priorItems = await db.select().from(schema.editionItems);
+  for (const item of priorItems) {
+    if (item.clusterId) {
+      await db
+        .update(schema.editionItems)
+        .set({ clusterId: null })
+        .where(eq(schema.editionItems.id, item.id));
+    }
+  }
+  // Chats point at cluster IDs that will rotate — clear rather than orphan.
+  await db.delete(schema.chatMessages);
+  await db.delete(schema.storyChats);
   await db.delete(schema.clusterArticles);
   await db.delete(schema.storyAnalyses);
-  await db.delete(schema.forecasts);
+  // Detach forecasts from clusters but keep register rows for Horizon history.
+  const priorForecasts = await db.select().from(schema.forecasts);
+  for (const f of priorForecasts) {
+    if (f.clusterId) {
+      await db
+        .update(schema.forecasts)
+        .set({
+          clusterId: null,
+          status: f.status === "open" ? "expired" : f.status,
+          revisitedAt: new Date(),
+          revisitNote:
+            f.revisitNote ??
+            "Cluster graph rebuilt; prior forecast detached from live cluster id.",
+        })
+        .where(eq(schema.forecasts.id, f.id));
+    }
+  }
   await db.delete(schema.storyClusters);
 
   const keyed = new Map<string, typeof articles>();
@@ -221,20 +257,44 @@ async function rebuildClusters(db: Awaited<ReturnType<typeof getDb>>) {
   }
 
   const clustered = [
-    ...[...keyed.values()].map((group) => ({
-      representativeId: group[0]!.id,
-      articleIds: group.map((g) => g.id),
-      scores: Object.fromEntries(group.map((g) => [g.id, 1])),
-      relations: Object.fromEntries(
-        group.map((g) => [g.id, "corroboration" as const]),
-      ),
-      canonicalTitle: group[0]!.title,
-      stableKey: contentHash([
-        (group[0]!.rawPayloadJson as { clusterKey?: string }).clusterKey ??
-          group[0]!.title,
-      ]),
-      entities: [] as string[],
-    })),
+    ...[...keyed.values()].map((group) => {
+      const rep = group[0]!;
+      const repArticle = {
+        id: rep.id,
+        title: rep.title,
+        url: rep.url,
+        publisher: rep.publisher,
+        publishedAt: rep.publishedAt?.toISOString() ?? null,
+      };
+      return {
+        representativeId: rep.id,
+        articleIds: group.map((g) => g.id),
+        scores: Object.fromEntries(group.map((g) => [g.id, 1])),
+        relations: Object.fromEntries(
+          group.map((g) => [
+            g.id,
+            g.id === rep.id
+              ? ("corroboration" as const)
+              : classifyRelation(
+                  {
+                    id: g.id,
+                    title: g.title,
+                    url: g.url,
+                    publisher: g.publisher,
+                    publishedAt: g.publishedAt?.toISOString() ?? null,
+                  },
+                  repArticle,
+                  0.85,
+                ),
+          ]),
+        ),
+        canonicalTitle: rep.title,
+        stableKey: contentHash([
+          (rep.rawPayloadJson as { clusterKey?: string }).clusterKey ?? rep.title,
+        ]),
+        entities: [] as string[],
+      };
+    }),
     ...clusterArticles(
       unkeyed.map((a) => ({
         id: a.id,
@@ -378,11 +438,15 @@ async function buildEdition(
   );
   const links = await db.select().from(schema.clusterArticles);
   const sourceCountByCluster = new Map<string, number>();
+  const relationKindsByCluster = new Map<string, string[]>();
   for (const l of links) {
     sourceCountByCluster.set(
       l.clusterId,
       (sourceCountByCluster.get(l.clusterId) ?? 0) + 1,
     );
+    const kinds = relationKindsByCluster.get(l.clusterId) ?? [];
+    kinds.push(l.relationKind);
+    relationKindsByCluster.set(l.clusterId, kinds);
   }
 
   const rankable = clusters.map((c) => ({
@@ -392,6 +456,7 @@ async function buildEdition(
     globalImportance: c.globalImportance,
     discoveryScore: c.discoveryScore,
     sourceCount: sourceCountByCluster.get(c.id) ?? 1,
+    relationKinds: relationKindsByCluster.get(c.id) ?? [],
     summary: String(
       (analysisByCluster.get(c.id) as { whatHappened?: string } | undefined)
         ?.whatHappened ?? "",
@@ -599,15 +664,36 @@ async function main() {
   const prefs = PreferencesSchema.parse(user.settingsJson ?? {});
   const editionDate = todayInTz(prefs.timezone);
   const mode = fixtureOnly ? "fixture" : "live";
-  const jobKey = `edition:${user.id}:${editionDate}:${mode}:${Date.now()}`;
+  const jobKey = `edition:${user.id}:${editionDate}:${mode}`;
 
-  await db.insert(schema.jobs).values({
-    jobKey,
-    kind: "edition_pipeline",
-    status: "running",
-    attempts: 1,
-    payloadJson: { mode, editionDate },
-  });
+  const existingJob = await db
+    .select()
+    .from(schema.jobs)
+    .where(eq(schema.jobs.jobKey, jobKey));
+  if (existingJob[0]?.status === "running") {
+    console.log(`Job ${jobKey} already running — exiting (idempotent).`);
+    await closeDb();
+    return;
+  }
+  if (existingJob.length) {
+    await db
+      .update(schema.jobs)
+      .set({
+        status: "running",
+        attempts: (existingJob[0]!.attempts ?? 0) + 1,
+        updatedAt: new Date(),
+        payloadJson: { mode, editionDate },
+      })
+      .where(eq(schema.jobs.jobKey, jobKey));
+  } else {
+    await db.insert(schema.jobs).values({
+      jobKey,
+      kind: "edition_pipeline",
+      status: "running",
+      attempts: 1,
+      payloadJson: { mode, editionDate },
+    });
+  }
 
   const [pipelineRun] = await db
     .insert(schema.pipelineRuns)
@@ -624,25 +710,33 @@ async function main() {
     coverageMode?: "headline" | "excerpt" | "full";
   }> = [];
   let liveInserted = 0;
+  let fixtureInserted = 0;
 
   try {
     const feeds = await db.select().from(schema.sourceFeeds);
     const fixtureFeed = feeds.find((f) => f.kind === "fixture");
 
-    const fixtureInserted = await ingestFixtures(db, fixtureFeed?.id);
-    console.log(`Ingested ${fixtureInserted} fixture articles.`);
-
-    if (allowLive) {
+    // Do not silently co-ingest fixtures with live — keep corpora separate.
+    if (fixtureOnly || !allowLive) {
+      fixtureInserted = await ingestFixtures(db, fixtureFeed?.id);
+      console.log(`Ingested ${fixtureInserted} fixture articles.`);
+      warnings.push(
+        "DEGRADED: Fixture mode — heuristic/demo corpus. Not live news acquisition.",
+      );
+    } else {
       const live = await ingestLive(db);
       liveInserted = live.inserted;
       warnings.push(...live.warnings);
       health = live.health;
       console.log(`Ingested ${liveInserted} live RSS articles.`);
-    } else {
-      warnings.push("Live RSS skipped (fixture mode). DEGRADED for live acquisition.");
+      if (liveInserted === 0) {
+        warnings.push(
+          "Live ingest returned 0 new articles. Fixture corpus was not co-ingested.",
+        );
+      }
     }
 
-    // Archive current editions before cluster rebuild clears items.
+    // Archive current editions; item snapshots stay attached to archived rows.
     const currentEditions = await db
       .select()
       .from(schema.editions)
@@ -655,15 +749,17 @@ async function main() {
     }
     if (currentEditions.length) {
       warnings.push(
-        `Archived ${currentEditions.length} prior edition(s). Version history retained; item rows refresh with new cluster graph.`,
+        `Archived ${currentEditions.length} prior edition(s) with item snapshots (analysis_json retained; cluster_ids detached on rebuild).`,
       );
     }
 
-    const { clusterIds, articleCount } = await rebuildClusters(db);
+    const { clusterIds, articleCount } = await rebuildClusters(db, {
+      fixtureOnly: fixtureOnly || !allowLive,
+    });
     console.log(`Built ${clusterIds.length} clusters from ${articleCount} articles.`);
 
     const models = await analyzeClusters(db, clusterIds, prefs.depth, user.id);
-    const modelInfo = models.join(",") || "heuristic-v2-staged";
+    const modelInfo = models.join(",") || "heuristic-v2-single-pass";
 
     const ledger = getCostLedger();
     for (const entry of ledger) {
@@ -709,7 +805,7 @@ async function main() {
       prefs,
       warnings,
       modelInfo,
-      fixtureOnly || liveInserted === 0,
+      fixtureOnly || !allowLive,
       liveInserted,
       metrics,
     );

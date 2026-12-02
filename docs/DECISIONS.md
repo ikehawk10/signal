@@ -152,7 +152,9 @@ Format inspired by lightweight ADRs without the ceremony.
 | D5 | 2026-12-02 | Local PGlite for zero-config; Postgres schema retained for cutover | Phase 1 implementation |
 | D6 | 2026-12-02 | **No vector DB** for clustering — title/entity/time/topic heuristics suffice at corpus scale | Phase 2 lead |
 | D7 | 2026-12-02 | **Versioned editions** (`version` + `is_current`) instead of destructive same-day overwrite | Phase 2 lead |
-| D8 | 2026-12-02 | **Staged analysis** always runs (heuristic or LLM); stages persisted for inspectability | Phase 2 lead |
+| D8 | 2026-12-02 | **Single-pass analysis** with retrospective checklist (not multi-call stages); `analysisPass` persisted | Phase 2 lead (clarified after external review) |
+| D11 | 2026-12-02 | Edition archive keeps **item snapshots**; rebuild detaches `cluster_id` instead of deleting history rows | Phase 2 lead (review must-fix) |
+| D12 | 2026-12-02 | Fixture vs live ingest never silently mixed in one pipeline run | Phase 2 lead (review should-fix) |
 | D9 | 2026-12-02 | **Coverage modes** headline/excerpt only from RSS; refuse full/paywall bypass | Phase 2 lead |
 | D10 | 2026-12-02 | Story chat grounded + voice-ready schema; **no realtime voice** | Phase 2 lead |
 

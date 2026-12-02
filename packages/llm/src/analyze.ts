@@ -44,7 +44,13 @@ function stage(
   status: AnalysisStageResult["status"] = "ok",
   latencyMs?: number,
 ): AnalysisStageResult {
-  return { stage: name, status, summary, latencyMs };
+  return {
+    stage: name,
+    status,
+    summary: `${summary} [single-pass checklist — not a separate model call]`,
+    latencyMs,
+    execution: "single_pass_checklist",
+  };
 }
 
 function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
@@ -172,6 +178,7 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
     narrativeContinuity:
       "See Following timeline for material changes vs previously reported context.",
     evidenceIntegrity,
+    analysisPass: "single_pass_heuristic",
     stages,
     horizonNotes: input.experienceHints?.horizon
       ? {
@@ -205,7 +212,7 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
       : undefined,
     analysisMode: "heuristic",
     warnings: [
-      "DEGRADED: Generated without a live LLM API key — heuristic staged analysis from titles/snippets only. Not live-validated LLM quality.",
+      "DEGRADED: Generated without a live LLM API key — single-pass heuristic checklist over titles/snippets only. Not a multi-stage LLM pipeline. Not live-validated LLM quality.",
     ],
   });
 
@@ -214,7 +221,7 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
     latencyMs: Date.now() - started,
   };
 
-  return { analysis, modelInfo: "heuristic-v2-staged", stages };
+  return { analysis, modelInfo: "heuristic-v2-single-pass", stages };
 }
 
 async function openaiStagedAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> {
@@ -286,13 +293,23 @@ Respond with JSON matching StoryAnalysis fields (whatHappened, whyItMatters, imp
       sources: input.sources,
       coverageMode: "excerpt",
     });
+    analysis.analysisPass = "single_pass_llm";
     const stages: AnalysisStageResult[] = ANALYSIS_STAGE_ORDER.map((name) =>
-      stage(name, `LLM stage ${name}`, "ok", completion.latencyMs),
+      stage(
+        name,
+        `Mapped from one ${completion.provider} JSON completion`,
+        "ok",
+        completion.latencyMs,
+      ),
     );
     analysis.stages = stages;
+    analysis.warnings = [
+      ...(analysis.warnings ?? []),
+      "Analysis pass: single LLM call mapped onto a retrospective checklist — stages were not executed as separate calls.",
+    ];
     if (completion.degraded) {
       analysis.warnings = [
-        ...(analysis.warnings ?? []),
+        ...analysis.warnings,
         completion.error ?? "LLM degraded",
       ];
     }
@@ -307,8 +324,8 @@ Respond with JSON matching StoryAnalysis fields (whatHappened, whyItMatters, imp
 }
 
 /**
- * Staged analysis. Prefers OpenAI when keyed; otherwise heuristic stages.
- * Malformed LLM output falls back to heuristic.
+ * Single-pass analysis with a retrospective stage checklist.
+ * Prefers OpenAI when keyed; otherwise heuristic. Not a multi-call stage machine.
  */
 export async function analyzeStory(input: AnalyzeInput): Promise<AnalyzeResult> {
   if (!input.sources.length) {
@@ -319,7 +336,7 @@ export async function analyzeStory(input: AnalyzeInput): Promise<AnalyzeResult> 
   return heuristicAnalyze(input);
 }
 
-/** Alias for Phase 2 naming. */
+/** Alias — name retained; execution is single-pass + checklist. */
 export const analyzeStoryStaged = analyzeStory;
 
 export { heuristicAnalyze, getCostLedger };

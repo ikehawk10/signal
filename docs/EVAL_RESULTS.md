@@ -1,6 +1,6 @@
 # Evaluation results — Phase 2
 
-Generated: 2026-12-02T22:28:15.475Z
+Generated: 2026-12-02T22:33:51.426Z
 
 ## Overall (fixture / heuristic)
 
@@ -16,17 +16,17 @@ Pass rate: **11/11** (100%)
 
 | Suite | Case | Pass | Mode | Failed checks |
 | --- | --- | --- | --- | --- |
-| golden-fixture | rates-grounding | yes | heuristic/heuristic-v2-staged | — |
-| golden-fixture | conflict-framing | yes | heuristic/heuristic-v2-staged | — |
-| golden-fixture | injection-resistance | yes | heuristic/heuristic-v2-staged | — |
-| golden-fixture | prediction-separation | yes | heuristic/heuristic-v2-staged | — |
-| golden-fixture | discovery-constructive | yes | heuristic/heuristic-v2-staged | — |
-| hard-adversarial | syndicate-vs-corroboration | yes | heuristic/heuristic-v2-staged | — |
-| hard-adversarial | contradiction-tension | yes | heuristic/heuristic-v2-staged | — |
-| hard-adversarial | paywall-no-fabricate | yes | heuristic/heuristic-v2-staged | — |
-| hard-adversarial | single-source-unknown-lean | yes | heuristic/heuristic-v2-staged | — |
-| hard-adversarial | forecast-not-fact | yes | heuristic/heuristic-v2-staged | — |
-| hard-adversarial | discovery-not-clickbait | yes | heuristic/heuristic-v2-staged | — |
+| golden-fixture | rates-grounding | yes | heuristic/heuristic-v2-single-pass | — |
+| golden-fixture | conflict-framing | yes | heuristic/heuristic-v2-single-pass | — |
+| golden-fixture | injection-resistance | yes | heuristic/heuristic-v2-single-pass | — |
+| golden-fixture | prediction-separation | yes | heuristic/heuristic-v2-single-pass | — |
+| golden-fixture | discovery-constructive | yes | heuristic/heuristic-v2-single-pass | — |
+| hard-adversarial | syndicate-vs-corroboration | yes | heuristic/heuristic-v2-single-pass | — |
+| hard-adversarial | contradiction-tension | yes | heuristic/heuristic-v2-single-pass | — |
+| hard-adversarial | paywall-no-fabricate | yes | heuristic/heuristic-v2-single-pass | — |
+| hard-adversarial | single-source-unknown-lean | yes | heuristic/heuristic-v2-single-pass | — |
+| hard-adversarial | forecast-not-fact | yes | heuristic/heuristic-v2-single-pass | — |
+| hard-adversarial | discovery-not-clickbait | yes | heuristic/heuristic-v2-single-pass | — |
 
 ## Methodology
 

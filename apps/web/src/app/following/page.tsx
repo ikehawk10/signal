@@ -28,7 +28,9 @@ export default async function FollowingPage() {
           title="Following"
           subtitle="Persistent narratives with history — material updates distinguished from what was already reported."
           date={edition?.editionDate}
+          modelInfo={edition?.modelInfo}
           isFixture={edition?.isFixture}
+          warnings={(edition?.warningsJson as string[]) ?? []}
           experience="following"
         />
 
@@ -86,7 +88,7 @@ export default async function FollowingPage() {
               {items.map((item, index) => (
                 <StoryCard
                   key={item.id}
-                  clusterId={item.clusterId}
+                  clusterId={item.clusterId ?? item.cluster.id}
                   title={item.cluster.canonicalTitle}
                   analysis={item.analysis}
                   experienceNote="Followed narrative"

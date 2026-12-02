@@ -32,7 +32,19 @@ export function scoreSignificance(
 ): RankingDimension[] {
   const relevance = personalRelevance(story, prefs);
   const sourceCount = story.sourceCount ?? 1;
-  const corroboration = clamp01((sourceCount - 1) / 3);
+  const kinds = story.relationKinds ?? [];
+  const independentKinds = kinds.filter((k) =>
+    ["corroboration", "related", "new_development"].includes(k),
+  ).length;
+  const syndicateHeavy =
+    kinds.filter((k) => k === "syndicate" || k === "duplicate").length >
+    Math.max(1, kinds.length / 2);
+  // Prefer independent relation kinds over raw outlet count (syndicate ≠ corroboration).
+  const corroboration = clamp01(
+    syndicateHeavy
+      ? Math.min(0.45, (sourceCount - 1) / 4)
+      : Math.max((sourceCount - 1) / 3, independentKinds / 3),
+  );
   const novelty = story.previouslyReported ? 0.25 : 0.7;
   const urgency = clamp01(
     story.freshnessHours == null
@@ -72,9 +84,13 @@ export function scoreSignificance(
       key: "corroboration",
       score: corroboration,
       note:
-        sourceCount > 1
-          ? `${sourceCount} independent outlets in cluster.`
-          : "Single-source — treat as provisional.",
+        sourceCount <= 1
+          ? "Single-source — treat as provisional."
+          : syndicateHeavy
+            ? `${sourceCount} outlets, but relation kinds look syndicate/duplicate-heavy — not full independence.`
+            : kinds.length
+              ? `${sourceCount} outlets; relations include ${[...new Set(kinds)].join(", ")}.`
+              : `${sourceCount} outlets in cluster (relation kinds unavailable).`,
     },
     {
       key: "actionability",

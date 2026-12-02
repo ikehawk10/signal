@@ -121,7 +121,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS editions_user_date_version_uidx ON editions(us
 CREATE TABLE IF NOT EXISTS edition_items (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   edition_id uuid NOT NULL REFERENCES editions(id),
-  cluster_id uuid NOT NULL REFERENCES story_clusters(id),
+  cluster_id uuid REFERENCES story_clusters(id),
   experience text NOT NULL,
   rank integer NOT NULL,
   relevance_score double precision NOT NULL DEFAULT 0,
@@ -243,6 +243,9 @@ ALTER TABLE editions ADD COLUMN IF NOT EXISTS is_current boolean NOT NULL DEFAUL
 ALTER TABLE editions ADD COLUMN IF NOT EXISTS metrics_json jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 ALTER TABLE edition_items ADD COLUMN IF NOT EXISTS ranking_json jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+-- Allow archived edition_items to detach from rebuilt cluster graph while keeping analysis snapshots
+ALTER TABLE edition_items ALTER COLUMN cluster_id DROP NOT NULL;
 
 -- Drop Phase 1 unique(user, date) if present so versioned editions can coexist
 DROP INDEX IF EXISTS editions_user_date_uidx;

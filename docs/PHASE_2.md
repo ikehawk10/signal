@@ -5,12 +5,15 @@
 | Area | Status |
 | --- | --- |
 | Fixture briefing end-to-end | **verified** |
-| Live RSS acquisition path | **partial** (implemented; depends on network/feed availability) |
-| Live LLM staged analysis | **not live-validated** (no `OPENAI_API_KEY` in this environment) |
-| Heuristic staged analysis | **verified** |
+| Live RSS acquisition path | **partial** (implemented; depends on network/feed availability; not co-mixed with fixtures) |
+| Live LLM analysis | **not live-validated** (no `OPENAI_API_KEY` in this environment) |
+| Heuristic single-pass analysis + checklist | **verified** |
+| Consumer DEGRADED labeling on edition chrome | **verified** |
+| Versioned editions with item snapshots | **verified** (analysis_json retained; cluster_ids detach on rebuild) |
 | Story exploration chat | **verified** (heuristic grounding without key) |
-| Postgres Docker Compose | **partial** (compose + schema ready; runtime default remains PGlite) |
+| Postgres Docker Compose | **partial** (compose shipped; runtime still PGlite unless driver wired) |
 | Push notifications | **deferred** (in-app + push abstraction only) |
+| Multi-call stage machine | **deferred** — checklist is retrospective over a single pass |
 | Vector / embedding clustering | **deferred** (no measured need) |
 | Public deploy | **blocked** (by design) |
 
@@ -19,12 +22,12 @@
 - Configurable source registry across topics with concurrent bounded ingest, retries/backoff, health, normalize, canonical URLs, coverage modes (`headline`/`excerpt`; full refused), provenance, SSRF guards, no paywall bypass
 - Clustering with relation kinds (duplicate / corroboration / syndicate / related / new_development), stable keys, entity/time/topic signals
 - Editorial ranking with multi-dimension significance + inspectable why-included; anti-filter-bubble floor retained
-- Staged AI analysis (10 stages) with Zod validation, evidence integrity, epistemic labels (fact/claim/interpretation/forecast)
-- Versioned editions (`version`, `is_current`) so regen archives prior shells without silent overwrite
-- Horizon forecast register; Following material-change + push abstraction; Discovery worldview angles
+- **Single-pass** AI analysis with a retrospective 10-item checklist (not separately executed stage calls), Zod validation, evidence integrity, epistemic labels
+- Versioned editions (`version`, `is_current`) archive prior editions **with item snapshots** (`analysis_json`); cluster graph rebuild detaches `cluster_id` rather than deleting historical items
+- Horizon forecast register (prior forecasts expire/detach on rebuild); Following material-change + push abstraction; Discovery worldview angles
 - Grounded story chat with persisted context; voice-ready message schema (no realtime voice)
 - Provider-agnostic LLM layer (OpenAI live path, Anthropic reserved, heuristic fallback), cost ledger, spending limit, cache
-- Pipeline metrics in developer panel; expanded golden + hard/adversarial evals
+- Pipeline metrics in developer panel **and** DEGRADED/fixture labeling on consumer edition banners
 - Docker Compose Postgres optional; PGlite still zero-config default
 
 ## Live vs fixture

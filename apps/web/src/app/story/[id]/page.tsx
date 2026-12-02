@@ -166,16 +166,27 @@ export default async function StoryPage({
             {stages?.length ? (
               <details className="expandable story-section">
                 <summary style={{ fontFamily: "var(--sans)" }}>
-                  Analysis stages
+                  Analysis checklist (single pass)
                 </summary>
+                <p className="muted" style={{ fontSize: "0.92rem" }}>
+                  {analysis.analysisPass === "single_pass_llm"
+                    ? "One LLM JSON completion mapped onto this checklist — not separately executed stage calls."
+                    : "One heuristic pass mapped onto this checklist — not a multi-stage model pipeline."}
+                </p>
                 <ol style={{ paddingLeft: "1.1rem" }}>
-                  {(stages as Array<{ stage: string; summary: string; status: string }>).map(
-                    (s) => (
-                      <li key={s.stage}>
-                        <strong>{s.stage}</strong> [{s.status}] — {s.summary}
-                      </li>
-                    ),
-                  )}
+                  {(
+                    stages as Array<{
+                      stage: string;
+                      summary: string;
+                      status: string;
+                      execution?: string;
+                    }>
+                  ).map((s) => (
+                    <li key={s.stage}>
+                      <strong>{s.stage}</strong> [{s.status}
+                      {s.execution ? ` · ${s.execution}` : ""}] — {s.summary}
+                    </li>
+                  ))}
                 </ol>
               </details>
             ) : null}

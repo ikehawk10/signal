@@ -42,6 +42,10 @@ export function StoryCard({
       ) : null}
       {experienceNote ? <span className="badge">{experienceNote}</span> : null}
       {isFixture ? <span className="badge fixture">Fixture data</span> : null}
+      {analysis.analysisMode === "heuristic" ||
+      analysis.warnings.some((w) => /DEGRADED/i.test(w)) ? (
+        <span className="badge degraded">DEGRADED</span>
+      ) : null}
     </div>
   );
 

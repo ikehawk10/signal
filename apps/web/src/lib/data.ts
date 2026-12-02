@@ -76,17 +76,23 @@ async function hydrateItems(
 ) {
   if (!items.length) return [];
   const db = await getDb();
-  const clusterIds = items.map((i) => i.clusterId);
-  const clusters = await db
-    .select()
-    .from(schema.storyClusters)
-    .where(inArray(schema.storyClusters.id, clusterIds));
+  const clusterIds = items
+    .map((i) => i.clusterId)
+    .filter((id): id is string => Boolean(id));
+  const clusters = clusterIds.length
+    ? await db
+        .select()
+        .from(schema.storyClusters)
+        .where(inArray(schema.storyClusters.id, clusterIds))
+    : [];
   const clusterMap = new Map(clusters.map((c) => [c.id, c]));
 
-  const links = await db
-    .select()
-    .from(schema.clusterArticles)
-    .where(inArray(schema.clusterArticles.clusterId, clusterIds));
+  const links = clusterIds.length
+    ? await db
+        .select()
+        .from(schema.clusterArticles)
+        .where(inArray(schema.clusterArticles.clusterId, clusterIds))
+    : [];
   const articleIds = [...new Set(links.map((l) => l.articleId))];
   const articles = articleIds.length
     ? await db
@@ -96,7 +102,10 @@ async function hydrateItems(
     : [];
   const articleMap = new Map(articles.map((a) => [a.id, a]));
   const articlesByCluster = new Map<string, typeof articles>();
-  const relationsByCluster = new Map<string, Array<{ articleId: string; relationKind: string }>>();
+  const relationsByCluster = new Map<
+    string,
+    Array<{ articleId: string; relationKind: string }>
+  >();
   for (const link of links) {
     const list = articlesByCluster.get(link.clusterId) ?? [];
     const article = articleMap.get(link.articleId);
@@ -107,13 +116,31 @@ async function hydrateItems(
     relationsByCluster.set(link.clusterId, rels);
   }
 
-  return items.map((item) => ({
-    ...item,
-    cluster: clusterMap.get(item.clusterId)!,
-    articles: articlesByCluster.get(item.clusterId) ?? [],
-    relations: relationsByCluster.get(item.clusterId) ?? [],
-    analysis: item.analysisJson as StoryAnalysis,
-  }));
+  return items.map((item) => {
+    const analysis = item.analysisJson as StoryAnalysis;
+    const cluster = item.clusterId ? clusterMap.get(item.clusterId) : undefined;
+    return {
+      ...item,
+      cluster: cluster ?? {
+        id: item.clusterId ?? item.id,
+        canonicalTitle:
+          (analysis as { whatHappened?: string })?.whatHappened?.slice(0, 120) ||
+          "Archived story",
+        primaryTopics: [] as string[],
+        stableKey: "",
+        globalImportance: 0.5,
+        discoveryScore: 0.3,
+      },
+      articles: item.clusterId
+        ? (articlesByCluster.get(item.clusterId) ?? [])
+        : [],
+      relations: item.clusterId
+        ? (relationsByCluster.get(item.clusterId) ?? [])
+        : [],
+      analysis,
+      archivedSnapshot: !item.clusterId,
+    };
+  });
 }
 
 export async function getStory(clusterId: string) {

@@ -27,6 +27,7 @@ export default async function HorizonPage() {
           date={edition?.editionDate}
           modelInfo={edition?.modelInfo}
           isFixture={edition?.isFixture}
+          warnings={(edition?.warningsJson as string[]) ?? []}
           experience="horizon"
         />
 
@@ -39,7 +40,7 @@ export default async function HorizonPage() {
             {lead ? (
               <>
                 <StoryCard
-                  clusterId={lead.clusterId}
+                  clusterId={lead.clusterId ?? lead.cluster.id}
                   title={lead.cluster.canonicalTitle}
                   analysis={lead.analysis}
                   experienceNote="Longer view"
@@ -67,7 +68,7 @@ export default async function HorizonPage() {
                   {rest.map((item) => (
                     <div key={item.id}>
                       <StoryCard
-                        clusterId={item.clusterId}
+                        clusterId={item.clusterId ?? item.cluster.id}
                         title={item.cluster.canonicalTitle}
                         analysis={item.analysis}
                         experienceNote="Longer view"
