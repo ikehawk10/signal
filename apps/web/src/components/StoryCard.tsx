@@ -42,6 +42,10 @@ export function StoryCard({
       ) : null}
       {experienceNote ? <span className="badge">{experienceNote}</span> : null}
       {isFixture ? <span className="badge fixture">Fixture data</span> : null}
+      {analysis.analysisMode === "heuristic" ||
+      analysis.warnings.some((w) => /DEGRADED/i.test(w)) ? (
+        <span className="badge degraded">DEGRADED</span>
+      ) : null}
     </div>
   );
 
@@ -64,7 +68,13 @@ export function StoryCard({
         <details className="expandable" style={{ marginTop: "0.85rem" }}>
           <summary>Depth, citations & framing evidence</summary>
           <div className="panel">
-            <p style={{ marginTop: 0 }}>
+            {analysis.ranking ? (
+              <p style={{ marginTop: 0 }} className="muted">
+                <strong style={{ color: "var(--ink-soft)" }}>Why included.</strong>{" "}
+                {analysis.ranking.whyIncluded}
+              </p>
+            ) : null}
+            <p style={{ marginTop: analysis.ranking ? "0.75rem" : 0 }}>
               <strong>Implications.</strong> {analysis.implications}
             </p>
             <hr className="rule" style={{ margin: "0.85rem 0" }} />

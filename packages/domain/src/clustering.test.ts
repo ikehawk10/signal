@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canonicalizeUrl,
+  classifyRelation,
   clusterArticles,
   contentHash,
   titleSimilarity,
@@ -58,5 +59,45 @@ describe("clustering", () => {
   it("hashes content deterministically", () => {
     expect(contentHash(["a", "b"])).toBe(contentHash(["a", "b"]));
     expect(contentHash(["a", "b"])).not.toBe(contentHash(["a", "c"]));
+  });
+
+  it("classifies duplicate vs corroboration relations", () => {
+    const a = {
+      id: "1",
+      title: "Central banks hold rates as inflation cools",
+      url: "https://reuters.com/a",
+      publisher: "Reuters",
+      publishedAt: "2026-12-01T12:00:00.000Z",
+    };
+    const b = {
+      id: "2",
+      title: "Central banks hold rates as inflation cools",
+      url: "https://reuters.com/a",
+      publisher: "Reuters",
+      publishedAt: "2026-12-01T12:00:00.000Z",
+    };
+    const c = {
+      id: "3",
+      title: "Central banks keep rates unchanged amid cooling inflation",
+      url: "https://apnews.com/b",
+      publisher: "Associated Press",
+      publishedAt: "2026-12-01T13:00:00.000Z",
+    };
+    expect(classifyRelation(b, a, 1)).toBe("duplicate");
+    expect(["corroboration", "syndicate", "related"]).toContain(
+      classifyRelation(c, a, 0.7),
+    );
+  });
+
+  it("assigns stable keys to clusters", () => {
+    const clusters = clusterArticles([
+      {
+        id: "1",
+        title: "UN Security Council meets over escalating border conflict",
+        url: "https://bbc.example/1",
+        publisher: "BBC",
+      },
+    ]);
+    expect(clusters[0]?.stableKey).toMatch(/^[0-9a-f]+$/);
   });
 });

@@ -1,8 +1,8 @@
 # Architecture — Signal
 
-> Phase 1 implemented. Distinguishes **CONFIRMED** preferences, **ASSUMPTIONS**, and **RECOMMENDATIONS**. Costs and provider terms change; re-verify before purchasing.
+> Phase 2 intelligence engine implemented on the Phase 1 modular monolith. Distinguishes **CONFIRMED** preferences, **ASSUMPTIONS**, and **RECOMMENDATIONS**. Costs and provider terms change; re-verify before purchasing.
 
-**Phase 1 runtime note:** the modular monolith lives under `apps/*` and `packages/*`. Local DB is embedded **PGlite** (Postgres-compatible Drizzle schema) for zero-config demos; `DATABASE_URL` Postgres cutover remains the production path.
+**Runtime note:** `apps/*` + `packages/*`. Local DB is embedded **PGlite** (Postgres-compatible Drizzle schema) for zero-config demos; optional `docker-compose.yml` Postgres for cutover experiments. See [DATA_FLOW.md](DATA_FLOW.md), [AI_PIPELINE.md](AI_PIPELINE.md), [PHASE_2.md](PHASE_2.md).
 
 ---
 

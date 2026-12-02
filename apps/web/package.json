@@ -11,6 +11,7 @@
   "dependencies": {
     "@signal/db": "workspace:*",
     "@signal/domain": "workspace:*",
+    "@signal/llm": "workspace:*",
     "drizzle-orm": "^0.44.1",
     "next": "^15.3.3",
     "react": "^19.1.0",

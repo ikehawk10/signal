@@ -25,7 +25,7 @@ describe("llm analyze", () => {
   };
 
   it("produces schema-valid heuristic analysis with grounded citations", () => {
-    const { analysis } = heuristicAnalyze(input);
+    const { analysis, stages } = heuristicAnalyze(input);
     const parsed = StoryAnalysisSchema.parse(analysis);
     expect(parsed.claims.some((c) => c.label === "fact")).toBe(true);
     for (const claim of parsed.claims) {
@@ -34,6 +34,11 @@ describe("llm analyze", () => {
       }
     }
     expect(parsed.sourceLeans[0]?.lean).not.toBeUndefined();
+    expect(stages.length).toBeGreaterThanOrEqual(8);
+    expect(parsed.analysisPass).toBe("single_pass_heuristic");
+    expect(stages.every((s) => s.execution === "single_pass_checklist")).toBe(true);
+    expect(parsed.evidenceIntegrity?.groundedClaimCount).toBeGreaterThan(0);
+    expect(parsed.warnings.some((w) => /DEGRADED/i.test(w))).toBe(true);
   });
 
   it("rejects malformed llm-shaped payloads via zod", () => {

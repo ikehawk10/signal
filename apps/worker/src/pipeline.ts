@@ -8,14 +8,24 @@ import {
 } from "@signal/db";
 import {
   PreferencesSchema,
+  PipelineMetricsSchema,
+  buildPushIntent,
+  classifyRelation,
   clusterArticles,
   contentHash,
+  explainInclusion,
   selectBriefing,
   selectDiscovery,
   type Preferences,
+  type RankingExplanation,
 } from "@signal/domain";
-import { analyzeStory } from "@signal/llm";
-import { fetchRssFeed, normalizeFixtureArticle } from "@signal/news";
+import { analyzeStory, estimateOperatingCosts, getCostLedger } from "@signal/llm";
+import {
+  SOURCE_REGISTRY,
+  ingestRegistry,
+  normalizeFixtureArticle,
+  type SourceRegistryEntry,
+} from "@signal/news";
 
 function todayInTz(tz: string): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -59,6 +69,7 @@ async function ingestFixtures(
     topics?: string[];
     globalImportance?: number;
     discoveryScore?: number;
+    clusterKey?: string;
   }>) {
     const article = normalizeFixtureArticle(raw);
     const existing = await db
@@ -70,6 +81,7 @@ async function ingestFixtures(
       sourceFeedId: feedId,
       externalId: article.externalId,
       url: article.url,
+      canonicalUrl: article.canonicalUrl ?? article.url,
       title: article.title,
       snippet: article.snippet,
       publisher: article.publisher,
@@ -79,10 +91,13 @@ async function ingestFixtures(
         ...article.rawPayload,
         globalImportance: raw.globalImportance,
         discoveryScore: raw.discoveryScore,
-        clusterKey: (raw as { clusterKey?: string }).clusterKey,
+        clusterKey: raw.clusterKey,
       },
       contentHash: article.contentHash,
       topics: article.topics,
+      coverageMode: article.coverageMode,
+      freshnessHours: article.freshnessHours,
+      provenanceJson: article.provenance,
       isFixture: true,
     });
     inserted += 1;
@@ -90,56 +105,102 @@ async function ingestFixtures(
   return inserted;
 }
 
-async function ingestLiveRss(db: Awaited<ReturnType<typeof getDb>>) {
+async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
   const warnings: string[] = [];
-  const feeds = await db
+  const dbFeeds = await db
     .select()
     .from(schema.sourceFeeds)
     .where(eq(schema.sourceFeeds.kind, "rss"));
+
+  const registryFeeds: SourceRegistryEntry[] = dbFeeds
+    .filter((f) => f.enabled)
+    .map((f) => {
+      const url = (f.configJson as { url?: string }).url;
+      const reg = SOURCE_REGISTRY.find((r) => r.name === f.name || r.url === url);
+      return {
+        id: reg?.id ?? f.id,
+        kind: "rss" as const,
+        name: f.name,
+        url,
+        topics: (f.topicsJson as string[])?.length
+          ? (f.topicsJson as string[])
+          : (reg?.topics ?? []),
+        coverageMode: (f.coverageMode as "excerpt") || "excerpt",
+        scheduleMinutes: f.scheduleMinutes ?? 60,
+        licenseNotes: f.licenseNotes,
+        enabledByDefault: true,
+      };
+    })
+    .filter((f) => Boolean(f.url));
+
+  const result = await ingestRegistry(registryFeeds, {
+    concurrency: 3,
+    maxArticlesPerFeed: 25,
+    maxRetries: 2,
+  });
+  warnings.push(...result.warnings);
+
   let inserted = 0;
-  for (const feed of feeds) {
-    if (!feed.enabled) continue;
-    const url = (feed.configJson as { url?: string }).url;
-    if (!url) continue;
-    const result = await fetchRssFeed(url, { publisherHint: feed.name });
-    warnings.push(...result.warnings);
-    for (const article of result.articles.slice(0, 25)) {
-      const existing = await db
-        .select()
-        .from(schema.rawArticles)
-        .where(eq(schema.rawArticles.url, article.url));
-      if (existing.length) continue;
-      await db.insert(schema.rawArticles).values({
-        sourceFeedId: feed.id,
-        externalId: article.externalId,
-        url: article.url,
-        title: article.title,
-        snippet: article.snippet,
-        publisher: article.publisher,
-        publishedAt: article.publishedAt ? new Date(article.publishedAt) : null,
-        language: article.language,
-        rawPayloadJson: article.rawPayload ?? {},
-        contentHash: article.contentHash,
-        topics: article.topics,
-        isFixture: false,
-      });
-      inserted += 1;
-    }
+  for (const article of result.articles) {
+    const existing = await db
+      .select()
+      .from(schema.rawArticles)
+      .where(eq(schema.rawArticles.url, article.url));
+    if (existing.length) continue;
+    const feed = dbFeeds.find((f) => f.name === article.provenance?.feedName);
+    await db.insert(schema.rawArticles).values({
+      sourceFeedId: feed?.id,
+      externalId: article.externalId,
+      url: article.url,
+      canonicalUrl: article.canonicalUrl ?? article.url,
+      title: article.title,
+      snippet: article.snippet,
+      publisher: article.publisher,
+      publishedAt: article.publishedAt ? new Date(article.publishedAt) : null,
+      language: article.language,
+      rawPayloadJson: article.rawPayload ?? {},
+      contentHash: article.contentHash,
+      topics: article.topics,
+      coverageMode: article.coverageMode,
+      freshnessHours: article.freshnessHours,
+      provenanceJson: article.provenance,
+      isFixture: false,
+    });
+    inserted += 1;
   }
-  return { inserted, warnings };
+
+  for (const h of result.health) {
+    const feed = dbFeeds.find((f) => f.name === h.name);
+    if (!feed) continue;
+    await db
+      .update(schema.sourceFeeds)
+      .set({
+        healthJson: h,
+        lastSuccessAt: h.ok ? new Date() : feed.lastSuccessAt,
+        lastError: h.ok ? null : (h.error ?? "error"),
+        consecutiveFailures: h.ok ? 0 : (feed.consecutiveFailures ?? 0) + 1,
+      })
+      .where(eq(schema.sourceFeeds.id, feed.id));
+  }
+
+  return { inserted, warnings, health: result.health };
 }
 
-async function rebuildClusters(db: Awaited<ReturnType<typeof getDb>>) {
-  const articles = await db
+async function rebuildClusters(
+  db: Awaited<ReturnType<typeof getDb>>,
+  opts: { fixtureOnly: boolean },
+) {
+  const allArticles = await db
     .select()
     .from(schema.rawArticles)
     .orderBy(desc(schema.rawArticles.publishedAt));
+  // Keep fixture and live corpora separate — never silently mix in one edition graph.
+  const articles = opts.fixtureOnly
+    ? allArticles.filter((a) => a.isFixture)
+    : allArticles.filter((a) => !a.isFixture);
 
-  // Clear prior cluster membership for idempotent rebuild (demo-scale).
-  // Order respects FKs: edition items → editions → detach narrative events → analyses → membership → clusters.
-  // Detach (null cluster_id) instead of deleting so Following history survives and rebuilds stay idempotent.
-  await db.delete(schema.editionItems);
-  await db.delete(schema.editions);
+  // Preserve archived edition_items (analysis_json snapshots). Detach FKs before
+  // rotating the cluster graph so history remains readable.
   const linkedEvents = await db.select().from(schema.narrativeEvents);
   for (const event of linkedEvents) {
     if (event.clusterId) {
@@ -149,12 +210,39 @@ async function rebuildClusters(db: Awaited<ReturnType<typeof getDb>>) {
         .where(eq(schema.narrativeEvents.id, event.id));
     }
   }
+  const priorItems = await db.select().from(schema.editionItems);
+  for (const item of priorItems) {
+    if (item.clusterId) {
+      await db
+        .update(schema.editionItems)
+        .set({ clusterId: null })
+        .where(eq(schema.editionItems.id, item.id));
+    }
+  }
+  // Chats point at cluster IDs that will rotate — clear rather than orphan.
+  await db.delete(schema.chatMessages);
+  await db.delete(schema.storyChats);
   await db.delete(schema.clusterArticles);
   await db.delete(schema.storyAnalyses);
+  // Detach forecasts from clusters but keep register rows for Horizon history.
+  const priorForecasts = await db.select().from(schema.forecasts);
+  for (const f of priorForecasts) {
+    if (f.clusterId) {
+      await db
+        .update(schema.forecasts)
+        .set({
+          clusterId: null,
+          status: f.status === "open" ? "expired" : f.status,
+          revisitedAt: new Date(),
+          revisitNote:
+            f.revisitNote ??
+            "Cluster graph rebuilt; prior forecast detached from live cluster id.",
+        })
+        .where(eq(schema.forecasts.id, f.id));
+    }
+  }
   await db.delete(schema.storyClusters);
 
-  // Force-merge fixture articles that share an explicit clusterKey, then
-  // similarity-cluster the remainder (and live RSS).
   const keyed = new Map<string, typeof articles>();
   const unkeyed: typeof articles = [];
   for (const a of articles) {
@@ -169,12 +257,44 @@ async function rebuildClusters(db: Awaited<ReturnType<typeof getDb>>) {
   }
 
   const clustered = [
-    ...[...keyed.values()].map((group) => ({
-      representativeId: group[0]!.id,
-      articleIds: group.map((g) => g.id),
-      scores: Object.fromEntries(group.map((g) => [g.id, 1])),
-      canonicalTitle: group[0]!.title,
-    })),
+    ...[...keyed.values()].map((group) => {
+      const rep = group[0]!;
+      const repArticle = {
+        id: rep.id,
+        title: rep.title,
+        url: rep.url,
+        publisher: rep.publisher,
+        publishedAt: rep.publishedAt?.toISOString() ?? null,
+      };
+      return {
+        representativeId: rep.id,
+        articleIds: group.map((g) => g.id),
+        scores: Object.fromEntries(group.map((g) => [g.id, 1])),
+        relations: Object.fromEntries(
+          group.map((g) => [
+            g.id,
+            g.id === rep.id
+              ? ("corroboration" as const)
+              : classifyRelation(
+                  {
+                    id: g.id,
+                    title: g.title,
+                    url: g.url,
+                    publisher: g.publisher,
+                    publishedAt: g.publishedAt?.toISOString() ?? null,
+                  },
+                  repArticle,
+                  0.85,
+                ),
+          ]),
+        ),
+        canonicalTitle: rep.title,
+        stableKey: contentHash([
+          (rep.rawPayloadJson as { clusterKey?: string }).clusterKey ?? rep.title,
+        ]),
+        entities: [] as string[],
+      };
+    }),
     ...clusterArticles(
       unkeyed.map((a) => ({
         id: a.id,
@@ -182,6 +302,8 @@ async function rebuildClusters(db: Awaited<ReturnType<typeof getDb>>) {
         url: a.url,
         publisher: a.publisher,
         publishedAt: a.publishedAt?.toISOString() ?? null,
+        topics: (a.topics as string[]) ?? [],
+        snippet: a.snippet,
       })),
     ),
   ];
@@ -198,13 +320,21 @@ async function rebuildClusters(db: Awaited<ReturnType<typeof getDb>>) {
     const payloadDiscovery = members
       .map((m) => (m.rawPayloadJson as { discoveryScore?: number }).discoveryScore)
       .find((x) => typeof x === "number");
+    const stableKey =
+      ("stableKey" in c && c.stableKey) ||
+      contentHash([c.canonicalTitle, ...c.articleIds.slice().sort()]);
 
     const [row] = await db
       .insert(schema.storyClusters)
       .values({
         canonicalTitle: c.canonicalTitle,
-        fingerprint: contentHash([c.canonicalTitle, ...c.articleIds.sort()]),
+        fingerprint: contentHash([
+          c.canonicalTitle,
+          ...c.articleIds.slice().sort(),
+        ]),
+        stableKey,
         primaryTopics: topics,
+        entitiesJson: ("entities" in c ? c.entities : []) ?? [],
         globalImportance:
           payloadImportance ?? estimateImportance(c.canonicalTitle, topics),
         discoveryScore:
@@ -218,17 +348,20 @@ async function rebuildClusters(db: Awaited<ReturnType<typeof getDb>>) {
         clusterId: row!.id,
         articleId,
         similarityScore: c.scores[articleId] ?? 1,
+        relationKind:
+          ("relations" in c && c.relations?.[articleId]) || "corroboration",
         isRepresentative: articleId === c.representativeId,
       });
     }
   }
-  return clusterIds;
+  return { clusterIds, articleCount: articles.length };
 }
 
 async function analyzeClusters(
   db: Awaited<ReturnType<typeof getDb>>,
   clusterIds: string[],
-  depth: "short" | "standard" = "standard",
+  depth: "short" | "standard",
+  userId: string,
 ) {
   const modelInfos = new Set<string>();
   for (const clusterId of clusterIds) {
@@ -271,7 +404,19 @@ async function analyzeClusters(
       clusterId,
       analysisJson: result.analysis,
       modelInfo: result.modelInfo,
+      stagesJson: result.stages,
     });
+
+    for (const f of result.analysis.horizonNotes?.forecasts ?? []) {
+      await db.insert(schema.forecasts).values({
+        clusterId,
+        userId,
+        text: f.text,
+        horizon: f.horizon,
+        status: f.status,
+        source: "signal_analysis",
+      });
+    }
   }
   return [...modelInfos];
 }
@@ -283,13 +428,26 @@ async function buildEdition(
   warnings: string[],
   modelInfo: string,
   isFixture: boolean,
-  liveInserted = 0,
+  liveInserted: number,
+  metrics: Record<string, unknown>,
 ) {
   const clusters = await db.select().from(schema.storyClusters);
   const analyses = await db.select().from(schema.storyAnalyses);
   const analysisByCluster = new Map(
     analyses.map((a) => [a.clusterId, a.analysisJson as Record<string, unknown>]),
   );
+  const links = await db.select().from(schema.clusterArticles);
+  const sourceCountByCluster = new Map<string, number>();
+  const relationKindsByCluster = new Map<string, string[]>();
+  for (const l of links) {
+    sourceCountByCluster.set(
+      l.clusterId,
+      (sourceCountByCluster.get(l.clusterId) ?? 0) + 1,
+    );
+    const kinds = relationKindsByCluster.get(l.clusterId) ?? [];
+    kinds.push(l.relationKind);
+    relationKindsByCluster.set(l.clusterId, kinds);
+  }
 
   const rankable = clusters.map((c) => ({
     id: c.id,
@@ -297,6 +455,8 @@ async function buildEdition(
     topics: (c.primaryTopics as string[]) ?? [],
     globalImportance: c.globalImportance,
     discoveryScore: c.discoveryScore,
+    sourceCount: sourceCountByCluster.get(c.id) ?? 1,
+    relationKinds: relationKindsByCluster.get(c.id) ?? [],
     summary: String(
       (analysisByCluster.get(c.id) as { whatHappened?: string } | undefined)
         ?.whatHappened ?? "",
@@ -319,9 +479,17 @@ async function buildEdition(
         eq(schema.editions.editionDate, editionDate),
       ),
     );
+  const nextVersion =
+    existing.reduce((max, e) => Math.max(max, e.version ?? 1), 0) + 1;
+
+  // Archive prior current editions for this date (keep shells for history).
   for (const e of existing) {
-    await db.delete(schema.editionItems).where(eq(schema.editionItems.editionId, e.id));
-    await db.delete(schema.editions).where(eq(schema.editions.id, e.id));
+    if (e.isCurrent) {
+      await db
+        .update(schema.editions)
+        .set({ isCurrent: false })
+        .where(eq(schema.editions.id, e.id));
+    }
   }
 
   const [edition] = await db
@@ -329,29 +497,42 @@ async function buildEdition(
     .values({
       userId,
       editionDate,
+      version: nextVersion,
+      isCurrent: true,
       status: "ready",
       modelInfo,
       warningsJson: warnings,
       isFixture,
+      metricsJson: metrics,
     })
     .returning();
 
+  const rankingByCluster = new Map<string, RankingExplanation>();
+
   const insertItems = async (
-    experience: string,
+    experience: "briefing" | "horizon" | "discovery" | "following",
     items: Array<{ id: string; relevance?: number }>,
   ) => {
     let rank = 1;
     for (const item of items) {
       const analysis = analysisByCluster.get(item.id);
       if (!analysis) continue;
+      const story = rankable.find((r) => r.id === item.id)!;
+      const ranking = explainInclusion(story, prefs, { experience, rank });
+      rankingByCluster.set(item.id, ranking);
       await db.insert(schema.editionItems).values({
         editionId: edition!.id,
         clusterId: item.id,
         experience,
         rank: rank++,
         relevanceScore: item.relevance ?? 0,
-        analysisJson: analysis,
+        rankingJson: ranking,
+        analysisJson: { ...analysis, ranking },
       });
+      await db
+        .update(schema.storyClusters)
+        .set({ significanceJson: ranking })
+        .where(eq(schema.storyClusters.id, item.id));
     }
   };
 
@@ -368,13 +549,11 @@ async function buildEdition(
     discovery.map((d) => ({ id: d.id, relevance: d.discoveryScore ?? 0 })),
   );
 
-  // Following: attach matching clusters to narratives
   const narratives = await db
     .select()
     .from(schema.narratives)
     .where(eq(schema.narratives.userId, userId));
 
-  // Clear prior in-app notifications for a clean rebuild signal
   await db.delete(schema.notifications).where(eq(schema.notifications.userId, userId));
 
   for (const narrative of narratives) {
@@ -389,19 +568,28 @@ async function buildEdition(
       const hay = c.canonicalTitle.toLowerCase();
       const topicHit = topics.some((t) => ct.includes(t));
       const titleHit = titleTokens.some((t) => hay.includes(t));
-      // Require a title-token hit so broad topics like "world" don't attach unrelated clusters.
-      return titleHit && (topicHit || /border|conflict|security council|diplomacy/.test(hay));
+      return (
+        titleHit &&
+        (topicHit || /border|conflict|security council|diplomacy/.test(hay))
+      );
     });
     for (const match of matches.slice(0, 3)) {
       const analysis = analysisByCluster.get(match.id);
       if (!analysis) continue;
+      const ranking =
+        rankingByCluster.get(match.id) ??
+        explainInclusion(rankable.find((r) => r.id === match.id)!, prefs, {
+          experience: "following",
+          rank: 1,
+        });
       await db.insert(schema.editionItems).values({
         editionId: edition!.id,
         clusterId: match.id,
         experience: "following",
         rank: 1,
         relevanceScore: match.globalImportance,
-        analysisJson: analysis,
+        rankingJson: ranking,
+        analysisJson: { ...analysis, ranking },
       });
 
       const prior = await db
@@ -413,16 +601,12 @@ async function buildEdition(
           p.summary.includes(match.canonicalTitle) ||
           (p.clusterId != null && p.clusterId === match.id),
       );
-      // Idempotent rebuilds stay "previously reported". Material updates only when
-      // live ingest actually added articles and this title is newly linked.
       const kind =
         !isFixture && liveInserted > 0 && !alreadyLinked
           ? "material_update"
           : "previously_reported";
-      if (alreadyLinked && kind === "previously_reported") {
-        // Skip duplicate history rows on rebuild.
-        continue;
-      }
+      if (alreadyLinked && kind === "previously_reported") continue;
+
       await db.insert(schema.narrativeEvents).values({
         narrativeId: narrative.id,
         clusterId: match.id,
@@ -438,13 +622,24 @@ async function buildEdition(
           .set({ lastMaterialUpdateAt: new Date() })
           .where(eq(schema.narratives.id, narrative.id));
         if (prefs.notifications.inAppMeaningfulUpdates) {
-          await db.insert(schema.notifications).values({
+          const intents = buildPushIntent({
             userId,
-            kind: "meaningful_update",
             title: `Update on “${narrative.title}”`,
             body: match.canonicalTitle,
-            metaJson: { narrativeId: narrative.id, clusterId: match.id },
+            meta: { narrativeId: narrative.id, clusterId: match.id },
+            preparePushLater: prefs.notifications.preparePushLater,
           });
+          for (const intent of intents) {
+            if (intent.channel === "in_app") {
+              await db.insert(schema.notifications).values({
+                userId,
+                kind: "meaningful_update",
+                title: intent.title,
+                body: intent.body,
+                metaJson: intent.meta ?? {},
+              });
+            }
+          }
         }
       }
     }
@@ -464,52 +659,204 @@ async function main() {
 
   const db = await getDb();
   const users = await db.select().from(schema.users);
-  if (!users.length) {
-    throw new Error("No user found. Run pnpm db:seed first.");
-  }
+  if (!users.length) throw new Error("No user found. Run pnpm db:seed first.");
   const user = users[0]!;
   const prefs = PreferencesSchema.parse(user.settingsJson ?? {});
+  const editionDate = todayInTz(prefs.timezone);
+  const mode = fixtureOnly ? "fixture" : "live";
+  const jobKey = `edition:${user.id}:${editionDate}:${mode}`;
 
-  const feeds = await db.select().from(schema.sourceFeeds);
-  const fixtureFeed = feeds.find((f) => f.kind === "fixture");
-
-  const warnings: string[] = [];
-  const fixtureInserted = await ingestFixtures(db, fixtureFeed?.id);
-  console.log(`Ingested ${fixtureInserted} fixture articles.`);
-
-  let liveInserted = 0;
-  if (allowLive) {
-    const live = await ingestLiveRss(db);
-    liveInserted = live.inserted;
-    warnings.push(...live.warnings);
-    console.log(`Ingested ${liveInserted} live RSS articles.`);
+  const existingJob = await db
+    .select()
+    .from(schema.jobs)
+    .where(eq(schema.jobs.jobKey, jobKey));
+  if (existingJob[0]?.status === "running") {
+    console.log(`Job ${jobKey} already running — exiting (idempotent).`);
+    await closeDb();
+    return;
+  }
+  if (existingJob.length) {
+    await db
+      .update(schema.jobs)
+      .set({
+        status: "running",
+        attempts: (existingJob[0]!.attempts ?? 0) + 1,
+        updatedAt: new Date(),
+        payloadJson: { mode, editionDate },
+      })
+      .where(eq(schema.jobs.jobKey, jobKey));
   } else {
-    warnings.push("Live RSS skipped (fixture mode).");
+    await db.insert(schema.jobs).values({
+      jobKey,
+      kind: "edition_pipeline",
+      status: "running",
+      attempts: 1,
+      payloadJson: { mode, editionDate },
+    });
   }
 
-  const clusterIds = await rebuildClusters(db);
-  console.log(`Built ${clusterIds.length} clusters.`);
-  const models = await analyzeClusters(db, clusterIds, prefs.depth);
-  const modelInfo = models.join(",") || "heuristic-v1";
-  const edition = await buildEdition(
-    db,
-    user.id,
-    prefs,
-    warnings,
-    modelInfo,
-    fixtureOnly || liveInserted === 0,
-    liveInserted,
-  );
+  const [pipelineRun] = await db
+    .insert(schema.pipelineRuns)
+    .values({ jobKey, status: "running", metricsJson: {} })
+    .returning();
 
-  console.log(
-    `Edition ${edition.editionDate} ready (${edition.id}). model=${modelInfo}`,
-  );
-  if (warnings.length) {
-    console.log("Warnings:");
-    for (const w of warnings.slice(0, 20)) console.log(` - ${w}`);
+  const startedAt = new Date().toISOString();
+  const warnings: string[] = [];
+  let health: Array<{
+    name: string;
+    ok: boolean;
+    latencyMs?: number;
+    error?: string;
+    coverageMode?: "headline" | "excerpt" | "full";
+  }> = [];
+  let liveInserted = 0;
+  let fixtureInserted = 0;
+
+  try {
+    const feeds = await db.select().from(schema.sourceFeeds);
+    const fixtureFeed = feeds.find((f) => f.kind === "fixture");
+
+    // Do not silently co-ingest fixtures with live — keep corpora separate.
+    if (fixtureOnly || !allowLive) {
+      fixtureInserted = await ingestFixtures(db, fixtureFeed?.id);
+      console.log(`Ingested ${fixtureInserted} fixture articles.`);
+      warnings.push(
+        "DEGRADED: Fixture mode — heuristic/demo corpus. Not live news acquisition.",
+      );
+    } else {
+      const live = await ingestLive(db);
+      liveInserted = live.inserted;
+      warnings.push(...live.warnings);
+      health = live.health;
+      console.log(`Ingested ${liveInserted} live RSS articles.`);
+      if (liveInserted === 0) {
+        warnings.push(
+          "Live ingest returned 0 new articles. Fixture corpus was not co-ingested.",
+        );
+      }
+    }
+
+    // Archive current editions; item snapshots stay attached to archived rows.
+    const currentEditions = await db
+      .select()
+      .from(schema.editions)
+      .where(eq(schema.editions.isCurrent, true));
+    for (const e of currentEditions) {
+      await db
+        .update(schema.editions)
+        .set({ isCurrent: false })
+        .where(eq(schema.editions.id, e.id));
+    }
+    if (currentEditions.length) {
+      warnings.push(
+        `Archived ${currentEditions.length} prior edition(s) with item snapshots (analysis_json retained; cluster_ids detached on rebuild).`,
+      );
+    }
+
+    const { clusterIds, articleCount } = await rebuildClusters(db, {
+      fixtureOnly: fixtureOnly || !allowLive,
+    });
+    console.log(`Built ${clusterIds.length} clusters from ${articleCount} articles.`);
+
+    const models = await analyzeClusters(db, clusterIds, prefs.depth, user.id);
+    const modelInfo = models.join(",") || "heuristic-v2-single-pass";
+
+    const ledger = getCostLedger();
+    for (const entry of ledger) {
+      await db.insert(schema.llmUsage).values({
+        provider: entry.provider,
+        model: entry.model,
+        operation: entry.operation,
+        inputTokensEst: entry.inputTokensEst,
+        outputTokensEst: entry.outputTokensEst,
+        latencyMs: entry.latencyMs,
+        estimatedCostUsd: entry.estimatedCostUsd,
+        cacheHit: entry.cacheHit,
+        metaJson: {},
+      });
+    }
+
+    const llmMetrics = {
+      provider: process.env.OPENAI_API_KEY ? "openai" : "heuristic",
+      calls: ledger.filter((l) => !l.cacheHit).length,
+      cacheHits: ledger.filter((l) => l.cacheHit).length,
+      estimatedCostUsd: ledger.reduce((s, l) => s + l.estimatedCostUsd, 0),
+      totalLatencyMs: ledger.reduce((s, l) => s + l.latencyMs, 0),
+      degraded: !process.env.OPENAI_API_KEY,
+    };
+
+    const metrics = PipelineMetricsSchema.parse({
+      runId: pipelineRun!.id,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      mode: fixtureOnly ? "fixture" : "live",
+      articlesSeen: articleCount,
+      articlesInserted: fixtureInserted + liveInserted,
+      clustersBuilt: clusterIds.length,
+      analysesCompleted: clusterIds.length,
+      sourceHealth: health,
+      llm: llmMetrics,
+      warnings,
+    });
+
+    const edition = await buildEdition(
+      db,
+      user.id,
+      prefs,
+      warnings,
+      modelInfo,
+      fixtureOnly || !allowLive,
+      liveInserted,
+      metrics,
+    );
+
+    metrics.editionVersion = edition.version;
+    metrics.finishedAt = new Date().toISOString();
+
+    await db
+      .update(schema.editions)
+      .set({ metricsJson: metrics })
+      .where(eq(schema.editions.id, edition.id));
+
+    await db
+      .update(schema.pipelineRuns)
+      .set({ status: "ok", finishedAt: new Date(), metricsJson: metrics })
+      .where(eq(schema.pipelineRuns.id, pipelineRun!.id));
+
+    await db
+      .update(schema.jobs)
+      .set({ status: "ok", updatedAt: new Date() })
+      .where(eq(schema.jobs.jobKey, jobKey));
+
+    console.log(
+      `Edition ${edition.editionDate} v${edition.version} ready (${edition.id}). model=${modelInfo}`,
+    );
+    console.log(
+      "Cost bands (gpt-4o-mini estimate):",
+      JSON.stringify(estimateOperatingCosts()),
+    );
+    if (warnings.length) {
+      console.log("Warnings:");
+      for (const w of warnings.slice(0, 20)) console.log(` - ${w}`);
+    }
+  } catch (err) {
+    await db
+      .update(schema.jobs)
+      .set({ status: "failed", updatedAt: new Date() })
+      .where(eq(schema.jobs.jobKey, jobKey));
+    await db
+      .update(schema.pipelineRuns)
+      .set({
+        status: "failed",
+        finishedAt: new Date(),
+        errorText: err instanceof Error ? err.message : String(err),
+      })
+      .where(eq(schema.pipelineRuns.id, pipelineRun!.id));
+    throw err;
+  } finally {
+    await closeDb();
+    touchDbRefresh();
   }
-  await closeDb();
-  touchDbRefresh();
 }
 
 main().catch((err) => {

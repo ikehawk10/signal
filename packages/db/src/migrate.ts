@@ -15,7 +15,14 @@ CREATE TABLE IF NOT EXISTS source_feeds (
   name text NOT NULL,
   config_json jsonb NOT NULL DEFAULT '{}'::jsonb,
   enabled boolean NOT NULL DEFAULT true,
-  license_notes text NOT NULL DEFAULT ''
+  license_notes text NOT NULL DEFAULT '',
+  topics_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  coverage_mode text NOT NULL DEFAULT 'excerpt',
+  schedule_minutes integer NOT NULL DEFAULT 60,
+  health_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+  last_success_at timestamptz,
+  last_error text,
+  consecutive_failures integer NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS raw_articles (
@@ -23,6 +30,7 @@ CREATE TABLE IF NOT EXISTS raw_articles (
   source_feed_id uuid REFERENCES source_feeds(id),
   external_id text NOT NULL,
   url text NOT NULL,
+  canonical_url text NOT NULL DEFAULT '',
   title text NOT NULL,
   snippet text NOT NULL DEFAULT '',
   publisher text NOT NULL,
@@ -32,6 +40,9 @@ CREATE TABLE IF NOT EXISTS raw_articles (
   raw_payload_json jsonb NOT NULL DEFAULT '{}'::jsonb,
   content_hash text NOT NULL,
   topics jsonb NOT NULL DEFAULT '[]'::jsonb,
+  coverage_mode text NOT NULL DEFAULT 'excerpt',
+  freshness_hours double precision,
+  provenance_json jsonb NOT NULL DEFAULT '{}'::jsonb,
   is_fixture boolean NOT NULL DEFAULT false,
   ingested_at timestamptz NOT NULL DEFAULT now()
 );
@@ -43,18 +54,23 @@ CREATE TABLE IF NOT EXISTS story_clusters (
   first_seen_at timestamptz NOT NULL DEFAULT now(),
   last_updated_at timestamptz NOT NULL DEFAULT now(),
   fingerprint text NOT NULL,
+  stable_key text NOT NULL DEFAULT '',
   primary_topics jsonb NOT NULL DEFAULT '[]'::jsonb,
+  entities_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  significance_json jsonb NOT NULL DEFAULT '{}'::jsonb,
   status text NOT NULL DEFAULT 'active',
   global_importance double precision NOT NULL DEFAULT 0.5,
   discovery_score double precision NOT NULL DEFAULT 0.3,
   narrative_id uuid
 );
+CREATE INDEX IF NOT EXISTS story_clusters_stable_key_idx ON story_clusters(stable_key);
 
 CREATE TABLE IF NOT EXISTS cluster_articles (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   cluster_id uuid NOT NULL REFERENCES story_clusters(id),
   article_id uuid NOT NULL REFERENCES raw_articles(id),
   similarity_score double precision NOT NULL DEFAULT 1,
+  relation_kind text NOT NULL DEFAULT 'corroboration',
   is_representative boolean NOT NULL DEFAULT false
 );
 CREATE UNIQUE INDEX IF NOT EXISTS cluster_articles_uidx ON cluster_articles(cluster_id, article_id);
@@ -83,6 +99,7 @@ CREATE TABLE IF NOT EXISTS story_analyses (
   cluster_id uuid NOT NULL REFERENCES story_clusters(id),
   analysis_json jsonb NOT NULL,
   model_info text NOT NULL DEFAULT 'heuristic',
+  stages_json jsonb NOT NULL DEFAULT '[]'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -90,21 +107,25 @@ CREATE TABLE IF NOT EXISTS editions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES users(id),
   edition_date text NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  is_current boolean NOT NULL DEFAULT true,
   status text NOT NULL DEFAULT 'ready',
   generated_at timestamptz NOT NULL DEFAULT now(),
   model_info text NOT NULL DEFAULT 'heuristic',
   warnings_json jsonb NOT NULL DEFAULT '[]'::jsonb,
-  is_fixture boolean NOT NULL DEFAULT false
+  is_fixture boolean NOT NULL DEFAULT false,
+  metrics_json jsonb NOT NULL DEFAULT '{}'::jsonb
 );
-CREATE UNIQUE INDEX IF NOT EXISTS editions_user_date_uidx ON editions(user_id, edition_date);
+CREATE UNIQUE INDEX IF NOT EXISTS editions_user_date_version_uidx ON editions(user_id, edition_date, version);
 
 CREATE TABLE IF NOT EXISTS edition_items (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   edition_id uuid NOT NULL REFERENCES editions(id),
-  cluster_id uuid NOT NULL REFERENCES story_clusters(id),
+  cluster_id uuid REFERENCES story_clusters(id),
   experience text NOT NULL,
   rank integer NOT NULL,
   relevance_score double precision NOT NULL DEFAULT 0,
+  ranking_json jsonb NOT NULL DEFAULT '{}'::jsonb,
   analysis_json jsonb NOT NULL
 );
 
@@ -126,12 +147,114 @@ CREATE TABLE IF NOT EXISTS eval_runs (
   finished_at timestamptz,
   summary_json jsonb NOT NULL DEFAULT '{}'::jsonb
 );
+
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_key text NOT NULL,
+  status text NOT NULL DEFAULT 'running',
+  started_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz,
+  metrics_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+  error_text text
+);
+
+CREATE TABLE IF NOT EXISTS jobs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_key text NOT NULL,
+  kind text NOT NULL,
+  status text NOT NULL DEFAULT 'queued',
+  attempts integer NOT NULL DEFAULT 0,
+  payload_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS jobs_job_key_uidx ON jobs(job_key);
+
+CREATE TABLE IF NOT EXISTS llm_usage (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  provider text NOT NULL,
+  model text NOT NULL,
+  operation text NOT NULL,
+  input_tokens_est integer NOT NULL DEFAULT 0,
+  output_tokens_est integer NOT NULL DEFAULT 0,
+  latency_ms integer NOT NULL DEFAULT 0,
+  estimated_cost_usd double precision NOT NULL DEFAULT 0,
+  cache_hit boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  meta_json jsonb NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE TABLE IF NOT EXISTS story_chats (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users(id),
+  cluster_id uuid NOT NULL REFERENCES story_clusters(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  chat_id uuid NOT NULL REFERENCES story_chats(id),
+  role text NOT NULL,
+  text text NOT NULL,
+  citations_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  modality text NOT NULL DEFAULT 'text',
+  audio_url text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS forecasts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  cluster_id uuid REFERENCES story_clusters(id),
+  user_id uuid REFERENCES users(id),
+  text text NOT NULL,
+  horizon text NOT NULL DEFAULT 'near-term',
+  status text NOT NULL DEFAULT 'open',
+  source text NOT NULL DEFAULT 'signal_analysis',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  revisited_at timestamptz,
+  revisit_note text
+);
+
+-- Phase 2 additive columns for databases that already ran Phase 1 SQL
+ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS topics_json jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS coverage_mode text NOT NULL DEFAULT 'excerpt';
+ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS schedule_minutes integer NOT NULL DEFAULT 60;
+ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS health_json jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS last_success_at timestamptz;
+ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS last_error text;
+ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS consecutive_failures integer NOT NULL DEFAULT 0;
+
+ALTER TABLE raw_articles ADD COLUMN IF NOT EXISTS canonical_url text NOT NULL DEFAULT '';
+ALTER TABLE raw_articles ADD COLUMN IF NOT EXISTS coverage_mode text NOT NULL DEFAULT 'excerpt';
+ALTER TABLE raw_articles ADD COLUMN IF NOT EXISTS freshness_hours double precision;
+ALTER TABLE raw_articles ADD COLUMN IF NOT EXISTS provenance_json jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE story_clusters ADD COLUMN IF NOT EXISTS stable_key text NOT NULL DEFAULT '';
+ALTER TABLE story_clusters ADD COLUMN IF NOT EXISTS entities_json jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE story_clusters ADD COLUMN IF NOT EXISTS significance_json jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE cluster_articles ADD COLUMN IF NOT EXISTS relation_kind text NOT NULL DEFAULT 'corroboration';
+
+ALTER TABLE story_analyses ADD COLUMN IF NOT EXISTS stages_json jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE editions ADD COLUMN IF NOT EXISTS version integer NOT NULL DEFAULT 1;
+ALTER TABLE editions ADD COLUMN IF NOT EXISTS is_current boolean NOT NULL DEFAULT true;
+ALTER TABLE editions ADD COLUMN IF NOT EXISTS metrics_json jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE edition_items ADD COLUMN IF NOT EXISTS ranking_json jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+-- Allow archived edition_items to detach from rebuilt cluster graph while keeping analysis snapshots
+ALTER TABLE edition_items ALTER COLUMN cluster_id DROP NOT NULL;
+
+-- Drop Phase 1 unique(user, date) if present so versioned editions can coexist
+DROP INDEX IF EXISTS editions_user_date_uidx;
 `;
 
 async function main() {
   const client = await getPGlite();
   await client.exec(SQL);
-  console.log("Migrations applied (PGlite).");
+  console.log("Migrations applied (PGlite, Phase 2).");
   await closeDb();
 }
 

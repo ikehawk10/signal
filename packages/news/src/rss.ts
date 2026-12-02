@@ -1,5 +1,6 @@
 import { XMLParser } from "fast-xml-parser";
 import {
+  assertSafeOutboundUrl,
   canonicalizeUrl,
   contentHash,
   type NormalizedArticle,
@@ -29,21 +30,36 @@ export async function fetchRssFeed(
   opts: { publisherHint?: string; timeoutMs?: number } = {},
 ): Promise<RssFetchResult> {
   const warnings: string[] = [];
+  const safe = assertSafeOutboundUrl(url);
+  if (!safe.ok) {
+    return { articles: [], warnings: [`SSRF blocked ${url}: ${safe.reason}`] };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 12_000);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
       headers: {
-        "User-Agent": "SignalNewsBot/0.1 (+local; personal RSS reader)",
+        "User-Agent": "SignalNewsBot/0.2 (+local; personal RSS reader)",
         Accept: "application/rss+xml, application/xml, text/xml, */*",
       },
+      redirect: "follow",
     });
     if (!res.ok) {
       return {
         articles: [],
         warnings: [`RSS fetch failed ${res.status} for ${url}`],
       };
+    }
+    // Refuse to follow redirects onto clearly private hosts (basic SSRF)
+    if (res.url) {
+      const redirected = assertSafeOutboundUrl(res.url);
+      if (!redirected.ok) {
+        return {
+          articles: [],
+          warnings: [`RSS redirect blocked for ${url}: ${redirected.reason}`],
+        };
+      }
     }
     const xml = await res.text();
     const parser = new XMLParser({
@@ -82,9 +98,11 @@ export async function fetchRssFeed(
         const d = new Date(publishedRaw);
         if (!Number.isNaN(d.getTime())) publishedAt = d.toISOString();
       }
+      const coverageMode = snippet ? ("excerpt" as const) : ("headline" as const);
       articles.push({
         externalId: textOf(item.guid) || absolute,
         url: absolute,
+        canonicalUrl: absolute,
         title,
         snippet,
         publisher: opts.publisherHint || channelTitle,
@@ -92,6 +110,11 @@ export async function fetchRssFeed(
         language: "en",
         topics: [],
         contentHash: contentHash([absolute, title, snippet]),
+        coverageMode,
+        freshnessHours: publishedAt
+          ? Math.max(0, (Date.now() - new Date(publishedAt).getTime()) / 3_600_000)
+          : undefined,
+        provenance: { feedName: opts.publisherHint || channelTitle, fetchedAt: new Date().toISOString() },
         rawPayload: { feedUrl: url },
         isFixture: false,
       });
@@ -118,6 +141,7 @@ export function normalizeFixtureArticle(input: {
   return {
     externalId: input.externalId,
     url,
+    canonicalUrl: url,
     title: input.title,
     snippet: input.snippet,
     publisher: input.publisher,
@@ -125,6 +149,15 @@ export function normalizeFixtureArticle(input: {
     language: "en",
     topics: input.topics ?? [],
     contentHash: contentHash([url, input.title, input.snippet]),
+    coverageMode: input.snippet ? "excerpt" : "headline",
+    freshnessHours: input.publishedAt
+      ? Math.max(0, (Date.now() - new Date(input.publishedAt).getTime()) / 3_600_000)
+      : undefined,
+    provenance: {
+      feedName: "fixture",
+      fetchedAt: new Date().toISOString(),
+      licenseNotes: "Synthetic fixture — not live news.",
+    },
     rawPayload: { fixture: true },
     isFixture: true,
   };

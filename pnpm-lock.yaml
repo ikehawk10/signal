@@ -26,6 +26,9 @@ importers:
       '@signal/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@signal/llm':
+        specifier: workspace:*
+        version: link:../../packages/llm
       drizzle-orm:
         specifier: ^0.44.1
         version: 0.44.7(@electric-sql/pglite@0.3.16)
@@ -85,6 +88,9 @@ importers:
       '@signal/domain':
         specifier: workspace:*
         version: link:../domain
+      '@signal/news':
+        specifier: workspace:*
+        version: link:../news
       drizzle-orm:
         specifier: ^0.44.1
         version: 0.44.7(@electric-sql/pglite@0.3.16)

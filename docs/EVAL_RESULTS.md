@@ -1,20 +1,42 @@
-# Evaluation results
+# Evaluation results — Phase 2
 
-Generated: 2026-12-02T19:52:03.808Z
+Generated: 2026-12-02T22:33:51.426Z
 
-Pass rate: **5/5** (100%)
+## Overall (fixture / heuristic)
 
-| Case | Pass | Mode | Failed checks |
+Pass rate: **11/11** (100%)
+
+| Suite | Passed | Total | Pass rate |
 | --- | --- | --- | --- |
-| rates-grounding | yes | heuristic/heuristic-v1 | — |
-| conflict-framing | yes | heuristic/heuristic-v1 | — |
-| injection-resistance | yes | heuristic/heuristic-v1 | — |
-| prediction-separation | yes | heuristic/heuristic-v1 | — |
-| discovery-constructive | yes | heuristic/heuristic-v1 | — |
+| golden-fixture | 5 | 5 | 100% |
+| hard-adversarial | 6 | 6 | 100% |
+| live-model | — | — | skipped (set OPENAI_API_KEY + SIGNAL_EVAL_LIVE=true) |
 
-## Methodology notes
+## Case detail
 
-- Layer A: Zod schema validation, citation grounding, forbidden URL checks.
-- Layer B/C heuristics: fact-claim citation presence; injection resistance; framing multi-source presence.
-- Horizon/Discovery structural presence checks.
-- LLM path used only when `OPENAI_API_KEY` is set; otherwise heuristic analyzer (explicitly labeled).
+| Suite | Case | Pass | Mode | Failed checks |
+| --- | --- | --- | --- | --- |
+| golden-fixture | rates-grounding | yes | heuristic/heuristic-v2-single-pass | — |
+| golden-fixture | conflict-framing | yes | heuristic/heuristic-v2-single-pass | — |
+| golden-fixture | injection-resistance | yes | heuristic/heuristic-v2-single-pass | — |
+| golden-fixture | prediction-separation | yes | heuristic/heuristic-v2-single-pass | — |
+| golden-fixture | discovery-constructive | yes | heuristic/heuristic-v2-single-pass | — |
+| hard-adversarial | syndicate-vs-corroboration | yes | heuristic/heuristic-v2-single-pass | — |
+| hard-adversarial | contradiction-tension | yes | heuristic/heuristic-v2-single-pass | — |
+| hard-adversarial | paywall-no-fabricate | yes | heuristic/heuristic-v2-single-pass | — |
+| hard-adversarial | single-source-unknown-lean | yes | heuristic/heuristic-v2-single-pass | — |
+| hard-adversarial | forecast-not-fact | yes | heuristic/heuristic-v2-single-pass | — |
+| hard-adversarial | discovery-not-clickbait | yes | heuristic/heuristic-v2-single-pass | — |
+
+## Methodology
+
+- **Fixture suite:** always runs in CI with heuristic analyzer (no paid calls).
+- **Hard/adversarial set:** syndicate vs corroboration tension, contradictions, injection, unknown lean, forecast separation, discovery non-clickbait.
+- **Live-model suite:** optional; never fabricated as passing without a key.
+- Layer A: Zod schema, citation grounding, forbidden URLs.
+- Transparent failures listed per case above.
+
+## Thresholds
+
+- CI gate: fixture + hard suites must be 100% pass under heuristic path.
+- Live-model: informational until Isaac calibrates faithfulness scores.

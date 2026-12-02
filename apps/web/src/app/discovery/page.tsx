@@ -22,7 +22,9 @@ export default async function DiscoveryPage() {
           title="The Discovery"
           subtitle="One or two overlooked, interesting, or constructive stories outside your usual beat — curiosity without clickbait."
           date={edition?.editionDate}
+          modelInfo={edition?.modelInfo}
           isFixture={edition?.isFixture}
+          warnings={(edition?.warningsJson as string[]) ?? []}
           experience="discovery"
         />
 
@@ -36,7 +38,7 @@ export default async function DiscoveryPage() {
               {items.map((item, index) => (
                 <div key={item.id}>
                   <StoryCard
-                    clusterId={item.clusterId}
+                    clusterId={item.clusterId ?? item.cluster.id}
                     title={item.cluster.canonicalTitle}
                     analysis={item.analysis}
                     experienceNote="Outside usual interests"
