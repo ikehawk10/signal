@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
 import { getDb, schema } from "@signal/db";
-import type { ChatMessage } from "@signal/domain";
+import {
+  CHAT_MEMORY_MAX_PERSISTED,
+  windowChatHistory,
+  type ChatMessage,
+} from "@signal/domain";
 import { chatAboutStory } from "@signal/llm";
-import { eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import {
   getChatMessages,
   getOrCreateStoryChat,
@@ -18,7 +22,11 @@ export async function GET(req: Request) {
   if (!clusterId) {
     return NextResponse.json({ error: "clusterId required" }, { status: 400 });
   }
-  const chat = await getOrCreateStoryChat(clusterId);
+  const story = await getStory(clusterId);
+  const chat = await getOrCreateStoryChat(clusterId, {
+    narrativeId: story?.cluster.narrativeId,
+    stableStoryKey: story?.cluster.stableKey,
+  });
   const messages = await getChatMessages(chat.id);
   return NextResponse.json({
     chatId: chat.id,
@@ -31,6 +39,10 @@ export async function GET(req: Request) {
       modality: m.modality,
       audioUrl: m.audioUrl ?? undefined,
     })),
+    memory: {
+      maxPersisted: CHAT_MEMORY_MAX_PERSISTED,
+      count: messages.length,
+    },
   });
 }
 
@@ -51,7 +63,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Story not found" }, { status: 404 });
   }
 
-  const chat = await getOrCreateStoryChat(body.clusterId);
+  const chat = await getOrCreateStoryChat(body.clusterId, {
+    narrativeId: story.cluster.narrativeId,
+    stableStoryKey: story.cluster.stableKey,
+  });
   const historyRows = await getChatMessages(chat.id);
   const history: ChatMessage[] = historyRows.map((m) => ({
     id: m.id,
@@ -80,6 +95,9 @@ export async function POST(req: Request) {
     modality: "text",
   });
 
+  // Bound prompt context — persistence prune runs after the turn.
+  const windowed = windowChatHistory([...history, userMsg]);
+
   const assistant = await chatAboutStory(
     {
       clusterTitle: story.cluster.canonicalTitle,
@@ -91,7 +109,7 @@ export async function POST(req: Request) {
         snippet: a.snippet,
         publisher: a.publisher,
       })),
-      history: [...history, userMsg],
+      history: windowed.forPrompt,
     },
     body.text.trim(),
   );
@@ -104,10 +122,39 @@ export async function POST(req: Request) {
     modality: assistant.modality,
     audioUrl: assistant.audioUrl,
   });
+
+  // Prune oldest rows beyond CHAT_MEMORY_MAX_PERSISTED (keep newest).
+  const allRows = await db
+    .select({ id: schema.chatMessages.id })
+    .from(schema.chatMessages)
+    .where(eq(schema.chatMessages.chatId, chat.id))
+    .orderBy(asc(schema.chatMessages.createdAt));
+  if (allRows.length > CHAT_MEMORY_MAX_PERSISTED) {
+    const overflowIds = allRows
+      .slice(0, allRows.length - CHAT_MEMORY_MAX_PERSISTED)
+      .map((r) => r.id);
+    await db
+      .delete(schema.chatMessages)
+      .where(
+        and(
+          eq(schema.chatMessages.chatId, chat.id),
+          inArray(schema.chatMessages.id, overflowIds),
+        ),
+      );
+  }
+
   await db
     .update(schema.storyChats)
     .set({ updatedAt: new Date() })
     .where(eq(schema.storyChats.id, chat.id));
 
-  return NextResponse.json({ user: userMsg, assistant });
+  return NextResponse.json({
+    user: userMsg,
+    assistant,
+    memory: {
+      promptMessages: windowed.forPrompt.length,
+      truncatedFromPrompt: windowed.truncatedFromPrompt,
+      maxPersisted: CHAT_MEMORY_MAX_PERSISTED,
+    },
+  });
 }

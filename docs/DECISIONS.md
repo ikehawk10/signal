@@ -157,6 +157,7 @@ Format inspired by lightweight ADRs without the ceremony.
 | D12 | 2026-12-02 | Fixture vs live ingest never silently mixed in one pipeline run | Phase 2 lead (review should-fix) |
 | D9 | 2026-12-02 | **Coverage modes** headline/excerpt only from RSS; refuse full/paywall bypass | Phase 2 lead |
 | D10 | 2026-12-02 | Story chat grounded + voice-ready schema; **no realtime voice** | Phase 2 lead |
+| D13 | 2026-12-02 | **Durable personalization** — explicit vs inferred prefs, feedback→inspectable updates, durable narrative IDs, material-change taxonomy, bounded chat tied to narrative/stable keys, in-app notification dedupe, local-by-default privacy. See [adr/P3-04-personalization-narrative-memory.md](adr/P3-04-personalization-narrative-memory.md) + [PRIVACY_PERSONALIZATION.md](PRIVACY_PERSONALIZATION.md) | Phase 3 Agent 4 |
 | D17 | 2026-12-02 | **AI reasoning depth (Agent 2):** truncation hygiene; story-specific why/implications; semantic quoteSpan⊆snippet + narrative overlap checks; adaptive single-pass depth; founder Ollama budget baselines; compare harness; live Ollama unverified in agents | Phase 3 Agent 2 |
 
 ---

@@ -91,6 +91,13 @@ CREATE TABLE IF NOT EXISTS narratives (
   title text NOT NULL,
   description text NOT NULL DEFAULT '',
   topics jsonb NOT NULL DEFAULT '[]'::jsonb,
+  durable_key text NOT NULL DEFAULT '',
+  identity_kind text NOT NULL DEFAULT 'developing_narrative',
+  current_state text NOT NULL DEFAULT '',
+  why_it_matters_now text NOT NULL DEFAULT '',
+  uncertainties_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  last_change_kind text,
+  last_change_summary text,
   created_at timestamptz NOT NULL DEFAULT now(),
   last_material_update_at timestamptz
 );
@@ -100,7 +107,12 @@ CREATE TABLE IF NOT EXISTS narrative_events (
   narrative_id uuid NOT NULL REFERENCES narratives(id),
   cluster_id uuid REFERENCES story_clusters(id),
   kind text NOT NULL,
+  change_kind text,
   summary text NOT NULL,
+  why_it_matters text NOT NULL DEFAULT '',
+  dedupe_key text NOT NULL DEFAULT '',
+  evidence_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  is_ai_speculation boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -145,8 +157,22 @@ CREATE TABLE IF NOT EXISTS notifications (
   title text NOT NULL,
   body text NOT NULL,
   read boolean NOT NULL DEFAULT false,
+  narrative_id uuid REFERENCES narratives(id),
+  dedupe_key text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now(),
   meta_json jsonb NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE TABLE IF NOT EXISTS preference_feedback (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users(id),
+  cluster_id uuid REFERENCES story_clusters(id),
+  narrative_id uuid REFERENCES narratives(id),
+  kind text NOT NULL,
+  note text NOT NULL DEFAULT '',
+  explanation text NOT NULL DEFAULT '',
+  applied_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS eval_runs (
@@ -195,7 +221,9 @@ CREATE TABLE IF NOT EXISTS llm_usage (
 CREATE TABLE IF NOT EXISTS story_chats (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES users(id),
-  cluster_id uuid NOT NULL REFERENCES story_clusters(id),
+  cluster_id uuid REFERENCES story_clusters(id),
+  narrative_id uuid REFERENCES narratives(id),
+  stable_story_key text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -214,6 +242,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 CREATE TABLE IF NOT EXISTS forecasts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   cluster_id uuid REFERENCES story_clusters(id),
+  narrative_id uuid REFERENCES narratives(id),
   user_id uuid REFERENCES users(id),
   text text NOT NULL,
   horizon text NOT NULL DEFAULT 'near-term',
@@ -259,10 +288,58 @@ ALTER TABLE editions ADD COLUMN IF NOT EXISTS metrics_json jsonb NOT NULL DEFAUL
 ALTER TABLE edition_items ADD COLUMN IF NOT EXISTS ranking_json jsonb NOT NULL DEFAULT '{}'::jsonb;
 `;
 
+/**
+ * Phase 3 Agent 4 — personalization / durable narrative / chat continuity.
+ * Additive + idempotent; safe on Phase 1→2 databases without reset.
+ */
+const PHASE3_PERSONALIZATION_SQL = `
+ALTER TABLE narratives ADD COLUMN IF NOT EXISTS durable_key text NOT NULL DEFAULT '';
+ALTER TABLE narratives ADD COLUMN IF NOT EXISTS identity_kind text NOT NULL DEFAULT 'developing_narrative';
+ALTER TABLE narratives ADD COLUMN IF NOT EXISTS current_state text NOT NULL DEFAULT '';
+ALTER TABLE narratives ADD COLUMN IF NOT EXISTS why_it_matters_now text NOT NULL DEFAULT '';
+ALTER TABLE narratives ADD COLUMN IF NOT EXISTS uncertainties_json jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE narratives ADD COLUMN IF NOT EXISTS last_change_kind text;
+ALTER TABLE narratives ADD COLUMN IF NOT EXISTS last_change_summary text;
+
+ALTER TABLE narrative_events ADD COLUMN IF NOT EXISTS change_kind text;
+ALTER TABLE narrative_events ADD COLUMN IF NOT EXISTS why_it_matters text NOT NULL DEFAULT '';
+ALTER TABLE narrative_events ADD COLUMN IF NOT EXISTS dedupe_key text NOT NULL DEFAULT '';
+ALTER TABLE narrative_events ADD COLUMN IF NOT EXISTS evidence_json jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE narrative_events ADD COLUMN IF NOT EXISTS is_ai_speculation boolean NOT NULL DEFAULT false;
+
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS narrative_id uuid;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS dedupe_key text NOT NULL DEFAULT '';
+
+ALTER TABLE story_chats ADD COLUMN IF NOT EXISTS narrative_id uuid;
+ALTER TABLE story_chats ADD COLUMN IF NOT EXISTS stable_story_key text NOT NULL DEFAULT '';
+
+ALTER TABLE forecasts ADD COLUMN IF NOT EXISTS narrative_id uuid;
+
+CREATE TABLE IF NOT EXISTS preference_feedback (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users(id),
+  cluster_id uuid REFERENCES story_clusters(id),
+  narrative_id uuid REFERENCES narratives(id),
+  kind text NOT NULL,
+  note text NOT NULL DEFAULT '',
+  explanation text NOT NULL DEFAULT '',
+  applied_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS narratives_durable_key_idx ON narratives(durable_key);
+CREATE INDEX IF NOT EXISTS narrative_events_dedupe_idx ON narrative_events(narrative_id, dedupe_key);
+CREATE INDEX IF NOT EXISTS notifications_dedupe_idx ON notifications(user_id, dedupe_key);
+CREATE INDEX IF NOT EXISTS story_chats_stable_key_idx ON story_chats(user_id, stable_story_key);
+CREATE INDEX IF NOT EXISTS story_chats_narrative_idx ON story_chats(user_id, narrative_id);
+`;
+
 /** Constraint relaxations that depend on the table already existing. */
 const ALTER_CONSTRAINTS_SQL = `
 -- Allow archived edition_items to detach from rebuilt cluster graph while keeping analysis snapshots
 ALTER TABLE edition_items ALTER COLUMN cluster_id DROP NOT NULL;
+-- Allow story chats to survive cluster rebuilds via narrative_id / stable_story_key
+ALTER TABLE story_chats ALTER COLUMN cluster_id DROP NOT NULL;
 `;
 
 /**
@@ -291,6 +368,7 @@ export const MIGRATION_STEPS = [
   { name: "alter_constraints", sql: ALTER_CONSTRAINTS_SQL },
   { name: "create_indexes", sql: CREATE_INDEXES_SQL },
   { name: "drop_legacy_indexes", sql: DROP_LEGACY_INDEXES_SQL },
+  { name: "phase3_personalization", sql: PHASE3_PERSONALIZATION_SQL },
 ] as const;
 
 type ExecClient = Pick<PGlite, "exec">;
@@ -305,7 +383,7 @@ export async function applyMigrations(client: ExecClient): Promise<void> {
 async function main() {
   const client = await getPGlite();
   await applyMigrations(client);
-  console.log("Migrations applied (PGlite, Phase 2).");
+  console.log("Migrations applied (PGlite, Phase 2 + Phase 3 personalization).");
   await closeDb();
 }
 

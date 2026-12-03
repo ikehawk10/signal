@@ -70,13 +70,28 @@ async function main() {
         title: "Border conflict diplomacy",
         description: "Track escalation, mediation proposals, and humanitarian access.",
         topics: ["security", "world"],
+        durableKey: "nar:border-conflict-diplomacy:security+world",
+        identityKind: "developing_narrative",
+        currentState:
+          "Diplomatic track open; artillery exchanges previously reported.",
+        whyItMattersNow:
+          "Escalation or ceasefire would change humanitarian access and regional risk.",
+        uncertaintiesJson: [
+          "Mediator leverage unclear",
+          "Casualty figures inconsistently reported",
+        ],
       })
       .returning();
     await db.insert(schema.narrativeEvents).values({
       narrativeId: n!.id,
       kind: "previously_reported",
+      changeKind: "repetitive_coverage",
       summary:
         "Earlier coverage noted rising artillery exchanges and an initial call for talks.",
+      whyItMatters: "Baseline context for followed narrative memory.",
+      dedupeKey: "seed:border-baseline",
+      evidenceJson: [],
+      isAiSpeculation: false,
     });
 
     const current = PreferencesSchema.parse(

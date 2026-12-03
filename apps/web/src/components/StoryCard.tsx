@@ -34,6 +34,13 @@ export function StoryCard({
   const isLead = variant === "lead";
   const isCompact = variant === "compact";
   const hasMedia = Boolean(mediaSrc);
+  const personalDim = analysis.ranking?.dimensions?.find(
+    (d) => d.key === "personal_relevance",
+  );
+  const whyForYou = personalDim?.note;
+  const showWhyForYou =
+    Boolean(whyForYou) &&
+    (experience === "briefing" || experience === "following" || !experience);
 
   const meta = (
     <div className="story-meta-row">
@@ -41,6 +48,9 @@ export function StoryCard({
         <span className="kicker">{isLead ? "Lead story" : `No. ${rank}`}</span>
       ) : null}
       {experienceNote ? <span className="badge">{experienceNote}</span> : null}
+      {showWhyForYou && personalDim && personalDim.score >= 0.55 ? (
+        <span className="badge accent">Relevant to you</span>
+      ) : null}
       {isFixture ? <span className="badge fixture">Fixture data</span> : null}
       {analysis.analysisMode === "heuristic" ||
       analysis.warnings.some((w) => /DEGRADED/i.test(w)) ? (
@@ -63,6 +73,12 @@ export function StoryCard({
           {analysis.whyItMatters}
         </p>
       ) : null}
+      {showWhyForYou && whyForYou && !isCompact ? (
+        <p className="muted" style={{ margin: "0.35rem 0 0", maxWidth: "40rem" }}>
+          <strong style={{ color: "var(--ink-soft)", fontWeight: 560 }}>Why for you.</strong>{" "}
+          {whyForYou}
+        </p>
+      ) : null}
       <MediaIndicators analysis={analysis} compact={isCompact} />
       {!isCompact ? (
         <details className="expandable" style={{ marginTop: "0.85rem" }}>
@@ -72,6 +88,11 @@ export function StoryCard({
               <p style={{ marginTop: 0 }} className="muted">
                 <strong style={{ color: "var(--ink-soft)" }}>Why included.</strong>{" "}
                 {analysis.ranking.whyIncluded}
+              </p>
+            ) : null}
+            {analysis.ranking?.filterBubbleGuard ? (
+              <p className="muted" style={{ fontSize: "0.9rem" }}>
+                {analysis.ranking.filterBubbleGuard}
               </p>
             ) : null}
             <p style={{ marginTop: analysis.ranking ? "0.75rem" : 0 }}>

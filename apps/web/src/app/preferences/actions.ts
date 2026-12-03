@@ -2,11 +2,31 @@
 
 import { revalidatePath } from "next/cache";
 import { InterestCategorySchema, PreferencesSchema } from "@signal/domain";
-import { getNarratives, getPreferences, savePreferences } from "@/lib/data";
+import {
+  getNarratives,
+  getOwner,
+  getPreferences,
+  savePreferences,
+} from "@/lib/data";
 
 const ALL_CATEGORIES = InterestCategorySchema.options;
 
+async function requireOwner() {
+  const user = await getOwner();
+  if (!user) throw new Error("Unauthorized: no local owner user");
+  return user;
+}
+
+function splitList(raw: string): string[] {
+  return raw
+    .split(/[,;\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 24);
+}
+
 export async function updatePreferencesAction(formData: FormData) {
+  await requireOwner();
   const current = await getPreferences();
   const categories = ALL_CATEGORIES.map((category) => {
     const enabled = formData.get(`cat_${category}`) === "on";
@@ -28,11 +48,29 @@ export async function updatePreferencesAction(formData: FormData) {
     briefingLength: Number(formData.get("briefingLength") ?? 8),
     depth: String(formData.get("depth") ?? "standard"),
     followedNarrativeIds,
+    geographicRegions: splitList(String(formData.get("geographicRegions") ?? "")),
+    professionalInterests: splitList(
+      String(formData.get("professionalInterests") ?? ""),
+    ),
+    mutedTopics: splitList(String(formData.get("mutedTopics") ?? "")),
+    globalPersonalBalance: Number(formData.get("globalPersonalBalance") ?? 0.45),
+    discovery: {
+      enabled: formData.get("discoveryEnabled") === "on",
+      preferConstructive: formData.get("discoveryConstructive") === "on",
+      maxItems: Number(formData.get("discoveryMaxItems") ?? 2),
+    },
     notifications: {
       inAppMeaningfulUpdates: formData.get("inAppMeaningfulUpdates") === "on",
       preparePushLater: formData.get("preparePushLater") === "on",
+      quietRepetitiveCoverage: formData.get("quietRepetitiveCoverage") === "on",
+    },
+    privacy: {
+      sendProfileToExternalModels:
+        formData.get("sendProfileToExternalModels") === "on",
     },
     timezone: String(formData.get("timezone") ?? current.timezone),
+    // Preserve inferred interests unless cleared via dedicated action.
+    inferredInterests: current.inferredInterests,
   });
 
   await savePreferences(prefs);
@@ -40,9 +78,6 @@ export async function updatePreferencesAction(formData: FormData) {
 }
 
 export async function regenerateEditionAction() {
-  // Spawn pipeline in-process via dynamic import of worker entry is heavy;
-  // call the shared pipeline by shelling is not ideal in serverless.
-  // For local Phase 1, hit the regenerate API route which runs pipeline.
   const base = process.env.SIGNAL_WEB_ORIGIN ?? "http://127.0.0.1:3000";
   await fetch(`${base}/api/pipeline`, { method: "POST" }).catch(() => undefined);
   revalidatePath("/", "layout");
