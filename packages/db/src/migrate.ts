@@ -221,7 +221,32 @@ CREATE TABLE IF NOT EXISTS forecasts (
   source text NOT NULL DEFAULT 'signal_analysis',
   created_at timestamptz NOT NULL DEFAULT now(),
   revisited_at timestamptz,
-  revisit_note text
+  revisit_note text,
+  trend_key text NOT NULL DEFAULT '',
+  meta_json jsonb NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE TABLE IF NOT EXISTS horizon_trends (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users(id),
+  stable_key text NOT NULL,
+  title text NOT NULL,
+  topics_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  status text NOT NULL DEFAULT 'emerging',
+  entry_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+  narrative_id uuid REFERENCES narratives(id),
+  first_seen_at timestamptz NOT NULL DEFAULT now(),
+  last_seen_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS horizon_trend_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  trend_id uuid NOT NULL REFERENCES horizon_trends(id),
+  edition_id uuid REFERENCES editions(id),
+  kind text NOT NULL,
+  summary text NOT NULL,
+  evidence_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 `;
 
@@ -257,6 +282,9 @@ ALTER TABLE editions ADD COLUMN IF NOT EXISTS is_current boolean NOT NULL DEFAUL
 ALTER TABLE editions ADD COLUMN IF NOT EXISTS metrics_json jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 ALTER TABLE edition_items ADD COLUMN IF NOT EXISTS ranking_json jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE forecasts ADD COLUMN IF NOT EXISTS trend_key text NOT NULL DEFAULT '';
+ALTER TABLE forecasts ADD COLUMN IF NOT EXISTS meta_json jsonb NOT NULL DEFAULT '{}'::jsonb;
 `;
 
 /** Constraint relaxations that depend on the table already existing. */
@@ -278,6 +306,7 @@ CREATE INDEX IF NOT EXISTS story_clusters_stable_key_idx ON story_clusters(stabl
 CREATE UNIQUE INDEX IF NOT EXISTS cluster_articles_uidx ON cluster_articles(cluster_id, article_id);
 CREATE UNIQUE INDEX IF NOT EXISTS editions_user_date_version_uidx ON editions(user_id, edition_date, version);
 CREATE UNIQUE INDEX IF NOT EXISTS jobs_job_key_uidx ON jobs(job_key);
+CREATE UNIQUE INDEX IF NOT EXISTS horizon_trends_user_stable_uidx ON horizon_trends(user_id, stable_key);
 `;
 
 /** Drop Phase 1 unique(user, date) if present so versioned editions can coexist. */

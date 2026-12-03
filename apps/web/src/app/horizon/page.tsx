@@ -1,21 +1,57 @@
+import type { HorizonEntry } from "@signal/domain";
 import { DevPanel } from "@/components/DevPanel";
 import { EditionBanner } from "@/components/EditionBanner";
 import { SiteHeader } from "@/components/SiteHeader";
 import { EmptyState } from "@/components/StatusBlock";
-import { StoryCard } from "@/components/StoryCard";
-import { getEditionItems, getForecasts, getNotifications, getPipelineMetrics } from "@/lib/data";
+import {
+  getEditionItems,
+  getForecasts,
+  getHorizonTrendEvents,
+  getHorizonTrends,
+  getNotifications,
+  getPipelineMetrics,
+} from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
 export default async function HorizonPage() {
-  const [{ edition, items }, notifications, forecasts, metrics] = await Promise.all([
+  const [
+    { edition, items },
+    notifications,
+    forecasts,
+    trends,
+    timeline,
+    metrics,
+  ] = await Promise.all([
     getEditionItems("horizon"),
     getNotifications(),
-    getForecasts(12),
+    getForecasts(30),
+    getHorizonTrends(8),
+    getHorizonTrendEvents(20),
     getPipelineMetrics(),
   ]);
   const unread = notifications.filter((n) => !n.read).length;
-  const [lead, ...rest] = items;
+
+  const entriesFromTrends = trends
+    .map((t) => t.entry)
+    .filter((e): e is HorizonEntry => Boolean(e))
+    .slice(0, 5);
+
+  const entriesFromItems = items
+    .map((i) => i.analysis.horizonEntry)
+    .filter((e): e is HorizonEntry => Boolean(e));
+
+  const entries =
+    entriesFromTrends.length > 0
+      ? entriesFromTrends
+      : entriesFromItems.slice(0, 5);
+
+  const openForecasts = forecasts.filter(
+    (f) => f.status === "open" || f.status === "revisited",
+  );
+  const resolvedForecasts = forecasts.filter((f) =>
+    ["confirmed", "falsified", "expired"].includes(f.status),
+  );
 
   return (
     <main className="experience-shell" data-experience="horizon">
@@ -23,7 +59,7 @@ export default async function HorizonPage() {
       <div className="container" style={{ paddingBottom: "3.5rem" }}>
         <EditionBanner
           title="The Horizon"
-          subtitle="Longer-term trends and forecasts — with facts, expert predictions, and AI analysis kept visibly apart."
+          subtitle="Trend-level intelligence — structural shifts, attributed forecasts, and competing futures — not a second copy of today’s Briefing."
           date={edition?.editionDate}
           modelInfo={edition?.modelInfo}
           isFixture={edition?.isFixture}
@@ -31,85 +67,106 @@ export default async function HorizonPage() {
           experience="horizon"
         />
 
-        {!items.length ? (
-          <EmptyState title="No horizon items">
-            <p>No longer-view stories in the latest edition.</p>
+        <section className="horizon-legend" aria-label="Epistemic legend">
+          <div className="kicker">How to read Horizon</div>
+          <ul>
+            <li>
+              <span className="badge badge-fact">Facts</span> Established from
+              provided sources
+            </li>
+            <li>
+              <span className="badge badge-expert">Expert forecast</span>{" "}
+              Attributed prediction with source evidence — never invented
+            </li>
+            <li>
+              <span className="badge badge-signal">Signal scenario</span> Model
+              synthesis / competing futures — not expert consensus
+            </li>
+          </ul>
+          <p className="muted" style={{ margin: "0.75rem 0 0", maxWidth: "40rem" }}>
+            Prefer 3–5 meaningful trends. Isolated breaking events stay in Briefing.
+            Qualitative confidence only — no fake precision probabilities.
+          </p>
+        </section>
+
+        {!entries.length ? (
+          <EmptyState title="No horizon trends yet">
+            <p>
+              Insufficient structural or forecast evidence in this edition. Horizon
+              publishes fewer entries rather than recycling Briefing headlines.
+            </p>
           </EmptyState>
         ) : (
           <>
-            {lead ? (
-              <>
-                <StoryCard
-                  clusterId={lead.clusterId ?? lead.cluster.id}
-                  title={lead.cluster.canonicalTitle}
-                  analysis={lead.analysis}
-                  experienceNote="Longer view"
-                  isFixture={
-                    lead.articles.some((a) => a.isFixture) || edition?.isFixture
-                  }
-                  topics={lead.cluster.primaryTopics as string[]}
-                  publishers={lead.articles.map((a) => a.publisher)}
-                  variant="lead"
-                  experience="horizon"
-                />
-                {lead.analysis.horizonNotes ? (
-                  <HorizonLayers notes={lead.analysis.horizonNotes} />
-                ) : null}
-              </>
-            ) : null}
+            <section className="story-section">
+              <h2 className="kicker">Tracked trends</h2>
+              <p className="muted" style={{ marginTop: 0, maxWidth: "42rem" }}>
+                Emerging developments with durable identities across editions.
+              </p>
+              <div className="horizon-entry-list">
+                {entries.map((entry) => (
+                  <HorizonEntryCard key={entry.trendKey} entry={entry} />
+                ))}
+              </div>
+            </section>
 
-            {rest.length ? (
-              <>
-                <hr className="rule-strong" />
-                <div className="kicker" style={{ padding: "1rem 0 0.25rem" }}>
-                  Further on the horizon
-                </div>
-                <div className="story-list">
-                  {rest.map((item) => (
-                    <div key={item.id}>
-                      <StoryCard
-                        clusterId={item.clusterId ?? item.cluster.id}
-                        title={item.cluster.canonicalTitle}
-                        analysis={item.analysis}
-                        experienceNote="Longer view"
-                        isFixture={
-                          item.articles.some((a) => a.isFixture) || edition?.isFixture
-                        }
-                        topics={item.cluster.primaryTopics as string[]}
-                        publishers={item.articles.map((a) => a.publisher)}
-                        experience="horizon"
-                      />
-                      {item.analysis.horizonNotes ? (
-                        <HorizonLayers notes={item.analysis.horizonNotes} />
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              </>
-            ) : null}
-
-            {forecasts.length ? (
-              <section className="story-section">
-                <h2 className="kicker">Forecast register</h2>
-                <p className="muted" style={{ marginTop: 0, maxWidth: "40rem" }}>
-                  Open forecasts from analysis — facts vs predictions vs Signal analysis stay
-                  separated. Revisit status updates when you regenerate with new evidence.
-                </p>
-                <ul className="forecast-list">
-                  {forecasts.map((f) => (
-                    <li key={f.id}>
-                      <span className="badge">{f.status}</span>{" "}
-                      <span className="badge">{f.horizon}</span> {f.text}
-                      {f.revisitNote ? (
-                        <div className="muted" style={{ fontSize: "0.9rem" }}>
-                          Revisit: {f.revisitNote}
-                        </div>
-                      ) : null}
+            <section className="story-section">
+              <h2 className="kicker">Understanding over time</h2>
+              <p className="muted" style={{ marginTop: 0, maxWidth: "42rem" }}>
+                How evidence strengthened, weakened, or revised prior readings.
+                Historical forecasts are retained — not deleted on regenerate.
+              </p>
+              {timeline.length ? (
+                <ol className="horizon-timeline">
+                  {timeline.map((event) => (
+                    <li key={event.id}>
+                      <span className="badge">{event.kind}</span>{" "}
+                      <strong>{event.trendTitle}</strong>
+                      <div>{event.summary}</div>
+                      <div className="muted" style={{ fontSize: "0.85rem" }}>
+                        {event.createdAt.toISOString().slice(0, 10)}
+                      </div>
                     </li>
                   ))}
-                </ul>
-              </section>
-            ) : null}
+                </ol>
+              ) : (
+                <p className="muted">Timeline will fill as editions revisit trends.</p>
+              )}
+            </section>
+
+            <section className="story-section">
+              <h2 className="kicker">Forecast register</h2>
+              <p className="muted" style={{ marginTop: 0, maxWidth: "40rem" }}>
+                Open forecasts persist and are revisited when new evidence overlaps —
+                confirmed, falsified, or kept under watch.
+              </p>
+              {openForecasts.length ? (
+                <>
+                  <div className="kicker" style={{ paddingTop: "0.75rem" }}>
+                    Open / under watch
+                  </div>
+                  <ul className="forecast-list">
+                    {openForecasts.map((f) => (
+                      <ForecastRow key={f.id} forecast={f} />
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <p className="muted">No open forecasts in the register yet.</p>
+              )}
+              {resolvedForecasts.length ? (
+                <>
+                  <div className="kicker" style={{ paddingTop: "1rem" }}>
+                    Resolved / expired (retained)
+                  </div>
+                  <ul className="forecast-list">
+                    {resolvedForecasts.map((f) => (
+                      <ForecastRow key={f.id} forecast={f} />
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+            </section>
 
             <DevPanel
               modelInfo={edition?.modelInfo}
@@ -126,49 +183,159 @@ export default async function HorizonPage() {
   );
 }
 
-function HorizonLayers({
-  notes,
-}: {
-  notes: NonNullable<
-    import("@signal/domain").StoryAnalysis["horizonNotes"]
-  >;
-}) {
+function HorizonEntryCard({ entry }: { entry: HorizonEntry }) {
+  const expert = entry.forecasts.filter(
+    (f) => f.kind === "expert" || f.attribution === "expert",
+  );
+  const scenarios = entry.forecasts.filter(
+    (f) => f.kind === "signal_scenario" || f.attribution === "signal_analysis",
+  );
+
   return (
-    <details className="expandable horizon-layers" style={{ marginBottom: "1rem" }}>
-      <summary>Distinguished layers — facts, forecasts, uncertainty</summary>
-      <div className="panel">
-        <Layer title="Facts" items={notes.facts} />
-        <Layer title="Expert predictions" items={notes.expertPredictions} />
-        <Layer title="AI analysis" items={notes.aiAnalysis} />
-        <Layer title="Competing perspectives" items={notes.competingPerspectives} />
-        <Layer title="Uncertainty" items={notes.uncertainty} />
-        {notes.forecasts?.length ? (
-          <div className="layer">
-            <strong>Tracked forecasts</strong>
-            <ul style={{ margin: "0.25rem 0 0", paddingLeft: "1.1rem" }}>
-              {notes.forecasts.map((f) => (
-                <li key={f.id}>
-                  [{f.status}] {f.text}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
+    <article className="horizon-entry">
+      <div className="horizon-entry-meta">
+        <span className="badge">{entry.lifecycle}</span>
+        {entry.eligibilityKinds.slice(0, 3).map((k) => (
+          <span className="badge" key={k}>
+            {k.replace(/_/g, " ")}
+          </span>
+        ))}
       </div>
-    </details>
+      <h3 className="horizon-entry-title">{entry.title}</h3>
+      {entry.personalRelevanceNote ? (
+        <p className="muted" style={{ marginTop: 0 }}>
+          {entry.personalRelevanceNote}
+        </p>
+      ) : null}
+
+      <EntryBlock label="Emerging development" body={entry.emergingDevelopment} />
+      <EntryBlock label="Why it matters over time" body={entry.whyItMattersOverTime} />
+      {entry.recentChange ? (
+        <EntryBlock label="What changed recently" body={entry.recentChange} />
+      ) : null}
+
+      <EntryList
+        label="Evidence supporting the trend"
+        items={entry.supportingEvidence}
+        badge="badge-fact"
+      />
+      <EntryList
+        label="Where observers disagree"
+        items={entry.disagreements}
+      />
+      <EntryList label="Plausible futures (Signal scenarios)" items={entry.plausibleFutures} />
+      <EntryList label="What to watch next" items={entry.watchNext} />
+
+      {expert.length ? (
+        <div className="horizon-entry-forecasts">
+          <div className="kicker">
+            <span className="badge badge-expert">Attributed expert forecasts</span>
+          </div>
+          <ul>
+            {expert.map((f) => (
+              <li key={f.id}>
+                <div>{f.text}</div>
+                <div className="muted" style={{ fontSize: "0.88rem" }}>
+                  Horizon: {f.timeHorizon || f.horizon} · Confidence: {f.confidence}
+                  {f.publisher ? ` · ${f.publisher}` : ""}
+                  {f.attributedTo ? ` · ${f.attributedTo}` : ""}
+                </div>
+                {f.assumptions?.length ? (
+                  <div className="muted" style={{ fontSize: "0.88rem" }}>
+                    Assumptions: {f.assumptions.join("; ")}
+                  </div>
+                ) : null}
+                {f.invalidationConditions?.length ? (
+                  <div className="muted" style={{ fontSize: "0.88rem" }}>
+                    Would weaken if: {f.invalidationConditions.join("; ")}
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {scenarios.length ? (
+        <div className="horizon-entry-forecasts">
+          <div className="kicker">
+            <span className="badge badge-signal">Signal scenarios (not expert consensus)</span>
+          </div>
+          <ul>
+            {scenarios.map((f) => (
+              <li key={f.id}>
+                <div>{f.text}</div>
+                <div className="muted" style={{ fontSize: "0.88rem" }}>
+                  Confidence: {f.confidence} · not an attributed expert opinion
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </article>
   );
 }
 
-function Layer({ title, items }: { title: string; items: string[] }) {
+function EntryBlock({ label, body }: { label: string; body: string }) {
+  return (
+    <div className="horizon-entry-block">
+      <div className="kicker">{label}</div>
+      <p style={{ margin: "0.2rem 0 0" }}>{body}</p>
+    </div>
+  );
+}
+
+function EntryList({
+  label,
+  items,
+  badge,
+}: {
+  label: string;
+  items: string[];
+  badge?: string;
+}) {
   if (!items?.length) return null;
   return (
-    <div className="layer">
-      <strong>{title}</strong>
-      <ul style={{ margin: "0.25rem 0 0", paddingLeft: "1.1rem" }}>
+    <div className="horizon-entry-block">
+      <div className="kicker">
+        {badge ? <span className={`badge ${badge}`}>{label}</span> : label}
+      </div>
+      <ul className="horizon-chip-list">
         {items.map((item) => (
           <li key={item}>{item}</li>
         ))}
       </ul>
     </div>
+  );
+}
+
+function ForecastRow({
+  forecast,
+}: {
+  forecast: Awaited<ReturnType<typeof getForecasts>>[number];
+}) {
+  const meta = (forecast.metaJson ?? {}) as {
+    confidence?: string;
+    kind?: string;
+    attribution?: string;
+  };
+  return (
+    <li>
+      <span className="badge">{forecast.status}</span>{" "}
+      <span className="badge">{forecast.horizon}</span>{" "}
+      <span className="badge">{forecast.source}</span>{" "}
+      {meta.kind ? <span className="badge">{meta.kind}</span> : null} {forecast.text}
+      {meta.confidence ? (
+        <div className="muted" style={{ fontSize: "0.9rem" }}>
+          Confidence: {meta.confidence}
+        </div>
+      ) : null}
+      {forecast.revisitNote ? (
+        <div className="muted" style={{ fontSize: "0.9rem" }}>
+          Revisit: {forecast.revisitNote}
+        </div>
+      ) : null}
+    </li>
   );
 }

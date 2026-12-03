@@ -125,7 +125,7 @@ export function explainInclusion(
     opts.experience === "discovery"
       ? `Included in Discovery to expand worldview beyond top interests (worldview ${((byKey.worldview_expansion?.score ?? 0) * 100) | 0}/100 ordinal).`
       : opts.experience === "horizon"
-        ? `Included in Horizon for longer-horizon consequence (global ${(byKey.global_consequence?.score ?? 0).toFixed(2)} ordinal).`
+        ? `Included in Horizon for structural / forecast fit (global ${(byKey.global_consequence?.score ?? 0).toFixed(2)} ordinal) — not a recycled Briefing headline.`
         : opts.experience === "following"
           ? `Attached to a followed narrative because title/topic tokens matched tracked continuity.`
           : consequential

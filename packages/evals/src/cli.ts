@@ -22,6 +22,7 @@ async function main() {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const golden = await loadCases(path.join(here, "../cases/golden.json"));
   const hard = await loadCases(path.join(here, "../cases/hard.json"));
+  const horizon = await loadCases(path.join(here, "../cases/horizon.json"));
 
   // Deterministic fixture/heuristic suite always runs under heuristic provider.
   const prevProvider = process.env.SIGNAL_LLM_PROVIDER;
@@ -29,6 +30,7 @@ async function main() {
   const fixtureSuites = [
     await runSuite("golden-fixture", golden),
     await runSuite("hard-adversarial", hard),
+    await runSuite("horizon-intelligence", horizon),
   ];
   if (prevProvider === undefined) delete process.env.SIGNAL_LLM_PROVIDER;
   else process.env.SIGNAL_LLM_PROVIDER = prevProvider;
@@ -91,6 +93,7 @@ async function main() {
     "",
     "- **Fixture suite:** always runs in CI with heuristic analyzer (no paid/local model calls).",
     "- **Hard/adversarial set:** syndicate vs corroboration, contradictions, injection, unknown lean, forecast separation, discovery.",
+    "- **Horizon set:** trend vs isolated event, attribution honesty, Briefing redundancy exclusions.",
     "- **Live OpenAI suite:** optional; never fabricated.",
     "- **Live Ollama suite:** optional founder-side (`pnpm eval:ollama`); never fabricated from agent environment.",
     "- Deterministic, mocked-provider, and real-model results are kept separate.",

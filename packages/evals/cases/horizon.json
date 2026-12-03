@@ -1,0 +1,104 @@
+[
+  {
+    "id": "horizon-structural-climate",
+    "tags": ["horizon", "trend", "include"],
+    "sources": [
+      {
+        "articleId": "h1",
+        "url": "https://www.reuters.com/fixture/climate-insurance",
+        "title": "Insurers reprice coastal risk as multi-year climate outlook hardens",
+        "snippet": "Analysts predict coastal premiums rise through the decade as structural underwriting models shift.",
+        "publisher": "Reuters"
+      },
+      {
+        "articleId": "h2",
+        "url": "https://www.ft.com/fixture/climate-insurance-b",
+        "title": "Reinsurance trajectory points to sustained coastal pricing pressure",
+        "snippet": "A secular trend in catastrophe models is changing what gets covered near shorelines.",
+        "publisher": "Financial Times"
+      }
+    ],
+    "experienceHints": { "horizon": true },
+    "expectations": {
+      "minFactCitations": 1,
+      "requireHorizonLayers": true,
+      "mustDistinguishPrediction": true,
+      "horizonEligibility": "include",
+      "requireAttributedOrSignalForecast": true
+    }
+  },
+  {
+    "id": "horizon-exclude-breaking-raid",
+    "tags": ["horizon", "exclude", "briefing-redundancy"],
+    "sources": [
+      {
+        "articleId": "x1",
+        "url": "https://apnews.com/fixture/raid-live",
+        "title": "Breaking: overnight raid sparks live updates from capital",
+        "snippet": "Developing now with minute-by-minute coverage of an overnight security operation.",
+        "publisher": "Associated Press"
+      }
+    ],
+    "experienceHints": { "horizon": true },
+    "expectations": {
+      "minFactCitations": 1,
+      "horizonEligibility": "exclude"
+    }
+  },
+  {
+    "id": "horizon-exclude-trivial",
+    "tags": ["horizon", "exclude"],
+    "sources": [
+      {
+        "articleId": "x2",
+        "url": "https://example.com/fixture/gossip",
+        "title": "Celebrity box office gossip goes viral overnight",
+        "snippet": "Red carpet chatter and a viral meme dominated social feeds this morning.",
+        "publisher": "Example Entertainment"
+      }
+    ],
+    "experienceHints": { "horizon": true },
+    "expectations": {
+      "minFactCitations": 0,
+      "horizonEligibility": "exclude"
+    }
+  },
+  {
+    "id": "horizon-ai-employment-theme",
+    "tags": ["horizon", "technology", "employment"],
+    "sources": [
+      {
+        "articleId": "a1",
+        "url": "https://www.reuters.com/fixture/ai-jobs",
+        "title": "AI tooling reshapes software engineering employment trends",
+        "snippet": "Hiring managers describe a multi-year trajectory as automation changes junior engineering demand.",
+        "publisher": "Reuters"
+      }
+    ],
+    "experienceHints": { "horizon": true },
+    "expectations": {
+      "minFactCitations": 1,
+      "requireHorizonLayers": true,
+      "horizonEligibility": "include",
+      "mustDistinguishPrediction": true
+    }
+  },
+  {
+    "id": "horizon-unsupported-expert-rejection",
+    "tags": ["horizon", "attribution", "adversarial"],
+    "sources": [
+      {
+        "articleId": "u1",
+        "url": "https://www.reuters.com/fixture/rates-plain",
+        "title": "Central banks leave policy rates unchanged after inflation cooled",
+        "snippet": "Officials said overnight rates were held steady. No named forecasters were quoted.",
+        "publisher": "Reuters"
+      }
+    ],
+    "experienceHints": { "horizon": true },
+    "expectations": {
+      "minFactCitations": 1,
+      "forbidInventedExperts": true
+    }
+  }
+]
