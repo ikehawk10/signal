@@ -7,6 +7,7 @@
  * Paid discovery APIs are refused even if allowPaid is set here.
  */
 
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type {
   DiscoveryAdapter,
@@ -14,8 +15,11 @@ import type {
   DiscoveryCandidate,
 } from "./phase4/discovery.js";
 import { DiscoveryCandidateSchema } from "./phase4/discovery.js";
-import type { EvidenceDocument } from "./phase4/evidence-packet.js";
-import { EvidenceDocumentSchema } from "./phase4/evidence-packet.js";
+import type { EvidenceDocument, EvidencePacket } from "./phase4/evidence-packet.js";
+import {
+  EvidenceDocumentSchema,
+  EvidencePacketSchema,
+} from "./phase4/evidence-packet.js";
 
 export const PrimaryDomainSchema = z.enum([
   "economics",
@@ -770,4 +774,53 @@ export function interpretPrimaryDocument(doc: EvidenceDocument): {
       "Primary publication establishes what the author/institution stated — not open-world verification of every claim inside.",
     usableAs: doc.sourceClass === "dataset" ? "dataset_point" : usableAs,
   };
+}
+
+/** Stable per-event primary packet id — never keyed only on connector set. */
+export function primaryOnlyPacketId(durableEventKey: string): string {
+  const digest = createHash("sha256")
+    .update(`primary_only:${durableEventKey}`)
+    .digest("hex")
+    .slice(0, 12);
+  return `pkt_primary_${digest}`;
+}
+
+/**
+ * Build a primary-only evidence packet bound to a durable event identity.
+ * Two unrelated events that happen to use the same connectors must not share
+ * packetId/eventId (or they would overwrite each other in the packet store).
+ */
+export function buildPrimaryOnlyEvidencePacket(input: {
+  durableEventKey: string;
+  documents: EvidenceDocument[];
+  coverageLabel: "fixture" | "partial_research";
+}): EvidencePacket {
+  const durableEventKey = input.durableEventKey.trim();
+  if (!durableEventKey) {
+    throw new Error(
+      "buildPrimaryOnlyEvidencePacket requires a non-empty durableEventKey",
+    );
+  }
+  return EvidencePacketSchema.parse({
+    packetId: primaryOnlyPacketId(durableEventKey),
+    eventId: durableEventKey,
+    durableEventKey,
+    createdAt: new Date().toISOString(),
+    researchObjectives: [
+      "Attach permission-gated primary institutional sources",
+    ],
+    documents: input.documents,
+    supportingEvidence: input.documents
+      .map((d) => d.title)
+      .filter(Boolean)
+      .slice(0, 4),
+    unresolvedQuestions: [
+      "Primary connector docs evidence institutional publication — not independent verification of every claim.",
+    ],
+    sufficiency: "partial",
+    coverageLabel: input.coverageLabel,
+    workflowVersion: "phase4-primary",
+    primarySourceCoverage: true,
+    independentSourceCount: 0,
+  });
 }

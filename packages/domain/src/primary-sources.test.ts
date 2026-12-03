@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  analyzePrimaryCandidateRelevance,
+  buildPrimaryOnlyEvidencePacket,
   candidateToPrimaryDocument,
   createPrimaryConnectorAdapter,
   discoverAllPrimary,
   discoverPrimary,
-  analyzePrimaryCandidateRelevance,
   filterPrimaryCandidatesForEvent,
   interpretPrimaryDocument,
   isPrimaryCandidateRelevantForEvent,
@@ -12,6 +13,7 @@ import {
   parseFeedItems,
   PRIMARY_CONNECTOR_CATALOG,
   primaryConnectorsForTopics,
+  primaryOnlyPacketId,
   scorePrimaryCandidateForEvent,
 } from "./primary-sources.js";
 import { DiscoveryCandidateSchema } from "./phase4/discovery.js";
@@ -260,5 +262,29 @@ describe("primary-source connectors", () => {
       event,
     );
     expect(accepted).toEqual([]);
+  });
+
+  it("primary-only packets are keyed by durable event identity, not connector set", async () => {
+    const { candidates } = await discoverPrimary("federal_reserve", {
+      mode: "fixture",
+    });
+    const docs = candidates.map((c) => candidateToPrimaryDocument(c));
+    const a = buildPrimaryOnlyEvidencePacket({
+      durableEventKey: "evt_rates_hold_2024",
+      documents: docs,
+      coverageLabel: "fixture",
+    });
+    const b = buildPrimaryOnlyEvidencePacket({
+      durableEventKey: "evt_unrelated_housing_2024",
+      documents: docs,
+      coverageLabel: "fixture",
+    });
+    expect(a.eventId).toBe("evt_rates_hold_2024");
+    expect(b.eventId).toBe("evt_unrelated_housing_2024");
+    expect(a.durableEventKey).toBe("evt_rates_hold_2024");
+    expect(a.packetId).toBe(primaryOnlyPacketId("evt_rates_hold_2024"));
+    expect(a.packetId).not.toBe(b.packetId);
+    expect(a.packetId).not.toMatch(/primary_enrichment/);
+    expect(a.eventId).not.toBe("primary_enrichment");
   });
 });

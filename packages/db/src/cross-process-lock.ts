@@ -12,6 +12,9 @@ import { fileURLToPath } from "node:url";
  * Ownership is token-based: only the holder whose token still matches may
  * unlink. Heartbeats refresh while held so an active long critical section
  * is never mistaken for a stale lock.
+ *
+ * Acquire writes a complete lock record through the O_EXCL fd before closing —
+ * never publishes an empty/malformed lockfile that another worker could steal.
  */
 
 export type CrossProcessLockRecord = {
@@ -33,11 +36,25 @@ export function costLedgerLockPath(dataDir?: string): string {
   return path.join(lockDir, "cost-stage-ledger.lock");
 }
 
+function isEexist(err: unknown): boolean {
+  return (
+    !!err &&
+    typeof err === "object" &&
+    "code" in err &&
+    String((err as { code?: unknown }).code) === "EEXIST"
+  );
+}
+
 export function readLockRecord(lockPath: string): CrossProcessLockRecord | null {
   try {
-    const raw = JSON.parse(fs.readFileSync(lockPath, "utf8")) as Partial<CrossProcessLockRecord>;
+    const raw = JSON.parse(
+      fs.readFileSync(lockPath, "utf8"),
+    ) as Partial<CrossProcessLockRecord>;
     if (typeof raw.token !== "string" || !raw.token) return null;
-    if (typeof raw.heartbeatAt !== "number" || !Number.isFinite(raw.heartbeatAt)) {
+    if (
+      typeof raw.heartbeatAt !== "number" ||
+      !Number.isFinite(raw.heartbeatAt)
+    ) {
       return null;
     }
     return {
@@ -59,6 +76,47 @@ export function writeLockRecord(
   fs.renameSync(tmp, lockPath);
 }
 
+/**
+ * Atomically create the lockfile with a complete record (O_EXCL + write via fd).
+ * Returns false if another holder already owns the path.
+ */
+export function tryAcquireLock(
+  lockPath: string,
+  record: CrossProcessLockRecord,
+): boolean {
+  let fd: number;
+  try {
+    fd = fs.openSync(lockPath, "wx");
+  } catch (err) {
+    if (isEexist(err)) return false;
+    throw err;
+  }
+  try {
+    fs.writeSync(fd, `${JSON.stringify(record)}\n`);
+    try {
+      fs.fsyncSync(fd);
+    } catch {
+      /* best-effort durability */
+    }
+    return true;
+  } catch (err) {
+    // We created the file but failed to publish a valid record — remove it so
+    // peers do not observe a permanent empty/malformed lock.
+    try {
+      fs.unlinkSync(lockPath);
+    } catch {
+      /* ignore */
+    }
+    throw err;
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 /** Unlink only when the on-disk token still matches the caller. */
 export function releaseLockIfOwner(lockPath: string, token: string): boolean {
   const current = readLockRecord(lockPath);
@@ -74,15 +132,24 @@ export function releaseLockIfOwner(lockPath: string, token: string): boolean {
 /**
  * Reclaim only when the recorded heartbeat is older than staleMs and the
  * token is unchanged (avoid deleting a lock that just rotated).
+ *
+ * Malformed/empty lockfiles are NOT immediately stolen — only after a grace
+ * window based on mtime, so an in-flight create cannot be yanked mid-write.
  */
 export function tryReclaimStaleLock(
   lockPath: string,
   staleMs: number,
   now = Date.now(),
+  opts?: { malformedGraceMs?: number },
 ): boolean {
+  const malformedGraceMs =
+    opts?.malformedGraceMs ?? Math.min(Math.max(staleMs, 1), 5_000);
   const current = readLockRecord(lockPath);
   if (!current) {
     try {
+      const st = fs.statSync(lockPath);
+      // Young empty/malformed file → treat as create-in-progress, do not steal.
+      if (now - st.mtimeMs <= malformedGraceMs) return false;
       fs.unlinkSync(lockPath);
       return true;
     } catch {
@@ -108,18 +175,16 @@ export async function withCrossProcessLock<T>(
     opts?.heartbeatMs ?? Math.max(1_000, Math.floor(staleMs / 4));
   const started = Date.now();
   const token = `${process.pid}-${crypto.randomBytes(8).toString("hex")}`;
+  const record: CrossProcessLockRecord = {
+    token,
+    pid: process.pid,
+    heartbeatAt: Date.now(),
+  };
 
   while (true) {
-    try {
-      const fd = fs.openSync(lockPath, "wx");
-      fs.closeSync(fd);
+    if (tryAcquireLock(lockPath, record)) {
       let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
       try {
-        writeLockRecord(lockPath, {
-          token,
-          pid: process.pid,
-          heartbeatAt: Date.now(),
-        });
         heartbeatTimer = setInterval(() => {
           const cur = readLockRecord(lockPath);
           if (!cur || cur.token !== token) return;
@@ -139,21 +204,15 @@ export async function withCrossProcessLock<T>(
         if (heartbeatTimer) clearInterval(heartbeatTimer);
         releaseLockIfOwner(lockPath, token);
       }
-    } catch (err) {
-      const code =
-        err && typeof err === "object" && "code" in err
-          ? String((err as { code?: unknown }).code)
-          : "";
-      if (code !== "EEXIST") throw err;
-
-      tryReclaimStaleLock(lockPath, staleMs);
-
-      if (Date.now() - started > timeoutMs) {
-        throw new Error(
-          `Timed out waiting for cross-process lock at ${lockPath}`,
-        );
-      }
-      await new Promise((r) => setTimeout(r, 20 + Math.random() * 40));
     }
+
+    tryReclaimStaleLock(lockPath, staleMs);
+
+    if (Date.now() - started > timeoutMs) {
+      throw new Error(
+        `Timed out waiting for cross-process lock at ${lockPath}`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 20 + Math.random() * 40));
   }
 }

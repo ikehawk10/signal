@@ -22,6 +22,7 @@ import {
   auditAntiFilterBubble,
   buildHorizonEntry,
   buildNarrativeKnowledge,
+  buildPrimaryOnlyEvidencePacket,
   buildPushIntent,
   candidateToPrimaryDocument,
   classifyRelation,
@@ -725,6 +726,8 @@ async function attachPrimarySourceEvidence(
   warningsOut: string[],
   opts: {
     fixtureOnly: boolean;
+    /** Durable event identity — required so primary-only packets never collide. */
+    durableEventKey: string;
     event: {
       title: string;
       summary?: string;
@@ -783,26 +786,10 @@ async function attachPrimarySourceEvidence(
   if (!primaryDocs.length) return packet;
 
   if (!packet) {
-    return EvidencePacketSchema.parse({
-      packetId: `pkt_primary_${contentHash(ids).slice(0, 12)}`,
-      eventId: "primary_enrichment",
-      createdAt: new Date().toISOString(),
-      researchObjectives: [
-        "Attach permission-gated primary institutional sources",
-      ],
+    return buildPrimaryOnlyEvidencePacket({
+      durableEventKey: opts.durableEventKey,
       documents: primaryDocs,
-      supportingEvidence: primaryDocs
-        .map((d) => d.title)
-        .filter(Boolean)
-        .slice(0, 4),
-      unresolvedQuestions: [
-        "Primary connector docs evidence institutional publication — not independent verification of every claim.",
-      ],
-      sufficiency: "partial",
       coverageLabel: mode === "fixture" ? "fixture" : "partial_research",
-      workflowVersion: "phase4-primary",
-      primarySourceCoverage: true,
-      independentSourceCount: 0,
     });
   }
 
@@ -822,6 +809,7 @@ async function attachPrimarySourceEvidence(
     ...packet,
     documents: mergedDocs,
     primarySourceCoverage: true,
+    durableEventKey: packet.durableEventKey ?? opts.durableEventKey,
     unresolvedQuestions: [
       ...packet.unresolvedQuestions,
       "Primary sources document what institutions published — not open-world proof of every claim.",
@@ -1093,12 +1081,14 @@ async function analyzeClusters(
     // Primary-source connectors (permission-gated). Fixture editions may use
     // labeled fixtures; live editions require SIGNAL_PRIMARY_LIVE and never
     // attach synthetic primary evidence.
+    const packetBeforePrimary = evidencePacket;
     evidencePacket = await attachPrimarySourceEvidence(
       evidencePacket,
       (cluster.primaryTopics as string[]) ?? [],
       researchWarnings,
       {
         fixtureOnly: opts.fixtureOnly,
+        durableEventKey: durableResearchEventId,
         event: {
           title: cluster.canonicalTitle,
           summary: articles.map((a) => a.snippet).join(" ").slice(0, 800),
@@ -1108,6 +1098,21 @@ async function analyzeClusters(
     );
     if (evidencePacket?.primarySourceCoverage) {
       researchMetrics.primarySourceCoverageCount += 1;
+    }
+    // Persist primary-only or primary-enriched packets under the durable event
+    // identity so unrelated events cannot overwrite each other.
+    if (
+      evidencePacket &&
+      evidencePacket !== packetBeforePrimary &&
+      evidencePacket.primarySourceCoverage
+    ) {
+      try {
+        await packetStore.upsert(evidencePacket);
+      } catch (err) {
+        researchWarnings.push(
+          `Primary evidence packet persist failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
 
     const inferenceSources = articles
