@@ -29,6 +29,31 @@ describe("narrative truncation hygiene", () => {
   });
 });
 
+describe("narrative grounding and filler", () => {
+  it("flags low-overlap invented narrative", async () => {
+    const { assessNarrativeGrounding, detectGenericFiller } = await import("./prose.js");
+    const assessment = assessNarrativeGrounding(
+      "The ancient empire collapsed after volcanic winters destroyed grain routes across three continents without warning.",
+      [
+        {
+          url: "https://www.reuters.com/fixture/rates",
+          title: "Central banks hold rates as inflation cools",
+          snippet: "Officials signaled patience after data showed consumer prices easing.",
+        },
+      ],
+    );
+    expect(assessment.thin).toBe(true);
+    expect(detectGenericFiller("This highlights growing concerns across markets.")).toBe(
+      true,
+    );
+    expect(
+      detectGenericFiller(
+        "The hold keeps borrowing costs elevated for households and firms.",
+      ),
+    ).toBe(false);
+  });
+});
+
 describe("semantic quote grounding", () => {
   const sources = [
     {

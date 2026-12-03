@@ -21,13 +21,17 @@ import {
   buildCompactAnalyzeSystem,
   buildCompactAnalyzeUser,
 } from "./prompts.js";
+import { buildEvidencePack, predictBudgetForDepth, type ReasoningDepth } from "./depth.js";
 import {
+  assessNarrativeGrounding,
   cleanNarrativeProse,
+  detectGenericFiller,
   focalPhraseFromTitle,
   stripUngroundedQuoteSpans,
   summarizeFromSources,
 } from "./prose.js";
 import {
+  classifyLlmFailure,
   commitValidatedCache,
   completeJson,
   getCostLedger,
@@ -47,7 +51,8 @@ export interface AnalyzeInput {
   clusterTitle: string;
   sources: AnalyzeSource[];
   topics: string[];
-  depth?: "short" | "standard";
+  /** Optional override; otherwise selected deterministically from evidence pack. */
+  depth?: ReasoningDepth;
   experienceHints?: {
     horizon?: boolean;
     discovery?: boolean;
@@ -88,11 +93,18 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
   );
   const sourceLeans = input.sources.map((s) => lookupSourceLean(s.publisher));
 
-  const short = input.depth === "short";
+  const pack = buildEvidencePack({
+    sources: input.sources,
+    topics: input.topics,
+    depthOverride: input.depth,
+    experienceHints: input.experienceHints,
+  });
+  const depth = pack.recommendedDepth;
+  const short = depth === "short";
   const what = summarizeFromSources(
     primary.title,
     primary.snippet,
-    short ? 280 : 480,
+    short ? 280 : depth === "deep" ? 560 : 480,
     allowedUrls,
   );
   const quoteSpan = cleanNarrativeProse(primary.snippet, 160, allowedUrls);
@@ -139,7 +151,23 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
     input.topics,
     primary.snippet,
     short,
+    pack.sufficiency,
   );
+  const narrativeGround = assessNarrativeGrounding(what, input.sources);
+  const heuristicWarnings = [
+    "DEGRADED: Generated without a live LLM API key — single-pass heuristic checklist over titles/snippets only. Not a multi-stage LLM pipeline. Not live-validated LLM quality.",
+    `REASONING_DEPTH: ${depth} (deterministic evidence pack; publishers=${pack.publisherCount}; sufficiency=${pack.sufficiency}).`,
+    "Citation validity ≠ semantic truth — URLs prove grounding, not correctness.",
+    ...(pack.sufficiency === "thin"
+      ? [
+          "INSUFFICIENT_EVIDENCE: Source excerpts are thin; implications are conservative and may omit consequential detail.",
+        ]
+      : []),
+    ...(pack.conflictHints.length
+      ? pack.conflictHints.map((h) => `UNCERTAIN: ${h}`)
+      : []),
+    ...(narrativeGround.thin ? [narrativeGround.detail] : []),
+  ];
 
   const events = input.sources.map(
     (s) => `${s.publisher}: ${cleanNarrativeProse(s.title, 160, allowedUrls)}`,
@@ -239,9 +267,7 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
       ? discoveryAngleFor(primary.title, primary.snippet, input.topics)
       : undefined,
     analysisMode: "heuristic",
-    warnings: [
-      "DEGRADED: Generated without a live LLM API key — single-pass heuristic checklist over titles/snippets only. Not a multi-stage LLM pipeline. Not live-validated LLM quality.",
-    ],
+    warnings: heuristicWarnings,
   });
 
   stages[stages.length - 1] = {
@@ -415,10 +441,15 @@ function finalizeLlmAnalysis(
   },
 ): AnalyzeResult {
   const allowedUrls = input.sources.map((s) => s.url);
-  const depth = input.depth ?? "standard";
-  const maxWhat = depth === "short" ? 280 : 520;
-  const maxWhy = depth === "short" ? 220 : 420;
-  const maxImpl = depth === "short" ? 220 : 420;
+  const depth = buildEvidencePack({
+    sources: input.sources,
+    topics: input.topics,
+    depthOverride: input.depth,
+    experienceHints: input.experienceHints,
+  }).recommendedDepth;
+  const maxWhat = depth === "short" ? 280 : depth === "deep" ? 640 : 520;
+  const maxWhy = depth === "short" ? 220 : depth === "deep" ? 480 : 420;
+  const maxImpl = depth === "short" ? 220 : depth === "deep" ? 480 : 420;
 
   analysis.whatHappened = cleanNarrativeProse(
     analysis.whatHappened,
@@ -482,6 +513,14 @@ function finalizeLlmAnalysis(
     ),
   );
   analysis.stages = stages;
+  const narrativeGround = assessNarrativeGrounding(
+    `${analysis.whatHappened} ${analysis.whyItMatters}`,
+    input.sources,
+  );
+  const fillerHit =
+    detectGenericFiller(analysis.whyItMatters) ||
+    detectGenericFiller(analysis.implications);
+
   analysis.warnings = [
     ...(analysis.warnings ?? []),
     `Provider ${meta.provider}:${meta.model}; prompt ${ANALYZE_PROMPT_VERSION}; single-pass checklist (not multi-call stages).`,
@@ -489,6 +528,14 @@ function finalizeLlmAnalysis(
     ...(grounded.removedQuoteSpans
       ? [
           `SEMANTIC_GROUNDING: removed ${grounded.removedQuoteSpans} quoteSpan(s) not found in provided snippets (URL alone is not evidence).`,
+        ]
+      : []),
+    ...(narrativeGround.thin
+      ? [`NARRATIVE_GROUNDING: ${narrativeGround.detail}`]
+      : []),
+    ...(fillerHit
+      ? [
+          "QUALITY: Generic filler phrasing detected in why/implications — treat as low-insight until rewritten.",
         ]
       : []),
     ...(meta.cacheHit ? ["Served from persistent inference cache."] : []),
@@ -508,7 +555,13 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
   if (cfg.provider === "heuristic") return null;
 
   const allowedUrls = input.sources.map((s) => s.url);
-  const depth = input.depth ?? "standard";
+  const pack = buildEvidencePack({
+    sources: input.sources,
+    topics: input.topics,
+    depthOverride: input.depth,
+    experienceHints: input.experienceHints,
+  });
+  const depth = pack.recommendedDepth;
   const system = buildCompactAnalyzeSystem(depth);
   const user = buildCompactAnalyzeUser({
     clusterTitle: input.clusterTitle,
@@ -517,17 +570,16 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
     allowedUrls,
     horizon: input.experienceHints?.horizon,
     discovery: input.experienceHints?.discovery,
+    evidencePack: pack,
+    depth,
   });
 
   const formatSchema = STORY_ANALYSIS_OLLAMA_FORMAT as unknown as Record<
     string,
     unknown
   >;
-  // Short depth → fewer predicted tokens on Intel CPU without dropping grounding rules.
-  const numPredict =
-    depth === "short"
-      ? Math.min(cfg.ollamaNumPredict, 520)
-      : cfg.ollamaNumPredict;
+  // Adaptive predict budget — do not starve schema completion for speed.
+  const numPredict = predictBudgetForDepth(depth, cfg.ollamaNumPredict);
 
   const completion = await completeJson({
     system,
@@ -540,14 +592,16 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
       input.clusterTitle,
       ...input.sources.map((s) => `${s.url}|${s.title}|${s.snippet}`),
       depth,
+      pack.sufficiency,
     ],
     acceptCached: (content) => tryParseStoryAnalysis(content).ok,
   });
 
   if (!completion.content) {
+    const klass = classifyLlmFailure(completion.error, completion.truncated);
     return failedAiResult(
       input,
-      completion.error ?? "empty model response",
+      `[${klass}] ${completion.error ?? "empty model response"}`,
       `${completion.provider}:${completion.model}`,
     );
   }
@@ -571,7 +625,7 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
       operation: "analyze_story_schema_repair",
       promptVersion: `${ANALYZE_PROMPT_VERSION}:repair`,
       formatSchema,
-      numPredict: Math.min(numPredict, 520),
+      numPredict: Math.max(768, Math.min(numPredict, 1536)),
       cacheParts: [
         input.clusterTitle,
         "repair",
@@ -580,7 +634,7 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
       ],
       acceptCached: (content) => tryParseStoryAnalysis(content).ok,
     });
-    if (repair.content) {
+    if (repair.content && !repair.truncated) {
       const repairedParsed = tryParseStoryAnalysis(repair.content);
       if (repairedParsed.ok) {
         parsed = repairedParsed;
@@ -604,12 +658,20 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
             promptVersion: completion.promptVersion,
           });
         }
-        return finalizeLlmAnalysis(input, repairedParsed.analysis, {
+        const finalized = finalizeLlmAnalysis(input, repairedParsed.analysis, {
           provider: String(repair.provider),
           model: repair.model,
           latencyMs: (completion.latencyMs ?? 0) + (repair.latencyMs ?? 0),
           repaired: true,
         });
+        finalized.analysis.warnings = [
+          ...finalized.analysis.warnings,
+          `REASONING_DEPTH: ${depth}; sufficiency=${pack.sufficiency}.`,
+          ...(pack.sufficiency === "thin"
+            ? ["INSUFFICIENT_EVIDENCE: excerpt corpus thin — conservative read."]
+            : []),
+        ];
+        return finalized;
       }
     }
   }
@@ -641,13 +703,24 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
     });
   }
 
-  return finalizeLlmAnalysis(input, parsed.analysis, {
+  const finalized = finalizeLlmAnalysis(input, parsed.analysis, {
     provider: String(completion.provider),
     model: completion.model,
     latencyMs: completion.latencyMs,
     cacheHit: completion.cacheHit,
     repaired,
   });
+  finalized.analysis.warnings = [
+    ...finalized.analysis.warnings,
+    `REASONING_DEPTH: ${depth}; sufficiency=${pack.sufficiency}; num_predict=${numPredict}.`,
+    ...(pack.sufficiency === "thin"
+      ? ["INSUFFICIENT_EVIDENCE: excerpt corpus thin — conservative read."]
+      : []),
+    ...(completion.evalCount != null
+      ? [`DIAG: eval_count=${completion.evalCount}; done_reason=${completion.doneReason ?? "n/a"}`]
+      : []),
+  ];
+  return finalized;
 }
 
 /**
@@ -687,36 +760,36 @@ export const analyzeStoryStaged = analyzeStory;
 export { heuristicAnalyze, getCostLedger };
 
 function whyItMattersFor(title: string, topics: string[], snippet: string): string {
-  const focal = focalPhraseFromTitle(title, 90);
+  const focal = focalPhraseFromTitle(title, 72);
   const t = `${title} ${snippet}`.toLowerCase();
   if (topics.includes("culture") || topics.includes("science")) {
     if (/manuscript|archive|museum|restoration|digitiz|notebook/.test(t) || topics.includes("culture")) {
-      return `${focal} expands what the public can learn or reuse; cultural infrastructure rarely leads feeds but shapes knowledge access.`;
+      return `Around “${focal}”, cultural or knowledge infrastructure work expands what the public can learn or reuse — rarely lead-story material, still consequential.`;
     }
   }
   if (topics.includes("climate") || /\b(climate|emission|reef|heat waves?|carbon|pavement)\b/.test(t)) {
-    return `${focal} sits in climate adaptation/mitigation choices that compound over years; even local or procedural results change later options.`;
+    return `Around “${focal}”, climate adaptation/mitigation choices compound over years; even local or procedural results change later options.`;
   }
   if (topics.includes("business") || /\b(rate|inflation|bank|market|trade)\b/.test(t)) {
-    return `${focal} can reshape borrowing costs, hiring, or household budgets — track the named policy/price signal, not just the headline drama.`;
+    return `Around “${focal}”, the named policy/price signal can reshape borrowing costs, hiring, or household budgets — track the mechanism, not just the headline drama.`;
   }
   if (
     topics.includes("security") ||
     /\b(conflict|border|security council|military|war)\b/.test(t)
   ) {
-    return `${focal} carries escalation and civilian-impact risk; verification of the reported facts beats rumor velocity.`;
+    return `Around “${focal}”, escalation and civilian-impact risk make calm verification more useful than rumor velocity.`;
   }
   if (topics.includes("health") || /\b(hospital|vaccine|health|medical)\b/.test(t)) {
-    return `${focal} can affect care access or public risk communication; treat early biomedical claims cautiously until corroborated.`;
+    return `Around “${focal}”, care access or public risk communication may shift; treat early biomedical claims cautiously until corroborated.`;
   }
   if (topics.includes("technology") || /\b(chip|ai|cyber|software|tech)\b/.test(t)) {
-    return `${focal} may precede visible consumer or security effects; infrastructure shifts often show up in snippets before products do.`;
+    return `Around “${focal}”, infrastructure shifts may precede visible consumer or security effects that snippets only hint at.`;
   }
   if (/manuscript|archive|museum|restoration|digitiz/.test(t)) {
-    return `${focal} expands what the public can learn or reuse; cultural infrastructure rarely leads feeds but shapes knowledge access.`;
+    return `Around “${focal}”, cultural or knowledge infrastructure work expands what the public can learn or reuse — rarely lead-story material, still consequential.`;
   }
   const topicBit = topics.length ? topics.join(", ") : "current affairs";
-  return `${focal} intersects ${topicBit} enough to deserve a short, sourced look without sensational framing.`;
+  return `“${focal}” intersects ${topicBit} enough to deserve a short, sourced look without sensational framing.`;
 }
 
 function implicationsFor(
@@ -724,6 +797,7 @@ function implicationsFor(
   topics: string[],
   snippet: string,
   short: boolean,
+  sufficiency: "thin" | "adequate" = "adequate",
 ): string {
   const focal = focalPhraseFromTitle(title, 72);
   const t = `${title} ${snippet}`.toLowerCase();
@@ -745,10 +819,13 @@ function implicationsFor(
       "Near-term: watch follow-on measurements, agency advisories, or funding/implementation moves tied to this report.";
   }
 
+  if (sufficiency === "thin") {
+    return `${near} Evidence is thin for “${focal}” — abstain from broader forecasts until fuller corroboration.`;
+  }
   if (short) {
     return `${near} Do not extrapolate beyond excerpt evidence for “${focal}”.`;
   }
-  return `${near} Medium-term: effects on ${topicHint} hinge on follow-through described in sources around “${focal}”, not on unverified extrapolation.`;
+  return `${near} Medium-term: effects on ${topicHint} hinge on follow-through described in sources around “${focal}”, not on unverified extrapolation. Monitor: corroboration quality, named institutional next steps, and whether early interpretations hold.`;
 }
 
 function predictionLinesFrom(sources: AnalyzeSource[]): string[] {

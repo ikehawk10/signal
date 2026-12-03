@@ -1,14 +1,25 @@
 export type LlmProviderId = "ollama" | "openai" | "heuristic";
 
 /** Bump when prompt text or expected output shape changes (invalidates cache). */
-export const ANALYZE_PROMPT_VERSION = "signal-analyze-v5-reasoning-depth";
-export const CHAT_PROMPT_VERSION = "signal-chat-v3-ollama-schema";
+export const ANALYZE_PROMPT_VERSION = "signal-analyze-v6-adaptive-depth";
+export const CHAT_PROMPT_VERSION = "signal-chat-v4-epistemic";
 
 /**
  * Cache schema version — bump when validation/normalization rules change so
  * previously cached invalid JSON cannot poison later attempts.
  */
-export const LLM_CACHE_SCHEMA_VERSION = "cache-schema-v3-semantic-grounding";
+export const LLM_CACHE_SCHEMA_VERSION = "cache-schema-v4-adaptive-reasoning";
+
+/**
+ * One observed founder MacBook success (smoke ~147s, one repair).
+ * Defaults — not a fabricated multi-run benchmark. Override via env.
+ */
+export const FOUNDER_OLLAMA_BASELINE = {
+  numPredict: 2048,
+  numCtx: 8192,
+  timeoutMs: 600_000,
+  note: "Single observed successful local smoke; not a representative latency claim.",
+} as const;
 
 export interface LlmRuntimeConfig {
   provider: LlmProviderId;
@@ -50,16 +61,22 @@ export function getLlmConfig(): LlmRuntimeConfig {
     ),
     ollamaModel: process.env.OLLAMA_MODEL ?? "qwen3:4b",
     ollamaConcurrency: Math.max(1, Number(process.env.OLLAMA_CONCURRENCY ?? 1) || 1),
+    // Align defaults to one observed founder success; do not starve schema completion.
     ollamaTimeoutMs: Math.max(
       5_000,
-      Number(process.env.OLLAMA_TIMEOUT_MS ?? 180_000) || 180_000,
+      Number(process.env.OLLAMA_TIMEOUT_MS ?? FOUNDER_OLLAMA_BASELINE.timeoutMs) ||
+        FOUNDER_OLLAMA_BASELINE.timeoutMs,
     ),
     ollamaMaxRetries: Math.max(0, Number(process.env.OLLAMA_MAX_RETRIES ?? 2) || 2),
-    // Conservative context for Intel CPU + 4B (smaller ctx = faster prompt eval)
-    ollamaNumCtx: Math.max(1024, Number(process.env.OLLAMA_NUM_CTX ?? 3072) || 3072),
+    ollamaNumCtx: Math.max(
+      1024,
+      Number(process.env.OLLAMA_NUM_CTX ?? FOUNDER_OLLAMA_BASELINE.numCtx) ||
+        FOUNDER_OLLAMA_BASELINE.numCtx,
+    ),
     ollamaNumPredict: Math.max(
-      128,
-      Number(process.env.OLLAMA_NUM_PREDICT ?? 700) || 700,
+      256,
+      Number(process.env.OLLAMA_NUM_PREDICT ?? FOUNDER_OLLAMA_BASELINE.numPredict) ||
+        FOUNDER_OLLAMA_BASELINE.numPredict,
     ),
     // Never silently fall back when an AI provider is selected unless explicitly allowed.
     allowHeuristicFallback:

@@ -112,3 +112,81 @@ export function focalPhraseFromTitle(title: string, maxLen = 72): string {
   if (!cleaned) return "the reported development";
   return cleaned.replace(/\.$/, "");
 }
+
+const STOP = new Set([
+  "the",
+  "a",
+  "an",
+  "and",
+  "or",
+  "of",
+  "to",
+  "in",
+  "on",
+  "for",
+  "as",
+  "is",
+  "are",
+  "was",
+  "were",
+  "be",
+  "by",
+  "with",
+  "that",
+  "this",
+  "from",
+  "at",
+  "it",
+  "its",
+]);
+
+function contentTokens(text: string): string[] {
+  return normalizeMatchText(text)
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length > 2 && !STOP.has(t));
+}
+
+/**
+ * Light narrative↔source overlap check (not full NLI).
+ * Low overlap → warn; does not invent replacement prose.
+ */
+export function assessNarrativeGrounding(
+  narrative: string,
+  sources: ProseSource[],
+): { overlapRatio: number; thin: boolean; detail: string } {
+  const narrTokens = [...new Set(contentTokens(narrative))];
+  if (narrTokens.length < 4) {
+    return {
+      overlapRatio: 1,
+      thin: false,
+      detail: "Narrative too short to score overlap.",
+    };
+  }
+  const corpus = new Set(
+    contentTokens(sources.map((s) => `${s.title} ${s.snippet}`).join(" ")),
+  );
+  if (corpus.size < 4) {
+    return {
+      overlapRatio: 0,
+      thin: true,
+      detail: "Source corpus too thin for confident narrative grounding.",
+    };
+  }
+  const hit = narrTokens.filter((t) => corpus.has(t)).length;
+  const overlapRatio = hit / narrTokens.length;
+  const thin = overlapRatio < 0.28;
+  return {
+    overlapRatio,
+    thin,
+    detail: thin
+      ? `Narrative overlap with sources is low (${(overlapRatio * 100).toFixed(0)}%) — treat unsupported specifics as unverified.`
+      : `Narrative overlap with sources ≈ ${(overlapRatio * 100).toFixed(0)}%.`,
+  };
+}
+
+const GENERIC_FILLER =
+  /\b(highlights growing concerns|remains to be seen|in today's world|raises questions|sparked debate|a developing story)\b/i;
+
+export function detectGenericFiller(text: string): boolean {
+  return GENERIC_FILLER.test(text);
+}
