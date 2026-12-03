@@ -8,7 +8,7 @@ import {
 } from "./identities.js";
 
 describe("durable identities", () => {
-  it("is stable for the same event inputs", () => {
+  it("is stable for the same event inputs across publication days", () => {
     const a = durableEventId({
       canonicalTitle: "Central banks hold rates",
       primaryUrl: "https://www.reuters.com/world/rates?utm_source=x",
@@ -17,7 +17,7 @@ describe("durable identities", () => {
     const b = durableEventId({
       canonicalTitle: "Central banks hold rates",
       primaryUrl: "https://www.reuters.com/world/rates",
-      firstSeenDay: "2026-12-02",
+      firstSeenDay: "2026-12-05",
     });
     expect(a).toBe(b);
     expect(a.startsWith("evt_")).toBe(true);

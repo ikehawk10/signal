@@ -48,10 +48,17 @@ export const ClusteringResultSchema = z.object({
   clusters: z.array(
     z.object({
       clusterKey: z.string(),
+      /** Enduring narrative identity (day/paraphrase stable) — Agent 4 Following. */
+      durableNarrativeKey: z.string().optional(),
+      /** Event/development identity within a narrative. */
       durableEventKey: z.string().optional(),
+      /** Pre-fix day-scoped key for migration aliasing — do not use for new links. */
+      legacyDayScopedKey: z.string().optional(),
       articleIds: z.array(z.string()).min(1),
       canonicalTitle: z.string(),
       relationHint: ClusterRelationHintSchema.default("unknown"),
+      /** Roundups / unsupported multi-subject — exclude from event synthesis. */
+      excludeFromEventSynthesis: z.boolean().default(false),
     }),
   ),
   edges: z.array(ClusteringEdgeSchema).default([]),
@@ -60,6 +67,7 @@ export const ClusteringResultSchema = z.object({
     clustersBuilt: z.number().int().nonnegative(),
     syndicateMerged: z.number().int().nonnegative().default(0),
     multiSubjectSplit: z.number().int().nonnegative().default(0),
+    excludedFromSynthesis: z.number().int().nonnegative().default(0),
   }),
 });
 export type ClusteringResult = z.infer<typeof ClusteringResultSchema>;

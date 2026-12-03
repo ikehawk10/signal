@@ -25,10 +25,15 @@ export function hashId(parts: string[], prefix: string): string {
   return `${prefix}_${a}${b}${c}`.slice(0, prefix.length + 1 + 24);
 }
 
-/** Event / cluster fingerprint — title tokens + primary URL host path. */
+/**
+ * Event / development fingerprint — paraphrase-oriented title tokens + host path.
+ * Day is intentionally omitted so same-event coverage stays stable across days.
+ * Prefer clustering.durableEventKey when article entities/locations are available.
+ */
 export function durableEventId(input: {
   canonicalTitle: string;
   primaryUrl?: string;
+  /** @deprecated Ignored for stability — retained for call-site compatibility. */
   firstSeenDay?: string;
 }): string {
   let hostPath = "";
@@ -40,13 +45,14 @@ export function durableEventId(input: {
       hostPath = input.primaryUrl;
     }
   }
-  return hashId(
-    [input.canonicalTitle, hostPath, input.firstSeenDay ?? ""],
-    "evt",
-  );
+  void input.firstSeenDay;
+  return hashId([input.canonicalTitle, hostPath], "evt");
 }
 
-/** Narrative identity — topic + entity anchors; survives edition rebuilds. */
+/**
+ * Narrative identity — topic + entity anchors; survives edition rebuilds,
+ * paraphrased headlines, and publication-day drift (Agent 4 Following).
+ */
 export function durableNarrativeId(input: {
   topicKey: string;
   entityKeys?: string[];

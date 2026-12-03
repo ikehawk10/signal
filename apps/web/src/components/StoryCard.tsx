@@ -37,10 +37,21 @@ export function StoryCard({
   const personalDim = analysis.ranking?.dimensions?.find(
     (d) => d.key === "personal_relevance",
   );
-  const whyForYou = personalDim?.note;
+  const placement = analysis.ranking?.relevancePlacement;
+  const placementNote = analysis.ranking?.relevancePlacementNote;
+  const whyForYou = placementNote ?? personalDim?.note;
   const showWhyForYou =
     Boolean(whyForYou) &&
     (experience === "briefing" || experience === "following" || !experience);
+  /** Not every story gets “Relevant to you” — only personal or both placements. */
+  const showRelevantToYou =
+    placement === "personally_relevant" || placement === "both";
+  const globalBadge =
+    placement === "globally_important"
+      ? "Globally important"
+      : placement === "worth_discovering"
+        ? "Worth discovering"
+        : null;
 
   const meta = (
     <div className="story-meta-row">
@@ -48,8 +59,11 @@ export function StoryCard({
         <span className="kicker">{isLead ? "Lead story" : `No. ${rank}`}</span>
       ) : null}
       {experienceNote ? <span className="badge">{experienceNote}</span> : null}
-      {showWhyForYou && personalDim && personalDim.score >= 0.55 ? (
+      {showWhyForYou && showRelevantToYou ? (
         <span className="badge accent">Relevant to you</span>
+      ) : null}
+      {showWhyForYou && globalBadge ? (
+        <span className="badge">{globalBadge}</span>
       ) : null}
       {isFixture ? <span className="badge fixture">Fixture data</span> : null}
       {analysis.analysisMode === "heuristic" ||
@@ -75,7 +89,15 @@ export function StoryCard({
       ) : null}
       {showWhyForYou && whyForYou && !isCompact ? (
         <p className="muted" style={{ margin: "0.35rem 0 0", maxWidth: "40rem" }}>
-          <strong style={{ color: "var(--ink-soft)", fontWeight: 560 }}>Why for you.</strong>{" "}
+          <strong style={{ color: "var(--ink-soft)", fontWeight: 560 }}>
+            {showRelevantToYou
+              ? "Why for you."
+              : placement === "globally_important"
+                ? "Why it leads."
+                : placement === "worth_discovering"
+                  ? "Why discover."
+                  : "Why included."}
+          </strong>{" "}
           {whyForYou}
         </p>
       ) : null}

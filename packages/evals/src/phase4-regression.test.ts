@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   PHASE4_REGRESSION_CASES,
+  countIndependentSources,
   runClaimVerificationWorkflow,
   sanitizeUntrustedText,
   wrapRetrievedDocument,
@@ -54,8 +55,7 @@ describe("phase4 regression fixture harness", () => {
     expect(new Set(fps).size).toBe(1);
     expect(c!.sources.length).toBeGreaterThan(1);
     // Independent publisher count after syndicate collapse should be 1 group.
-    const groups = new Set(fps);
-    expect(groups.size).toBe(1);
+    expect(countIndependentSources(c!.sources)).toBe(1);
   });
 
   it("sanitizes prompt injection fixture body", () => {

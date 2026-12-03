@@ -6,6 +6,12 @@
 
 import type { Preferences } from "./schemas.js";
 import {
+  DEFAULT_EDITORIAL_FUNNEL_TARGETS,
+  experienceCountsFromFunnel,
+  selectWithinFunnelTarget,
+  type EditorialFunnelTargets,
+} from "./editorial-funnel.js";
+import {
   personalRelevance,
   rankForBriefing,
   selectBriefing,
@@ -139,19 +145,32 @@ export function selectForExperiences(
     discoveryCount?: number;
     narrativeTopics?: string[];
     narrativeTitleTokens?: string[];
+    funnelTargets?: EditorialFunnelTargets;
   } = {},
 ): ExperienceSelection {
-  const briefing = selectBriefing(stories, prefs);
+  const funnel =
+    opts.funnelTargets ?? DEFAULT_EDITORIAL_FUNNEL_TARGETS;
+  const counts = experienceCountsFromFunnel(prefs.briefingLength, funnel);
+  const briefing = selectWithinFunnelTarget(
+    selectBriefing(stories, prefs),
+    funnel.briefingStories,
+  );
   // Agent 3 eligibility-gated Horizon (not a recycled Briefing top-N).
-  const horizon = selectHorizonEligible(stories, prefs, {
-    count: opts.horizonCount ?? 6,
-    briefingIds: briefing.map((b) => b.id),
-    maxBriefingOverlap: 1,
-  });
-  const discovery = selectDiscoveryStories(
-    stories,
-    prefs,
-    opts.discoveryCount ?? 2,
+  const horizon = selectWithinFunnelTarget(
+    selectHorizonEligible(stories, prefs, {
+      count: opts.horizonCount ?? counts.horizon,
+      briefingIds: briefing.map((b) => b.id),
+      maxBriefingOverlap: 1,
+    }),
+    funnel.horizonStories,
+  );
+  const discovery = selectWithinFunnelTarget(
+    selectDiscoveryStories(
+      stories,
+      prefs,
+      opts.discoveryCount ?? counts.discovery,
+    ),
+    funnel.discoveryStories,
   );
   const following = selectFollowingStories(stories, {
     narrativeTopics: opts.narrativeTopics,
@@ -168,21 +187,30 @@ export function selectForExperiences(
     if (!briefingIds.has(d.id)) return true;
     return constructiveHint(d) || (d.discoveryScore ?? 0) >= 0.85;
   });
-  if (discoveryFinal.length < (opts.discoveryCount ?? 2)) {
+  const discoveryTarget = Math.min(
+    opts.discoveryCount ?? counts.discovery,
+    funnel.discoveryStories.max,
+  );
+  if (discoveryFinal.length < discoveryTarget) {
     for (const s of selectDiscoveryStories(stories, prefs, 6)) {
-      if (discoveryFinal.length >= (opts.discoveryCount ?? 2)) break;
+      if (discoveryFinal.length >= discoveryTarget) break;
       if (discoveryFinal.some((d) => d.id === s.id)) continue;
       if (briefingIds.has(s.id) && !constructiveHint(s)) continue;
       discoveryFinal.push(s);
     }
   }
 
+  const discoveryCapped = selectWithinFunnelTarget(
+    discoveryFinal,
+    funnel.discoveryStories,
+  );
+
   const multiExperience: ExperienceSelection["multiExperience"] = [];
   for (const s of stories) {
     const experiences: ExperienceKind[] = [];
     if (briefingIds.has(s.id)) experiences.push("briefing");
     if (horizonIds.has(s.id)) experiences.push("horizon");
-    if (discoveryFinal.some((d) => d.id === s.id)) experiences.push("discovery");
+    if (discoveryCapped.some((d) => d.id === s.id)) experiences.push("discovery");
     if (following.some((f) => f.id === s.id)) experiences.push("following");
     if (experiences.length >= 2) {
       const reason =
@@ -198,7 +226,7 @@ export function selectForExperiences(
   return {
     briefing,
     horizon,
-    discovery: discoveryFinal,
+    discovery: discoveryCapped,
     following,
     multiExperience,
   };
