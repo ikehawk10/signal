@@ -15,7 +15,8 @@ import {
   contentHash,
   explainInclusion,
   selectBriefing,
-  selectDiscovery,
+  selectDiscoveryStories,
+  selectHorizon,
   type Preferences,
   type RankingExplanation,
 } from "@signal/domain";
@@ -140,9 +141,14 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
         topics: (f.topicsJson as string[])?.length
           ? (f.topicsJson as string[])
           : (reg?.topics ?? []),
+        categories: reg?.categories ?? ["global"],
+        region: reg?.region,
         coverageMode: (f.coverageMode as "excerpt") || "excerpt",
         scheduleMinutes: f.scheduleMinutes ?? 60,
         licenseNotes: f.licenseNotes,
+        coverageLimitations:
+          reg?.coverageLimitations ??
+          "RSS headline/excerpt fields only; no paywall bypass.",
         enabledByDefault: true,
         disabledReason: reg?.disabledReason,
       };
@@ -174,7 +180,11 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
       publisher: article.publisher,
       publishedAt: article.publishedAt ? new Date(article.publishedAt) : null,
       language: article.language,
-      rawPayloadJson: article.rawPayload ?? {},
+      rawPayloadJson: {
+        ...(article.rawPayload ?? {}),
+        completeness: article.completeness,
+        qualityScore: article.qualityScore,
+      },
       contentHash: article.contentHash,
       topics: article.topics,
       coverageMode: article.coverageMode,
@@ -188,18 +198,26 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
   for (const h of result.health) {
     const feed = dbFeeds.find((f) => f.name === h.name);
     if (!feed) continue;
+    const consecutiveFailures = h.ok
+      ? 0
+      : (feed.consecutiveFailures ?? 0) + 1;
     await db
       .update(schema.sourceFeeds)
       .set({
-        healthJson: h,
+        healthJson: { ...h, consecutiveFailures },
         lastSuccessAt: h.ok ? new Date() : feed.lastSuccessAt,
         lastError: h.ok ? null : (h.error ?? "error"),
-        consecutiveFailures: h.ok ? 0 : (feed.consecutiveFailures ?? 0) + 1,
+        consecutiveFailures,
       })
       .where(eq(schema.sourceFeeds.id, feed.id));
   }
 
-  return { inserted, warnings, health: result.health };
+  return {
+    inserted,
+    warnings,
+    health: result.health,
+    stats: result.stats,
+  };
 }
 
 async function rebuildClusters(
@@ -409,10 +427,7 @@ async function analyzeClusters(
     discoveryScore: c.discoveryScore,
     publishers: publishersByCluster.get(c.id) ?? [],
   }));
-  const horizonIds = [...rankable]
-    .sort((a, b) => b.globalImportance - a.globalImportance)
-    .slice(0, 6)
-    .map((h) => h.id);
+  const horizonPicks = selectHorizon(rankable, 6);
   const importanceShortlist = shortlistClusterIds(
     inScope.map((c) => ({
       id: c.id,
@@ -426,11 +441,11 @@ async function analyzeClusters(
       id: b.id,
       relevance: b.relevance,
     })),
-    horizon: horizonIds.map((id) => ({
-      id,
-      relevance: rankable.find((r) => r.id === id)?.globalImportance ?? 0,
+    horizon: horizonPicks.map((h) => ({
+      id: h.id,
+      relevance: h.globalImportance,
     })),
-    discovery: selectDiscovery(rankable, prefs, 2).map((d) => ({
+    discovery: selectDiscoveryStories(rankable, prefs, 2).map((d) => ({
       id: d.id,
       relevance: d.discoveryScore ?? 0,
     })),
@@ -559,6 +574,20 @@ async function buildEdition(
     }
   }
 
+  const completenessByCluster = new Map<string, number>();
+  for (const l of links) {
+    const article = editionArticles.find((a) => a.id === l.articleId);
+    const q = (article?.rawPayloadJson as { qualityScore?: number } | undefined)
+      ?.qualityScore;
+    if (typeof q === "number") {
+      const prev = completenessByCluster.get(l.clusterId);
+      completenessByCluster.set(
+        l.clusterId,
+        prev == null ? q : Math.max(prev, q),
+      );
+    }
+  }
+
   const rankable = clusters.map((c) => ({
     id: c.id,
     title: c.canonicalTitle,
@@ -568,6 +597,7 @@ async function buildEdition(
     sourceCount: sourceCountByCluster.get(c.id) ?? 1,
     relationKinds: relationKindsByCluster.get(c.id) ?? [],
     publishers: publishersByCluster.get(c.id) ?? [],
+    informationCompleteness: completenessByCluster.get(c.id),
     summary: String(
       (analysisByCluster.get(c.id) as { whatHappened?: string } | undefined)
         ?.whatHappened ?? "",
@@ -824,6 +854,9 @@ async function main() {
   }> = [];
   let liveInserted = 0;
   let fixtureInserted = 0;
+  let articlesRejected = 0;
+  let articlesDeduped = 0;
+  let articlesSeenIngest = 0;
 
   try {
     const feeds = await db.select().from(schema.sourceFeeds);
@@ -832,6 +865,7 @@ async function main() {
     // Do not silently co-ingest fixtures with live — keep corpora separate.
     if (fixtureOnly || !allowLive) {
       fixtureInserted = await ingestFixtures(db, fixtureFeed?.id);
+      articlesSeenIngest = fixtureInserted;
       console.log(`Ingested ${fixtureInserted} fixture articles.`);
       warnings.push(
         "DEGRADED: Fixture mode — heuristic/demo corpus. Not live news acquisition.",
@@ -839,9 +873,14 @@ async function main() {
     } else {
       const live = await ingestLive(db);
       liveInserted = live.inserted;
+      articlesRejected = live.stats.rejected;
+      articlesDeduped = live.stats.deduped;
+      articlesSeenIngest = live.stats.seen;
       warnings.push(...live.warnings);
       health = live.health;
-      console.log(`Ingested ${liveInserted} live RSS articles.`);
+      console.log(
+        `Ingested ${liveInserted} live RSS articles (seen=${live.stats.seen}, rejected=${live.stats.rejected}, deduped=${live.stats.deduped}).`,
+      );
       if (liveInserted === 0) {
         warnings.push(
           "Live ingest returned 0 new articles. Fixture corpus was not co-ingested.",
@@ -934,9 +973,12 @@ async function main() {
       startedAt,
       finishedAt: new Date().toISOString(),
       mode: fixtureOnly ? "fixture" : "live",
-      articlesSeen: articleCount,
+      articlesSeen: Math.max(articleCount, articlesSeenIngest),
       articlesInserted: fixtureInserted + liveInserted,
+      articlesRejected,
+      articlesDeduped,
       clustersBuilt: clusterIds.length,
+      shortlisted: analyzedCount,
       analysesCompleted: analyzedCount,
       sourceHealth: health,
       llm: llmMetrics,

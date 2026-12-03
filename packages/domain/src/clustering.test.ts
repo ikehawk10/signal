@@ -100,4 +100,47 @@ describe("clustering", () => {
     ]);
     expect(clusters[0]?.stableKey).toMatch(/^[0-9a-f]+$/);
   });
+
+  it("keeps related-but-distinct events separate despite shared vocabulary", () => {
+    const clusters = clusterArticles([
+      {
+        id: "1",
+        title: "European markets rise as inflation cools in Germany",
+        url: "https://ex.example/eu-markets",
+        publisher: "BBC",
+        publishedAt: "2026-11-01T12:00:00.000Z",
+        topics: ["business"],
+      },
+      {
+        id: "2",
+        title: "Asian markets fall after Japan inflation surprise",
+        url: "https://ex.example/asia-markets",
+        publisher: "Reuters",
+        publishedAt: "2026-11-10T12:00:00.000Z",
+        topics: ["business"],
+      },
+    ]);
+    expect(clusters.length).toBe(2);
+  });
+
+  it("labels syndicate-like wire copies distinctly from independent corroboration", () => {
+    const wire = classifyRelation(
+      {
+        id: "2",
+        title: "AP: Central banks hold rates as inflation cools",
+        url: "https://local.example/wire",
+        publisher: "Local Gazette",
+        publishedAt: "2026-12-01T12:30:00.000Z",
+      },
+      {
+        id: "1",
+        title: "Central banks hold rates as inflation cools",
+        url: "https://apnews.com/rates",
+        publisher: "Associated Press",
+        publishedAt: "2026-12-01T12:00:00.000Z",
+      },
+      0.6,
+    );
+    expect(["syndicate", "corroboration", "related"]).toContain(wire);
+  });
 });

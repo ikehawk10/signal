@@ -5,12 +5,12 @@ import {
   type CoverageMode,
   type NormalizedArticle,
 } from "@signal/domain";
-import { fetchRssFeed } from "./rss.js";
+import { assessArticleQuality } from "./quality.js";
 import {
-  SOURCE_REGISTRY,
   enabledRssFeeds,
   type SourceRegistryEntry,
 } from "./registry.js";
+import { fetchRssFeed } from "./rss.js";
 
 export interface SourceHealth {
   name: string;
@@ -19,6 +19,11 @@ export interface SourceHealth {
   error?: string;
   coverageMode?: CoverageMode;
   articles?: number;
+  rejected?: number;
+  consecutiveFailures?: number;
+  lastSuccessAt?: string;
+  freshnessHoursP50?: number;
+  sourceCategory?: string[];
 }
 
 export interface IngestBounds {
@@ -30,8 +35,15 @@ export interface IngestBounds {
 
 export interface RegistryIngestResult {
   articles: NormalizedArticle[];
+  rejected: NormalizedArticle[];
   health: SourceHealth[];
   warnings: string[];
+  stats: {
+    seen: number;
+    accepted: number;
+    rejected: number;
+    deduped: number;
+  };
 }
 
 async function sleep(ms: number) {
@@ -83,10 +95,20 @@ function freshnessHours(publishedAt?: string): number | undefined {
   return Math.max(0, (Date.now() - t) / 3_600_000);
 }
 
+function median(values: number[]): number | undefined {
+  if (!values.length) return undefined;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[mid - 1]! + sorted[mid]!) / 2
+    : sorted[mid];
+}
+
 /**
  * Concurrent bounded ingest over the curated registry (or DB-provided feed list).
  * Never fetches arbitrary user URLs — SSRF-checked allowlisted feeds only.
- * Never invents articles when a feed fails. Fixtures are not fetched here.
+ * Never invents articles when a feed fails. One failed feed never aborts the run.
+ * Fixtures are not fetched here.
  */
 export async function ingestRegistry(
   feeds: SourceRegistryEntry[] = enabledRssFeeds(),
@@ -99,9 +121,11 @@ export async function ingestRegistry(
   const warnings: string[] = [];
   const health: SourceHealth[] = [];
   const articles: NormalizedArticle[] = [];
+  const rejectedArticles: NormalizedArticle[] = [];
   const seenCanonical = new Set<string>();
+  let seen = 0;
+  let deduped = 0;
 
-  // Hard isolation: never treat fixture registry rows as live RSS.
   const rssFeeds = feeds.filter(
     (f) => f.kind === "rss" && f.url && f.enabledByDefault !== false,
   );
@@ -120,6 +144,7 @@ export async function ingestRegistry(
       error: disabled.disabledReason ?? "Feed disabled in registry",
       coverageMode: disabled.coverageMode,
       articles: 0,
+      sourceCategory: disabled.categories,
     });
     warnings.push(
       `${disabled.name}: disabled — ${disabled.disabledReason ?? "not enabled"}. No articles fabricated.`,
@@ -136,9 +161,13 @@ export async function ingestRegistry(
           ok: false,
           error: safe.reason,
           coverageMode: feed.coverageMode,
+          sourceCategory: feed.categories,
         } satisfies SourceHealth,
         articles: [] as NormalizedArticle[],
+        rejected: [] as NormalizedArticle[],
         warnings: [`SSRF guard blocked ${feed.name}: ${safe.reason}`],
+        seen: 0,
+        deduped: 0,
       };
     }
 
@@ -160,14 +189,18 @@ export async function ingestRegistry(
           latencyMs,
           error: retried.error ?? "unknown",
           coverageMode: feed.coverageMode,
+          sourceCategory: feed.categories,
+          consecutiveFailures: 1,
         } satisfies SourceHealth,
         articles: [] as NormalizedArticle[],
+        rejected: [] as NormalizedArticle[],
         warnings: [retried.error ?? `Failed ${feed.name}`],
+        seen: 0,
+        deduped: 0,
       };
     }
 
     const fetched = retried.value;
-    // Treat feed-level warnings that left zero articles as a health failure.
     if (fetched.articles.length === 0) {
       const failMsg =
         fetched.warnings[0] ??
@@ -180,41 +213,76 @@ export async function ingestRegistry(
           error: failMsg,
           coverageMode: feed.coverageMode,
           articles: 0,
+          sourceCategory: feed.categories,
+          consecutiveFailures: 1,
         } satisfies SourceHealth,
         articles: [] as NormalizedArticle[],
+        rejected: [] as NormalizedArticle[],
         warnings: fetched.warnings.length ? fetched.warnings : [failMsg],
+        seen: 0,
+        deduped: 0,
       };
     }
 
     const mapped: NormalizedArticle[] = [];
+    const rejected: NormalizedArticle[] = [];
+    let localSeen = 0;
+    let localDeduped = 0;
+    const freshnessSamples: number[] = [];
+
     for (const a of fetched.articles.slice(0, maxArticlesPerFeed)) {
+      localSeen += 1;
       const canonicalUrl = canonicalizeUrl(a.url);
-      if (seenCanonical.has(canonicalUrl)) continue;
+      if (seenCanonical.has(canonicalUrl)) {
+        localDeduped += 1;
+        continue;
+      }
       seenCanonical.add(canonicalUrl);
-      // RSS never yields licensed full text here — force excerpt/headline.
-      const coverageMode: CoverageMode =
-        a.snippet.trim().length > 0 ? "excerpt" : "headline";
+
+      const quality = assessArticleQuality({
+        title: a.title,
+        snippet: a.snippet,
+        publishedAt: a.publishedAt,
+        coverageMode: feed.coverageMode,
+      });
       if (feed.coverageMode === "full") {
         warnings.push(
-          `${feed.name}: registry requested full coverage but Signal refuses paywall/full-body fetch; stored as ${coverageMode}.`,
+          `${feed.name}: registry requested full coverage but Signal refuses paywall/full-body fetch; stored as ${quality.coverageMode}.`,
         );
       }
-      mapped.push({
+
+      const fresh = freshnessHours(a.publishedAt);
+      if (fresh != null) freshnessSamples.push(fresh);
+
+      const article: NormalizedArticle = {
         ...a,
         publisher: feed.publisher || a.publisher,
         canonicalUrl,
         topics: a.topics.length ? a.topics : feed.topics,
-        coverageMode,
-        freshnessHours: freshnessHours(a.publishedAt),
+        coverageMode: quality.coverageMode,
+        freshnessHours: fresh,
+        completeness: quality.completeness,
+        qualityScore: quality.qualityScore,
+        rejected: quality.rejected,
+        rejectReason: quality.rejectReason,
         provenance: {
           feedId: feed.id,
           feedName: feed.name,
           fetchedAt: new Date().toISOString(),
           licenseNotes: feed.licenseNotes,
+          sourceCategory: feed.categories,
+          region: feed.region,
+          coverageLimitations: feed.coverageLimitations,
         },
         contentHash: contentHash([canonicalUrl, a.title, a.snippet]),
         isFixture: false,
-      });
+      };
+
+      if (quality.rejected) {
+        rejected.push(article);
+        continue;
+      }
+      mapped.push(article);
     }
 
     return {
@@ -224,9 +292,17 @@ export async function ingestRegistry(
         latencyMs,
         coverageMode: feed.coverageMode === "full" ? "excerpt" : feed.coverageMode,
         articles: mapped.length,
+        rejected: rejected.length,
+        lastSuccessAt: new Date().toISOString(),
+        consecutiveFailures: 0,
+        freshnessHoursP50: median(freshnessSamples),
+        sourceCategory: feed.categories,
       } satisfies SourceHealth,
       articles: mapped,
+      rejected,
       warnings: fetched.warnings,
+      seen: localSeen,
+      deduped: localDeduped,
     };
   });
 
@@ -234,9 +310,11 @@ export async function ingestRegistry(
     health.push(r.health);
     warnings.push(...r.warnings);
     articles.push(...r.articles);
+    rejectedArticles.push(...r.rejected);
+    seen += r.seen;
+    deduped += r.deduped;
   }
 
-  // Safety: live ingest must never mark fixture articles.
   for (const a of articles) {
     if (a.isFixture) {
       a.isFixture = false;
@@ -246,10 +324,24 @@ export async function ingestRegistry(
     }
   }
 
-  return { articles, health, warnings };
-}
+  // Partial source failure must never block returning successful feeds.
+  const failed = health.filter((h) => !h.ok).length;
+  if (failed && articles.length) {
+    warnings.push(
+      `${failed} source(s) unavailable; continuing edition with ${articles.length} accepted article(s) from healthy feeds.`,
+    );
+  }
 
-/** Registry snapshot used by docs/tests — full table including disabled Reuters. */
-export function listRegistry(): SourceRegistryEntry[] {
-  return [...SOURCE_REGISTRY];
+  return {
+    articles,
+    rejected: rejectedArticles,
+    health,
+    warnings,
+    stats: {
+      seen,
+      accepted: articles.length,
+      rejected: rejectedArticles.length,
+      deduped,
+    },
+  };
 }

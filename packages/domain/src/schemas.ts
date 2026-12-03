@@ -110,12 +110,18 @@ export type SourceLeanIndicator = z.infer<typeof SourceLeanIndicatorSchema>;
 export const RankingDimensionSchema = z.object({
   key: z.enum([
     "global_consequence",
+    "human_impact",
+    "economic_consequence",
+    "long_term_relevance",
     "personal_relevance",
     "novelty",
     "corroboration",
+    "evidence_quality",
+    "information_completeness",
     "actionability",
     "worldview_expansion",
     "urgency",
+    "prior_knowledge",
   ]),
   score: z.number().min(0).max(1),
   note: z.string(),
@@ -244,6 +250,19 @@ export const PreferencesSchema = z.object({
 });
 export type Preferences = z.infer<typeof PreferencesSchema>;
 
+/** Completeness metadata — never treat truncated RSS as full AI-ready body. */
+export const ArticleCompletenessSchema = z.object({
+  level: z.enum(["headline", "excerpt", "full", "insufficient"]),
+  titleChars: z.number().int().nonnegative(),
+  bodyChars: z.number().int().nonnegative(),
+  usefulForAnalysis: z.boolean(),
+  stale: z.boolean().default(false),
+  malformed: z.boolean().default(false),
+  truncationSuspected: z.boolean().default(false),
+  notes: z.array(z.string()).default([]),
+});
+export type ArticleCompleteness = z.infer<typeof ArticleCompletenessSchema>;
+
 export const NormalizedArticleSchema = z.object({
   externalId: z.string(),
   url: z.string().url(),
@@ -258,12 +277,19 @@ export const NormalizedArticleSchema = z.object({
   contentHash: z.string(),
   coverageMode: CoverageModeSchema.default("excerpt"),
   freshnessHours: z.number().nonnegative().optional(),
+  completeness: ArticleCompletenessSchema.optional(),
+  qualityScore: z.number().min(0).max(1).optional(),
+  rejected: z.boolean().default(false),
+  rejectReason: z.string().optional(),
   provenance: z
     .object({
       feedId: z.string().optional(),
       feedName: z.string().optional(),
       fetchedAt: z.string().optional(),
       licenseNotes: z.string().optional(),
+      sourceCategory: z.array(z.string()).optional(),
+      region: z.string().optional(),
+      coverageLimitations: z.string().optional(),
     })
     .default({}),
   rawPayload: z.record(z.unknown()).optional(),
@@ -293,7 +319,10 @@ export const PipelineMetricsSchema = z.object({
   mode: z.enum(["fixture", "live", "auto"]),
   articlesSeen: z.number().int().nonnegative().default(0),
   articlesInserted: z.number().int().nonnegative().default(0),
+  articlesRejected: z.number().int().nonnegative().default(0),
+  articlesDeduped: z.number().int().nonnegative().default(0),
   clustersBuilt: z.number().int().nonnegative().default(0),
+  shortlisted: z.number().int().nonnegative().default(0),
   analysesCompleted: z.number().int().nonnegative().default(0),
   editionVersion: z.number().int().nonnegative().optional(),
   sourceHealth: z
@@ -304,6 +333,11 @@ export const PipelineMetricsSchema = z.object({
         latencyMs: z.number().optional(),
         error: z.string().optional(),
         coverageMode: CoverageModeSchema.optional(),
+        articles: z.number().int().nonnegative().optional(),
+        consecutiveFailures: z.number().int().nonnegative().optional(),
+        lastSuccessAt: z.string().optional(),
+        freshnessHoursP50: z.number().nonnegative().optional(),
+        sourceCategory: z.array(z.string()).optional(),
       }),
     )
     .default([]),

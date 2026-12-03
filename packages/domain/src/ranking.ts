@@ -8,22 +8,54 @@ import {
   personalRelevance,
   rankForBriefing,
   selectBriefing,
-  selectDiscovery,
   type RankableStory,
 } from "./personalization.js";
+import {
+  selectDiscoveryStories,
+  selectForExperiences,
+  selectHorizon,
+} from "./selection.js";
 
 export interface SignificanceInput extends RankableStory {
   sourceCount?: number;
   relationKinds?: string[];
   freshnessHours?: number;
+  /** 0..1 from article completeness / quality gates. */
+  informationCompleteness?: number;
+  /** Independent corroboration quality already reflected partly in relationKinds. */
+  evidenceQuality?: number;
 }
 
 function clamp01(n: number): number {
   return Math.max(0, Math.min(1, n));
 }
 
+function humanImpactScore(story: SignificanceInput): number {
+  const hay = `${story.title} ${story.summary ?? ""}`.toLowerCase();
+  if (/death|killed|casualty|famine|displace|refugee|outbreak|hospital/.test(hay))
+    return 0.85;
+  if (/worker|patient|civilian|household|voter|student/.test(hay)) return 0.65;
+  if (story.topics.includes("health") || story.topics.includes("security")) return 0.6;
+  return 0.4;
+}
+
+function economicScore(story: SignificanceInput): number {
+  const hay = `${story.title} ${story.summary ?? ""} ${story.topics.join(" ")}`.toLowerCase();
+  if (/inflation|rate|bank|market|trade|tariff|gdp|recession|employment/.test(hay))
+    return 0.8;
+  if (story.topics.includes("business")) return 0.65;
+  return 0.35;
+}
+
+function longTermScore(story: SignificanceInput): number {
+  const hay = `${story.title} ${story.summary ?? ""}`.toLowerCase();
+  if (/climate|treaty|constitution|infrastructure|pandemic|ai regulation|demograph/.test(hay))
+    return 0.8;
+  return clamp01(story.globalImportance * 0.7 + (story.discoveryScore ?? 0.3) * 0.3);
+}
+
 /**
- * Multi-dimension significance — not popularity/emotion.
+ * Multi-dimension significance — not popularity/emotion/virality.
  * Scores are ordinal aids; avoid false precision in UI copy.
  */
 export function scoreSignificance(
@@ -39,7 +71,6 @@ export function scoreSignificance(
   const syndicateHeavy =
     kinds.filter((k) => k === "syndicate" || k === "duplicate").length >
     Math.max(1, kinds.length / 2);
-  // Prefer independent relation kinds over raw outlet count (syndicate ≠ corroboration).
   const corroboration = clamp01(
     syndicateHeavy
       ? Math.min(0.45, (sourceCount - 1) / 4)
@@ -61,12 +92,37 @@ export function scoreSignificance(
     ? 0.65
     : 0.35;
   const worldview = story.discoveryScore ?? 0.3;
+  const completeness = clamp01(story.informationCompleteness ?? 0.6);
+  const evidence = clamp01(
+    story.evidenceQuality ??
+      (syndicateHeavy ? corroboration * 0.7 : corroboration * 0.9 + 0.1),
+  );
+  const priorKnowledge = story.previouslyReported
+    ? 0.75
+    : story.isFollowed
+      ? 0.55
+      : 0.15;
 
   return [
     {
       key: "global_consequence",
       score: clamp01(story.globalImportance),
-      note: "Estimated consequence independent of personal taste.",
+      note: "Estimated consequence independent of personal taste or virality.",
+    },
+    {
+      key: "human_impact",
+      score: humanImpactScore(story),
+      note: "Likely effects on people, communities, or public health/security.",
+    },
+    {
+      key: "economic_consequence",
+      score: economicScore(story),
+      note: "Markets, policy, trade, or livelihood implications.",
+    },
+    {
+      key: "long_term_relevance",
+      score: longTermScore(story),
+      note: "Whether the development matters beyond the news cycle.",
     },
     {
       key: "personal_relevance",
@@ -93,6 +149,19 @@ export function scoreSignificance(
               : `${sourceCount} outlets in cluster (relation kinds unavailable).`,
     },
     {
+      key: "evidence_quality",
+      score: evidence,
+      note: "Independent corroboration and relation-kind quality — not outlet count alone.",
+    },
+    {
+      key: "information_completeness",
+      score: completeness,
+      note:
+        completeness < 0.45
+          ? "Thin/headline-heavy inputs — analysis should stay provisional."
+          : "Enough excerpt/headline material for cautious analysis.",
+    },
+    {
       key: "actionability",
       score: actionability,
       note: "Whether the item implies concrete near-term decisions or watchpoints.",
@@ -106,6 +175,13 @@ export function scoreSignificance(
       key: "urgency",
       score: urgency,
       note: "Freshness only; not the same as importance.",
+    },
+    {
+      key: "prior_knowledge",
+      score: priorKnowledge,
+      note: story.previouslyReported
+        ? "User likely already knows this thread — prefer material updates."
+        : "No strong prior-knowledge signal.",
     },
   ];
 }
@@ -146,9 +222,9 @@ export function explainInclusion(
 
   const why =
     opts.experience === "discovery"
-      ? `Included in Discovery to expand worldview beyond top interests (worldview ${((byKey.worldview_expansion?.score ?? 0) * 100) | 0}/100 ordinal). Top signals: ${topBrief}.${pubNote}`
+      ? `Included in Discovery for novelty/overlooked or constructive value (worldview ${((byKey.worldview_expansion?.score ?? 0) * 100) | 0}/100 ordinal). Top signals: ${topBrief}.${pubNote}`
       : opts.experience === "horizon"
-        ? `Included in Horizon for longer-horizon consequence (global ${(byKey.global_consequence?.score ?? 0).toFixed(2)} ordinal). Top signals: ${topBrief}.${pubNote}`
+        ? `Included in Horizon for longer-horizon consequence (global ${(byKey.global_consequence?.score ?? 0).toFixed(2)}, long-term ${(byKey.long_term_relevance?.score ?? 0).toFixed(2)}). Top signals: ${topBrief}.${pubNote}`
         : opts.experience === "following"
           ? `Attached to a followed narrative because title/topic tokens matched tracked continuity. Top signals: ${topBrief}.${pubNote}`
           : consequential
@@ -165,10 +241,10 @@ export function explainInclusion(
     dimensions,
     filterBubbleGuard:
       opts.experience === "briefing"
-        ? `Anti-filter-bubble: consequential stories stay eligible even outside [${topCats.join(", ") || "n/a"}]; Discovery reserves 1–2 outsider slots; publisher soft-caps reduce single-feed monopoly.`
+        ? `Anti-filter-bubble: consequential stories stay eligible even outside [${topCats.join(", ") || "n/a"}]; Discovery reserves outsider/constructive slots; publisher soft-caps reduce single-feed monopoly.`
         : undefined,
     precisionNote:
-      "Scores are ordinal aids for ranking, not precise measurements of importance or truth. Popularity/engagement is not a ranking input.",
+      "Scores are ordinal aids for ranking, not precise measurements of importance or truth. Popularity/engagement/sensationalism is not a ranking input.",
   };
 }
 
@@ -179,5 +255,12 @@ export function attachRankingToAnalysis(
   return { ...analysis, ranking };
 }
 
-export { rankForBriefing, selectBriefing, selectDiscovery, personalRelevance };
+export {
+  rankForBriefing,
+  selectBriefing,
+  selectDiscoveryStories,
+  selectHorizon,
+  selectForExperiences,
+  personalRelevance,
+};
 export type { RankableStory };

@@ -34,6 +34,9 @@ Approximate, contestable chart-style classifications used for orientation divers
 | TechCrunch | center |
 | NASA | center |
 | Al Jazeera | **unknown** (intentionally undocumented) |
+| Federal Reserve, WHO, NASA, MIT News, OpenAI, Google, ScienceDaily, Good News Network | **unknown** unless/until documented |
+
+Primary/vendor sources are especially kept `unknown` when the question is political lean rather than institutional role.
 
 ## Product rules
 

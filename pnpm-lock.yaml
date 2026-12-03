@@ -123,6 +123,9 @@ importers:
       '@signal/llm':
         specifier: workspace:*
         version: link:../llm
+      '@signal/news':
+        specifier: workspace:*
+        version: link:../news
       zod:
         specifier: ^3.25.42
         version: 3.25.76
