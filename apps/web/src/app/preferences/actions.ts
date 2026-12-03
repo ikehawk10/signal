@@ -2,9 +2,20 @@
 
 import { revalidatePath } from "next/cache";
 import { InterestCategorySchema, PreferencesSchema } from "@signal/domain";
-import { getNarratives, getPreferences, savePreferences } from "@/lib/data";
+import {
+  getNarratives,
+  getOwner,
+  getPreferences,
+  savePreferences,
+} from "@/lib/data";
 
 const ALL_CATEGORIES = InterestCategorySchema.options;
+
+async function requireOwner() {
+  const user = await getOwner();
+  if (!user) throw new Error("Unauthorized: no local owner user");
+  return user;
+}
 
 function splitList(raw: string): string[] {
   return raw
@@ -15,6 +26,7 @@ function splitList(raw: string): string[] {
 }
 
 export async function updatePreferencesAction(formData: FormData) {
+  await requireOwner();
   const current = await getPreferences();
   const categories = ALL_CATEGORIES.map((category) => {
     const enabled = formData.get(`cat_${category}`) === "on";

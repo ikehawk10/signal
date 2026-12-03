@@ -186,11 +186,21 @@ export function buildNarrativeKnowledge(
       continue;
     }
     if (e.clusterId) knownClusterIds.add(e.clusterId);
-    if (e.dedupeKey) knownDedupeKeys.add(e.dedupeKey);
+    if (e.dedupeKey) {
+      knownDedupeKeys.add(e.dedupeKey);
+      // Pipeline stores cluster.stableKey as dedupeKey when available.
+      if (
+        !e.dedupeKey.startsWith("title:") &&
+        !e.dedupeKey.startsWith("cluster:") &&
+        !e.dedupeKey.startsWith("seed:")
+      ) {
+        knownStableKeys.add(e.dedupeKey);
+      }
+    }
     priorSummaries.push(e.summary);
     for (const tok of tokenizeForMemory(e.summary)) knownTokens.add(tok);
     const titleish = e.summary.replace(
-      /^(material update|previously reported context linked|previously reported|factual development|escalation|resolution):\s*/i,
+      /^(material update(\s*\([^)]*\))?|previously reported context linked|previously reported|factual development|escalation|resolution|corroboration noted):\s*/i,
       "",
     );
     if (titleish) knownTitleKeys.add(normalizeTitleKey(titleish));
@@ -422,18 +432,41 @@ export function classifyNarrativeChange(
 }
 
 /**
- * Pick followed narratives (respect prefs.followedNarrativeIds when provided).
+ * Pick followed narratives.
+ *
+ * Semantics (intentional):
+ * - `undefined` → legacy fallback: treat as follow-all (pre-prefs rows).
+ * - `[]` → follow none (explicit unfollow of everything must stick).
+ * - non-empty → only listed ids.
  */
 export function activeNarratives<T extends FollowedNarrative>(
   narratives: T[],
   followedIds: string[] | undefined,
 ): T[] {
-  if (!followedIds || followedIds.length === 0) {
-    // Empty follow list historically meant “all seeded narratives” in Phase 1 seed UX.
+  if (followedIds === undefined) {
     return narratives;
+  }
+  if (followedIds.length === 0) {
+    return [];
   }
   const set = new Set(followedIds);
   return narratives.filter((n) => set.has(n.id));
+}
+
+/**
+ * Whether a notification with this dedupe key should be inserted.
+ * Survives across edition rebuilds when prior notification rows are retained.
+ */
+export function shouldNotifyMaterialUpdate(input: {
+  decision: Pick<NarrativeChangeDecision, "notify" | "kind">;
+  dedupeKey: string;
+  existingNotificationDedupeKeys: Iterable<string>;
+}): boolean {
+  if (!input.decision.notify || input.decision.kind !== "material_update") {
+    return false;
+  }
+  const seen = new Set(input.existingNotificationDedupeKeys);
+  return Boolean(input.dedupeKey) && !seen.has(input.dedupeKey);
 }
 
 /** Notification dedupe key for a narrative material update. */

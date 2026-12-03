@@ -24,6 +24,7 @@ import {
   notificationDedupeKey,
   selectBriefing,
   selectDiscovery,
+  shouldNotifyMaterialUpdate,
   type Preferences,
   type RankingExplanation,
 } from "@signal/domain";
@@ -236,9 +237,17 @@ async function rebuildClusters(
         .where(eq(schema.editionItems.id, item.id));
     }
   }
-  // Chats point at cluster IDs that will rotate — clear rather than orphan.
-  await db.delete(schema.chatMessages);
-  await db.delete(schema.storyChats);
+  // Preserve grounded chats across rebuilds — detach live cluster FK only.
+  // Messages stay; narrative_id / stable_story_key reattach after new clusters land.
+  const priorChats = await db.select().from(schema.storyChats);
+  for (const chat of priorChats) {
+    if (chat.clusterId) {
+      await db
+        .update(schema.storyChats)
+        .set({ clusterId: null, updatedAt: new Date() })
+        .where(eq(schema.storyChats.id, chat.id));
+    }
+  }
   await db.delete(schema.clusterArticles);
   await db.delete(schema.storyAnalyses);
   // Detach forecasts from clusters but keep register rows for Horizon history.
@@ -369,6 +378,14 @@ async function rebuildClusters(
           ("relations" in c && c.relations?.[articleId]) || "corroboration",
         isRepresentative: articleId === c.representativeId,
       });
+    }
+
+    // Reattach preserved chats whose stable_story_key matches this cluster.
+    if (stableKey) {
+      await db
+        .update(schema.storyChats)
+        .set({ clusterId: row!.id, updatedAt: new Date() })
+        .where(eq(schema.storyChats.stableStoryKey, stableKey));
     }
   }
   return { clusterIds, articleCount: articles.length };
@@ -836,13 +853,21 @@ async function buildEdition(
         })
         .where(eq(schema.narratives.id, narrative.id));
 
+      // Reattach chats that were preserved by narrative_id during cluster rotation.
+      await db
+        .update(schema.storyChats)
+        .set({ clusterId: match.id, updatedAt: new Date() })
+        .where(eq(schema.storyChats.narrativeId, narrative.id));
+
       if (
-        decision.notify &&
-        decision.kind === "material_update" &&
-        prefs.notifications.inAppMeaningfulUpdates
+        prefs.notifications.inAppMeaningfulUpdates &&
+        shouldNotifyMaterialUpdate({
+          decision,
+          dedupeKey: notificationDedupeKey(narrative.id, decision.dedupeKey),
+          existingNotificationDedupeKeys: seenDedupe,
+        })
       ) {
         const dedupe = notificationDedupeKey(narrative.id, decision.dedupeKey);
-        if (seenDedupe.has(dedupe)) continue;
         seenDedupe.add(dedupe);
         const intents = buildPushIntent({
           userId,
