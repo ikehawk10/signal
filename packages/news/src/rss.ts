@@ -67,19 +67,31 @@ export async function fetchRssFeed(
       attributeNamePrefix: "@_",
     });
     const doc = parser.parse(xml);
-    const channel = doc?.rss?.channel ?? doc?.feed;
-    const items = asArray(channel?.item ?? channel?.entry);
+    // RSS 2.0 / Atom / RSS 1.0 RDF (Nature, Science, Nikkei Asia, etc.)
+    const rdfRoot = doc?.["rdf:RDF"] ?? doc?.RDF ?? doc?.["rdf:rdf"];
+    const channel = doc?.rss?.channel ?? doc?.feed ?? rdfRoot?.channel;
+    const items = asArray(
+      channel?.item ?? channel?.entry ?? rdfRoot?.item ?? doc?.rss?.item,
+    );
     const channelTitle = textOf(channel?.title) || opts.publisherHint || "RSS";
 
     const articles: NormalizedArticle[] = [];
     for (const item of items) {
-      const title = textOf(item.title).trim();
+      const title = textOf(item.title ?? item["dc:title"]).trim();
       const link =
         textOf(item.link) ||
         textOf(item.id) ||
+        textOf(item["@_rdf:about"]) ||
         (typeof item.link === "object" && item.link?.["@_href"]) ||
         "";
-      const snippet = textOf(item.description || item.summary || item.content)
+      const rawBody =
+        item.description ||
+        item.summary ||
+        item.content ||
+        item["content:encoded"] ||
+        item["dc:description"] ||
+        "";
+      const snippet = textOf(rawBody)
         .replace(/<[^>]+>/g, " ")
         .replace(/\s+/g, " ")
         .trim()
@@ -92,7 +104,9 @@ export async function fetchRssFeed(
         warnings.push(`Skipping bad URL in feed ${url}: ${link}`);
         continue;
       }
-      const publishedRaw = textOf(item.pubDate || item.published || item.updated);
+      const publishedRaw = textOf(
+        item.pubDate || item.published || item.updated || item["dc:date"],
+      );
       let publishedAt: string | undefined;
       if (publishedRaw) {
         const d = new Date(publishedRaw);
