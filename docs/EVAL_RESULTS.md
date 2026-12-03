@@ -13,6 +13,10 @@ Phase 4 regression structural checks run via unit harness (`phase4-regression.te
 
 - `clustering-engine.test.ts` + `clustering-corpus.compare.test.ts` — greedy try-all merge, narrative/event identity, independence, roundups, shortlist non-padding, fixture corpus A/B (not live).
 
+### Agent 3 clustering (unit)
+
+- `clustering-engine.test.ts` + `clustering-corpus.compare.test.ts` — greedy try-all merge, narrative/event identity, independence, roundups, shortlist non-padding, fixture corpus A/B (not live).
+
 ## Overall (fixture / heuristic — deterministic)
 
 Pass rate: **21/21** (100%)
