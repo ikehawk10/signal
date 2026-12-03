@@ -9,13 +9,17 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "doctor": "tsx src/cli-doctor.ts",
+    "smoke": "tsx src/cli-smoke.ts",
+    "benchmark": "tsx src/cli-benchmark.ts"
   },
   "dependencies": {
     "@signal/domain": "workspace:*",
     "zod": "^3.25.42"
   },
   "devDependencies": {
+    "tsx": "^4.19.4",
     "typescript": "^5.8.3"
   }
 }

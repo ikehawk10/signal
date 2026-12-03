@@ -1,0 +1,129 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+interface LlmStatusPayload {
+  provider: string;
+  model: string;
+  openaiAuthorized: boolean;
+  allowHeuristicFallback: boolean;
+  connectivity: {
+    ok: boolean;
+    modelAvailable?: boolean;
+    error?: string;
+    latencyMs?: number;
+  };
+  progress: {
+    status: string;
+    phase: string;
+    message: string;
+    current?: number;
+    total?: number;
+    provider?: string;
+    model?: string;
+    cacheHits?: number;
+    validationFailures?: number;
+    inferenceMs?: number;
+    lastError?: string;
+    updatedAt: string;
+  } | null;
+}
+
+export function LlmStatus() {
+  const [data, setData] = useState<LlmStatusPayload | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const res = await fetch("/api/progress", { cache: "no-store" });
+        if (!res.ok) return;
+        const json = (await res.json()) as LlmStatusPayload;
+        if (!cancelled) setData(json);
+      } catch {
+        /* ignore transient fetch errors */
+      }
+    }
+    load();
+    const id = setInterval(load, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, []);
+
+  if (!data) {
+    return (
+      <div style={{ marginTop: "0.55rem" }}>
+        <div className="kicker">LLM / progress</div>
+        <code>loading…</code>
+      </div>
+    );
+  }
+
+  const p = data.progress;
+  const running = p?.status === "running";
+  const degraded =
+    data.provider === "heuristic" ||
+    (data.provider === "ollama" && !data.connectivity.ok) ||
+    (data.provider === "ollama" && data.connectivity.modelAvailable === false);
+
+  return (
+    <div style={{ marginTop: "0.55rem" }}>
+      <div className="kicker">LLM / progress</div>
+      <ul style={{ margin: "0.35rem 0 0", paddingLeft: "1.1rem" }}>
+        <li>
+          Active provider <code>{data.provider}</code> · model{" "}
+          <code>{data.model}</code>
+          {degraded ? " · DEGRADED connectivity" : ""}
+        </li>
+        <li>
+          Connectivity{" "}
+          <code>
+            {data.provider === "ollama"
+              ? data.connectivity.ok && data.connectivity.modelAvailable
+                ? `ok (${data.connectivity.latencyMs ?? "?"}ms)`
+                : data.connectivity.error ?? "unavailable"
+              : data.provider === "openai"
+                ? data.openaiAuthorized
+                  ? "authorized"
+                  : "not authorized"
+                : "heuristic (no model)"}
+          </code>
+        </li>
+        {p ? (
+          <>
+            <li>
+              Progress <code>{p.status}</code> · <code>{p.phase}</code>
+              {typeof p.current === "number" && typeof p.total === "number"
+                ? ` · ${p.current}/${p.total}`
+                : ""}
+              {running ? " · generating (prior edition stays readable)" : ""}
+            </li>
+            <li>
+              <code>{p.message}</code>
+            </li>
+            <li>
+              Cache hits <code>{p.cacheHits ?? "—"}</code> · validation failures{" "}
+              <code>{p.validationFailures ?? "—"}</code> · inference{" "}
+              <code>{p.inferenceMs != null ? `${p.inferenceMs}ms` : "—"}</code>
+            </li>
+            {p.lastError ? (
+              <li>
+                Last error: <code>{p.lastError}</code>
+              </li>
+            ) : null}
+          </>
+        ) : (
+          <li>
+            Progress: <code>none yet — run pipeline</code>
+          </li>
+        )}
+        <li>
+          Heuristic fallback{" "}
+          <code>{data.allowHeuristicFallback ? "allowed" : "disabled"}</code>
+        </li>
+      </ul>
+    </div>
+  );
+}

@@ -1,8 +1,8 @@
-# Evaluation results — Phase 2
+# Evaluation results — Phase 2.1
 
-Generated: 2026-12-02T22:33:51.426Z
+Generated: 2026-12-03T02:53:57.374Z
 
-## Overall (fixture / heuristic)
+## Overall (fixture / heuristic — deterministic)
 
 Pass rate: **11/11** (100%)
 
@@ -10,9 +10,10 @@ Pass rate: **11/11** (100%)
 | --- | --- | --- | --- |
 | golden-fixture | 5 | 5 | 100% |
 | hard-adversarial | 6 | 6 | 100% |
-| live-model | — | — | skipped (set OPENAI_API_KEY + SIGNAL_EVAL_LIVE=true) |
+| live-openai | — | — | skipped (OPENAI_API_KEY + SIGNAL_EVAL_LIVE=true) |
+| live-ollama | — | — | skipped (SIGNAL_EVAL_OLLAMA=true + local Ollama) |
 
-## Case detail
+## Case detail (deterministic)
 
 | Suite | Case | Pass | Mode | Failed checks |
 | --- | --- | --- | --- | --- |
@@ -30,13 +31,13 @@ Pass rate: **11/11** (100%)
 
 ## Methodology
 
-- **Fixture suite:** always runs in CI with heuristic analyzer (no paid calls).
-- **Hard/adversarial set:** syndicate vs corroboration tension, contradictions, injection, unknown lean, forecast separation, discovery non-clickbait.
-- **Live-model suite:** optional; never fabricated as passing without a key.
-- Layer A: Zod schema, citation grounding, forbidden URLs.
-- Transparent failures listed per case above.
+- **Fixture suite:** always runs in CI with heuristic analyzer (no paid/local model calls).
+- **Hard/adversarial set:** syndicate vs corroboration, contradictions, injection, unknown lean, forecast separation, discovery.
+- **Live OpenAI suite:** optional; never fabricated.
+- **Live Ollama suite:** optional founder-side (`pnpm eval:ollama`); never fabricated from agent environment.
+- Deterministic, mocked-provider, and real-model results are kept separate.
 
 ## Thresholds
 
 - CI gate: fixture + hard suites must be 100% pass under heuristic path.
-- Live-model: informational until Isaac calibrates faithfulness scores.
+- Live Ollama/OpenAI: informational until founder calibrates with human rubric (docs/PHASE_2_1.md).
