@@ -17,6 +17,17 @@ import { estimateCostUsd, estimateTokens } from "./tokens.js";
 
 export type ProviderName = LlmProviderId | "cache";
 
+export type LlmFailureClass =
+  | "none"
+  | "auth"
+  | "unavailable"
+  | "timeout"
+  | "truncated"
+  | "empty"
+  | "validation"
+  | "spending_limit"
+  | "provider_error";
+
 export interface LlmCallResult {
   content: string | null;
   provider: ProviderName;
@@ -32,6 +43,10 @@ export interface LlmCallResult {
   /** Fingerprint used for cache — callers commit validated content with this. */
   fingerprint?: string;
   promptVersion?: string;
+  doneReason?: string;
+  truncated?: boolean;
+  evalCount?: number;
+  failureClass?: LlmFailureClass;
 }
 
 export interface CostLedgerEntry {
@@ -44,6 +59,24 @@ export interface CostLedgerEntry {
   estimatedCostUsd: number;
   cacheHit: boolean;
   at: string;
+  doneReason?: string;
+  truncated?: boolean;
+  evalCount?: number;
+  failureClass?: LlmFailureClass;
+}
+
+export function classifyLlmFailure(error?: string, truncated?: boolean): LlmFailureClass {
+  if (truncated) return "truncated";
+  if (!error) return "none";
+  const e = error.toLowerCase();
+  if (/spending limit/.test(e)) return "spending_limit";
+  if (/not authorized|api key|401|403/.test(e)) return "auth";
+  if (/timeout|aborted|abort/.test(e)) return "timeout";
+  if (/truncated|done_reason=length/.test(e)) return "truncated";
+  if (/econn|enotfound|unavailable|not found|http 5/.test(e)) return "unavailable";
+  if (/empty/.test(e)) return "empty";
+  if (/zod|validation|json/.test(e)) return "validation";
+  return "provider_error";
 }
 
 const memoryCache = new Map<string, { content: string; at: number }>();
@@ -240,6 +273,7 @@ async function completeOllama(input: {
   const cfg = getLlmConfig();
   const health = await checkOllamaHealth(cfg);
   if (!health.ok || !health.modelAvailable) {
+    const error = health.error ?? "Ollama unavailable";
     return {
       content: null,
       provider: "ollama",
@@ -249,7 +283,8 @@ async function completeOllama(input: {
       outputTokensEst: 0,
       estimatedCostUsd: 0,
       degraded: true,
-      error: health.error ?? "Ollama unavailable",
+      error,
+      failureClass: classifyLlmFailure(error),
     };
   }
   const result = await ollamaChatJson({
@@ -264,17 +299,22 @@ async function completeOllama(input: {
       ? result.evalCount / (result.evalDurationNs / 1e9)
       : undefined;
   if (!result.content) {
+    const error = result.error ?? "Empty Ollama response";
     return {
       content: null,
       provider: "ollama",
       model: cfg.ollamaModel,
       latencyMs: result.latencyMs,
       inputTokensEst: result.inputTokensEst,
-      outputTokensEst: 0,
+      outputTokensEst: result.outputTokensEst,
       estimatedCostUsd: 0,
       degraded: true,
-      error: result.error ?? "Empty Ollama response",
+      error,
       tokensPerSecond,
+      doneReason: result.doneReason,
+      truncated: result.truncated,
+      evalCount: result.evalCount,
+      failureClass: classifyLlmFailure(error, result.truncated),
     };
   }
   record({
@@ -287,6 +327,10 @@ async function completeOllama(input: {
     estimatedCostUsd: 0,
     cacheHit: false,
     at: new Date().toISOString(),
+    doneReason: result.doneReason,
+    truncated: result.truncated,
+    evalCount: result.evalCount,
+    failureClass: "none",
   });
   return {
     content: result.content,
@@ -298,6 +342,10 @@ async function completeOllama(input: {
     estimatedCostUsd: 0,
     degraded: false,
     tokensPerSecond,
+    doneReason: result.doneReason,
+    truncated: false,
+    evalCount: result.evalCount,
+    failureClass: "none",
   };
 }
 
