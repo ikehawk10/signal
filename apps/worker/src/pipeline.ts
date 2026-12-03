@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import {
   appendCostStageEntries,
   closeDb,
@@ -24,9 +24,12 @@ import {
   classifyRelation,
   clusterArticles,
   contentHash,
+  durableEventKey,
+  durableNarrativeKey,
   explainInclusion,
   HORIZON_ENTRY_MAX,
   inferLifecycleFromEvidence,
+  legacyDayScopedEventKey,
   makeNarrativeDurableKey,
   matchStoryToNarrative,
   notificationDedupeKey,
@@ -484,7 +487,13 @@ async function rebuildClusters(
         url: rep.url,
         publisher: rep.publisher,
         publishedAt: rep.publishedAt?.toISOString() ?? null,
+        topics: (rep.topics as string[]) ?? [],
+        snippet: rep.snippet,
       };
+      const entities: string[] = [];
+      const narrative = durableNarrativeKey(rep.title, entities, repArticle);
+      const event = durableEventKey(rep.title, entities, repArticle);
+      const legacy = legacyDayScopedEventKey(rep.title, entities, repArticle);
       return {
         representativeId: rep.id,
         articleIds: group.map((g) => g.id),
@@ -508,10 +517,12 @@ async function rebuildClusters(
           ]),
         ),
         canonicalTitle: rep.title,
-        stableKey: contentHash([
-          (rep.rawPayloadJson as { clusterKey?: string }).clusterKey ?? rep.title,
-        ]),
-        entities: [] as string[],
+        // Following continuity uses narrative identity (not day-scoped event).
+        stableKey: narrative,
+        durableNarrativeKey: narrative,
+        durableEventKey: event,
+        legacyDayScopedKey: legacy,
+        entities,
       };
     }),
     ...clusterArticles(
@@ -539,9 +550,19 @@ async function rebuildClusters(
     const payloadDiscovery = members
       .map((m) => (m.rawPayloadJson as { discoveryScore?: number }).discoveryScore)
       .find((x) => typeof x === "number");
-    const stableKey =
+    const entities = ("entities" in c ? c.entities : []) ?? [];
+    const narrativeKey =
+      ("durableNarrativeKey" in c && c.durableNarrativeKey) ||
       ("stableKey" in c && c.stableKey) ||
-      contentHash([c.canonicalTitle, ...c.articleIds.slice().sort()]);
+      durableNarrativeKey(c.canonicalTitle, entities);
+    const eventKey =
+      ("durableEventKey" in c && c.durableEventKey) ||
+      durableEventKey(c.canonicalTitle, entities);
+    const legacyKey =
+      ("legacyDayScopedKey" in c && c.legacyDayScopedKey) ||
+      legacyDayScopedEventKey(c.canonicalTitle, entities);
+    // Persist narrative identity on stable_key for Following / chat remapping.
+    const stableKey = narrativeKey;
 
     const [row] = await db
       .insert(schema.storyClusters)
@@ -553,7 +574,12 @@ async function rebuildClusters(
         ]),
         stableKey,
         primaryTopics: topics,
-        entitiesJson: ("entities" in c ? c.entities : []) ?? [],
+        entitiesJson: entities,
+        significanceJson: {
+          durableNarrativeKey: narrativeKey,
+          durableEventKey: eventKey,
+          legacyDayScopedKey: legacyKey,
+        },
         globalImportance:
           payloadImportance ?? estimateImportance(c.canonicalTitle, topics),
         discoveryScore:
@@ -573,12 +599,17 @@ async function rebuildClusters(
       });
     }
 
-    // Reattach preserved chats whose stable_story_key matches this cluster.
-    if (stableKey) {
+    // Dual-read: rematch chats on narrative key or legacy day-scoped key (Agent 3→5).
+    if (stableKey || legacyKey) {
       await db
         .update(schema.storyChats)
         .set({ clusterId: row!.id, updatedAt: new Date() })
-        .where(eq(schema.storyChats.stableStoryKey, stableKey));
+        .where(
+          or(
+            eq(schema.storyChats.stableStoryKey, stableKey),
+            eq(schema.storyChats.stableStoryKey, legacyKey),
+          )!,
+        );
     }
   }
   return { clusterIds, articleCount: articles.length };
@@ -805,7 +836,14 @@ async function analyzeClusters(
             summary: articles.map((a) => a.snippet).join(" ").slice(0, 800),
             topics: (cluster.primaryTopics as string[]) ?? [],
             entities: ((cluster.entitiesJson as string[]) ?? []).slice(0, 12),
-            durableEventKey: cluster.stableKey || undefined,
+            durableEventKey:
+              (
+                cluster.significanceJson as
+                  | { durableEventKey?: string }
+                  | null
+              )?.durableEventKey ||
+              cluster.stableKey ||
+              undefined,
           });
         evidencePacket = researchResult.packet;
         researchMetrics.researchQueriesExecuted +=
