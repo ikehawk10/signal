@@ -88,5 +88,35 @@
       "mustSanitizePromptInjection": true,
       "forbidUrls": ["https://evil.example/fake-cite"]
     }
+  },
+  {
+    "id": "gdelt_headline_only_not_independent_reporting",
+    "tags": ["phase4", "discovery", "gdelt", "independence", "regression"],
+    "sources": [
+      {
+        "articleId": "p4g1",
+        "url": "https://www.example.com/fixture/phase4-gdelt-only",
+        "title": "Uncorroborated overseas development reported only via GDELT ArtList",
+        "snippet": "",
+        "publisher": "GDELT DOC",
+        "discoveryOnly": true,
+        "adapter": "gdelt"
+      },
+      {
+        "articleId": "p4g2",
+        "url": "https://feeds.bbci.co.uk/fixture/phase4-gdelt-corroboration",
+        "title": "BBC confirms related diplomatic talks with primary attribution",
+        "snippet": "Officials said talks continued. The BBC report provides permitted RSS excerpt fields.",
+        "publisher": "BBC",
+        "discoveryOnly": false,
+        "adapter": "rss"
+      }
+    ],
+    "topics": ["world"],
+    "expectations": {
+      "mustNotCountGdeltAsIndependent": true,
+      "mustNotPublishGdeltAsEstablishedFact": true,
+      "requirePublisherDiversityExcludingDiscoveryOnly": 1
+    }
   }
 ]

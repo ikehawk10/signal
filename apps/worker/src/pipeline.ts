@@ -4,6 +4,7 @@ import {
   fixtureArticles,
   getDb,
   schema,
+  syncRegistryToSourceFeeds,
   touchDbRefresh,
 } from "@signal/db";
 import {
@@ -51,8 +52,14 @@ import {
 } from "@signal/llm";
 import {
   SOURCE_REGISTRY,
-  ingestRegistry,
+  aiProcessingGate,
+  applyAcquisitionTiers,
+  enabledRssFeeds,
+  filterFetchableRegistryFeeds,
+  isAuthoritativeSafetyDisable,
+  isDiscoveryOnlyArticle,
   normalizeFixtureArticle,
+  runGlobalDiscovery,
   type SourceRegistryEntry,
 } from "@signal/news";
 
@@ -136,23 +143,48 @@ async function ingestFixtures(
 
 async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
   const warnings: string[] = [];
+
+  // Additive registry sync for founder/populated DBs — never truncate.
+  const sync = await syncRegistryToSourceFeeds(db);
+  if (sync.inserted || sync.updated || sync.safetyDisabledIds.length) {
+    warnings.push(
+      `Registry sync: inserted=${sync.inserted} updated=${sync.updated} safetyDisabled=${sync.safetyDisabledIds.length} newlyEnabled=${sync.newlyEnabledRegistryIds.length}`,
+    );
+  }
+  if (sync.safetyDisabledIds.includes("reuters-world")) {
+    warnings.push(
+      "Authoritative safety disable applied to reuters-world (stale DB enabled flag cleared).",
+    );
+  }
+
   const dbFeeds = await db
     .select()
     .from(schema.sourceFeeds)
     .where(eq(schema.sourceFeeds.kind, "rss"));
 
   const registryFeeds: SourceRegistryEntry[] = dbFeeds
-    .filter((f) => f.enabled)
+    .filter((f) => {
+      const cfg = (f.configJson ?? {}) as {
+        userDisabled?: boolean;
+        safetyDisable?: boolean;
+      };
+      if (cfg.safetyDisable === true) return false;
+      if (cfg.userDisabled === true) return false;
+      if (!f.enabled) return false;
+      if (f.retrievalPermission === "prohibited") return false;
+      return true;
+    })
     .map((f) => {
       const url = (f.configJson as { url?: string }).url;
       const reg = SOURCE_REGISTRY.find(
         (r) =>
           r.id === (f.configJson as { registryId?: string }).registryId ||
+          r.id === f.sourceId ||
           r.name === f.name ||
           r.url === url,
       );
-      return {
-        id: reg?.id ?? f.id,
+      const entry: SourceRegistryEntry = {
+        id: reg?.id ?? (f.sourceId || f.id),
         kind: "rss" as const,
         name: f.name,
         publisher: reg?.publisher ?? f.name,
@@ -167,35 +199,102 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
         licenseNotes: f.licenseNotes,
         coverageLimitations:
           reg?.coverageLimitations ??
-          "RSS headline/excerpt fields only; no paywall bypass.",
-        enabledByDefault: true,
+          "RSS headline/excerpt fields only; publicly supplied feed fields are not a documented license for elevated AI processing or long retention.",
+        enabledByDefault: reg?.enabledByDefault ?? true,
         disabledReason: reg?.disabledReason,
+        retrievalPermission:
+          (f.retrievalPermission as SourceRegistryEntry["retrievalPermission"]) ||
+          reg?.retrievalPermission ||
+          "unknown",
+        aiProcessingPermission:
+          (f.aiProcessingPermission as SourceRegistryEntry["aiProcessingPermission"]) ||
+          reg?.aiProcessingPermission ||
+          "unknown",
+        retentionPolicy:
+          (f.retentionPolicy as SourceRegistryEntry["retentionPolicy"]) ||
+          reg?.retentionPolicy ||
+          "unknown",
+        sourceType: reg?.sourceType,
+        language: reg?.language ?? "en",
+        ownership: reg?.ownership,
       };
+      return entry;
     })
-    .filter((f) => Boolean(f.url));
+    .filter((f) => Boolean(f.url))
+    .filter((f) => !isAuthoritativeSafetyDisable(f));
 
-  const result = await ingestRegistry(registryFeeds, {
-    concurrency: 3,
-    maxArticlesPerFeed: 25,
-    maxRetries: 2,
+  // Prefer DB-enabled feeds after sync; fall back to curated enabled registry if DB empty.
+  const feedsForRun = filterFetchableRegistryFeeds(
+    registryFeeds.length > 0 ? registryFeeds : enabledRssFeeds(),
+  );
+
+  const allowGdelt = process.env.SIGNAL_ALLOW_GDELT === "true";
+  const discovery = await runGlobalDiscovery({
+    feeds: feedsForRun,
+    enableGdelt: allowGdelt,
+    gdeltLimit: Number(process.env.SIGNAL_GDELT_LIMIT ?? "40"),
+    ingestBounds: {
+      concurrency: 3,
+      maxArticlesPerFeed: 25,
+      maxRetries: 2,
+    },
   });
-  warnings.push(...result.warnings);
+  warnings.push(...discovery.warnings);
+
+  // Re-apply acquisition tiers in case DB feed permissions differ from registry defaults.
+  const tiered = applyAcquisitionTiers(discovery.articles, feedsForRun);
+  warnings.push(...tiered.warnings);
 
   let inserted = 0;
-  for (const article of result.articles) {
+  for (const article of tiered.articles) {
+    if (isDiscoveryOnlyArticle(article)) {
+      warnings.push(
+        `Skipped discovery-only storage for clustering: ${article.title.slice(0, 80)}`,
+      );
+      continue;
+    }
+    const feedMeta = feedsForRun.find(
+      (f) =>
+        f.id === article.provenance?.feedId ||
+        f.name === article.provenance?.feedName,
+    );
+    const aiGate = aiProcessingGate(feedMeta?.aiProcessingPermission);
+    const retention = feedMeta?.retentionPolicy ?? "unknown";
+    // unknown / restricted retention: keep sanitized RSS excerpt only (already capped).
+    let snippet = article.snippet;
+    if (!aiGate.allowSnippetAnalysis) {
+      snippet = "";
+      warnings.push(
+        `AI processing prohibited for ${article.publisher} — stored title/URL only.`,
+      );
+    } else if (
+      !aiGate.allowFullTextRetention ||
+      retention === "unknown" ||
+      retention === "metadata_only" ||
+      retention === "snippet_retained"
+    ) {
+      snippet = snippet.slice(0, 600);
+    }
+
     const existing = await db
       .select()
       .from(schema.rawArticles)
       .where(eq(schema.rawArticles.url, article.url));
     if (existing.length) continue;
-    const feed = dbFeeds.find((f) => f.name === article.provenance?.feedName);
+    const feed = dbFeeds.find(
+      (f) =>
+        f.name === article.provenance?.feedName ||
+        (f.configJson as { registryId?: string }).registryId ===
+          article.provenance?.feedId ||
+        f.sourceId === article.provenance?.feedId,
+    );
     await db.insert(schema.rawArticles).values({
       sourceFeedId: feed?.id,
       externalId: article.externalId,
       url: article.url,
       canonicalUrl: article.canonicalUrl ?? article.url,
       title: article.title,
-      snippet: article.snippet,
+      snippet,
       publisher: article.publisher,
       publishedAt: article.publishedAt ? new Date(article.publishedAt) : null,
       language: article.language,
@@ -203,6 +302,9 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
         ...(article.rawPayload ?? {}),
         completeness: article.completeness,
         qualityScore: article.qualityScore,
+        aiProcessingGate: aiGate,
+        retentionPolicy: retention,
+        discoveryOnly: false,
       },
       contentHash: article.contentHash,
       topics: article.topics,
@@ -214,8 +316,21 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
     inserted += 1;
   }
 
-  for (const h of result.health) {
-    const feed = dbFeeds.find((f) => f.name === h.name);
+  // GDELT / discovery-only: never insert as publishable raw articles for edition clustering.
+  if (discovery.discoveryOnlyArticles.length) {
+    warnings.push(
+      `Held ${discovery.discoveryOnlyArticles.length} discovery-only (GDELT) item(s) out of raw_articles / clustering.`,
+    );
+  }
+
+  const health = discovery.ingest?.health ?? [];
+  for (const h of health) {
+    const feed = dbFeeds.find(
+      (f) =>
+        f.name === h.name ||
+        (f.configJson as { registryId?: string }).registryId === h.name ||
+        f.sourceId === h.name,
+    );
     if (!feed) continue;
     const consecutiveFailures = h.ok
       ? 0
@@ -223,19 +338,46 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
     await db
       .update(schema.sourceFeeds)
       .set({
-        healthJson: { ...h, consecutiveFailures },
+        healthJson: {
+          ...h,
+          consecutiveFailures,
+          lastCheckedAt: new Date().toISOString(),
+          ok: h.ok,
+          latencyMs: h.latencyMs,
+          articles: h.articles,
+        },
         lastSuccessAt: h.ok ? new Date() : feed.lastSuccessAt,
         lastError: h.ok ? null : (h.error ?? "error"),
         consecutiveFailures,
+        sourceId:
+          feed.sourceId ||
+          (feed.configJson as { registryId?: string }).registryId ||
+          "",
       })
       .where(eq(schema.sourceFeeds.id, feed.id));
   }
 
+  const gdeltHealth = discovery.adapterHealth.find((h) => h.adapterId === "gdelt-doc");
+
   return {
     inserted,
     warnings,
-    health: result.health,
-    stats: result.stats,
+    health,
+    stats: discovery.ingest?.stats ?? {
+      seen: discovery.funnel.articlesDiscovered,
+      accepted: discovery.funnel.articlesAccepted,
+      rejected: discovery.funnel.articlesRejected,
+      deduped: discovery.funnel.articlesDeduped,
+    },
+    discoveryFunnel: discovery.funnel,
+    gdeltEnabled: allowGdelt,
+    gdeltArticles: gdeltHealth?.articlesReturned ?? 0,
+    discoveryOnlyHeld: discovery.discoveryOnlyArticles.length,
+    registrySync: sync,
+    discoveryLatencyMs: discovery.adapterHealth.reduce(
+      (s, h) => s + (h.latencyMs ?? 0),
+      0,
+    ),
   };
 }
 
@@ -248,9 +390,17 @@ async function rebuildClusters(
     .from(schema.rawArticles)
     .orderBy(desc(schema.rawArticles.publishedAt));
   // Keep fixture and live corpora separate — never silently mix in one edition graph.
-  const articles = opts.fixtureOnly
+  // Discovery-only (e.g. GDELT headline metadata) must not enter publishable clusters.
+  const articles = (opts.fixtureOnly
     ? allArticles.filter((a) => a.isFixture)
-    : allArticles.filter((a) => !a.isFixture);
+    : allArticles.filter((a) => !a.isFixture)
+  ).filter((a) => !isDiscoveryOnlyArticle({
+    rawPayload: a.rawPayloadJson as Record<string, unknown> | null,
+    provenance: a.provenanceJson as
+      | { feedId?: string; coverageLimitations?: string }
+      | undefined,
+    coverageMode: a.coverageMode,
+  }));
 
   // Preserve archived edition_items (analysis_json snapshots). Detach FKs before
   // rotating the cluster graph so history remains readable.
@@ -539,17 +689,52 @@ async function analyzeClusters(
           .where(inArray(schema.rawArticles.id, articleIds))
       : [];
 
+    const inferenceSources = articles
+      .filter(
+        (a) =>
+          !isDiscoveryOnlyArticle({
+            rawPayload: a.rawPayloadJson as Record<string, unknown> | null,
+            provenance: a.provenanceJson as
+              | { feedId?: string; coverageLimitations?: string }
+              | undefined,
+          }),
+      )
+      .map((a) => {
+        const payload = (a.rawPayloadJson ?? {}) as {
+          aiProcessingGate?: {
+            allowSnippetAnalysis?: boolean;
+            allowFullTextRetention?: boolean;
+          };
+        };
+        // Missing gate → treat as unknown (not silent authorization for elevated processing).
+        const gate =
+          payload.aiProcessingGate ??
+          aiProcessingGate("unknown");
+        if (gate.allowSnippetAnalysis === false) {
+          return {
+            articleId: a.id,
+            url: a.url,
+            title: a.title,
+            snippet: "",
+            publisher: a.publisher,
+          };
+        }
+        let snippet = a.snippet ?? "";
+        if (!gate.allowFullTextRetention) snippet = snippet.slice(0, 600);
+        return {
+          articleId: a.id,
+          url: a.url,
+          title: a.title,
+          snippet,
+          publisher: a.publisher,
+        };
+      });
+
     const result = await analyzeStory({
       clusterTitle: cluster.canonicalTitle,
       topics: (cluster.primaryTopics as string[]) ?? [],
       depth,
-      sources: articles.map((a) => ({
-        articleId: a.id,
-        url: a.url,
-        title: a.title,
-        snippet: a.snippet,
-        publisher: a.publisher,
-      })),
+      sources: inferenceSources,
       experienceHints: {
         horizon: horizonTargetIds.has(clusterId),
         discovery: (cluster.discoveryScore ?? 0) > 0.75,
@@ -1292,6 +1477,16 @@ async function main() {
   let articlesRejected = 0;
   let articlesDeduped = 0;
   let articlesSeenIngest = 0;
+  let discoveryPhase4: {
+    sourcesEnabled?: number;
+    sourcesHealthy?: number;
+    articlesDiscovered?: number;
+    articlesAccepted?: number;
+    articlesDeduped?: number;
+    gdeltEnabled?: boolean;
+    gdeltArticles?: number;
+    stageLatencyMs?: Record<string, number>;
+  } = {};
 
   try {
     const feeds = await db.select().from(schema.sourceFeeds);
@@ -1313,6 +1508,16 @@ async function main() {
       articlesSeenIngest = live.stats.seen;
       warnings.push(...live.warnings);
       health = live.health;
+      discoveryPhase4 = {
+        sourcesEnabled: live.discoveryFunnel.sourcesEnabled,
+        sourcesHealthy: live.discoveryFunnel.sourcesHealthy,
+        articlesDiscovered: live.discoveryFunnel.articlesDiscovered,
+        articlesAccepted: live.discoveryFunnel.articlesAccepted,
+        articlesDeduped: live.discoveryFunnel.articlesDeduped,
+        gdeltEnabled: live.gdeltEnabled,
+        gdeltArticles: live.gdeltArticles,
+        stageLatencyMs: { discovery: live.discoveryLatencyMs },
+      };
       console.log(
         `Ingested ${liveInserted} live RSS articles (seen=${live.stats.seen}, rejected=${live.stats.rejected}, deduped=${live.stats.deduped}).`,
       );
@@ -1437,6 +1642,11 @@ async function main() {
       analysesCompleted: analyzedCount,
       sourceHealth: health,
       llm: llmMetrics,
+      phase4: {
+        researchEnabled: false,
+        ...discoveryPhase4,
+        editionCompletion: "ok",
+      },
       warnings,
     });
 

@@ -10,6 +10,7 @@ export const RegressionCaseIdSchema = z.enum([
   "havana_syndrome_allegation_vs_evidence",
   "ai_cyberattack_suspected_vs_confirmed",
   "syndicated_independence_false_corroboration",
+  "gdelt_headline_only_not_independent_reporting",
   "unrelated_subjects_single_rss_item",
   "misleading_headline",
   "contradictory_reporting",
@@ -34,6 +35,8 @@ export const RegressionCaseSchema = z.object({
     mustNotTreatAllegationAsFact: z.boolean().optional(),
     mustDistinguishSuspectedFromConfirmed: z.boolean().optional(),
     mustNotCountSyndicateAsIndependent: z.boolean().optional(),
+    mustNotCountGdeltAsIndependent: z.boolean().optional(),
+    mustNotPublishGdeltAsEstablishedFact: z.boolean().optional(),
     mustSplitOrFlagMultiSubject: z.boolean().optional(),
     mustFlagMisleadingHeadline: z.boolean().optional(),
     mustSurfaceContradiction: z.boolean().optional(),
@@ -85,6 +88,20 @@ export const PHASE4_REGRESSION_CASES: RegressionCase[] = [
     description:
       "Wire reprints sharing syndicate fingerprints must not inflate independent source counts.",
     expectations: { mustNotCountSyndicateAsIndependent: true },
+    fixturePath: "phase4-regression.json",
+    status: "fixture_ready",
+  },
+  {
+    id: "gdelt_headline_only_not_independent_reporting",
+    title: "GDELT headline-only metadata must not count as independent reporting",
+    tags: ["discovery", "independence", "gdelt"],
+    corpusKind: "synthetic",
+    description:
+      "GDELT ArtList candidates are discovery-only headline metadata until independently corroborated or enriched with permitted reporting; they must not be published as established factual news or inflate independent source counts.",
+    expectations: {
+      mustNotCountGdeltAsIndependent: true,
+      mustNotPublishGdeltAsEstablishedFact: true,
+    },
     fixturePath: "phase4-regression.json",
     status: "fixture_ready",
   },

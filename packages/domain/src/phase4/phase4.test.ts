@@ -149,6 +149,7 @@ describe("phase4 security + diagnostics + regression", () => {
     expect(ids).toContain("havana_syndrome_allegation_vs_evidence");
     expect(ids).toContain("syndicated_independence_false_corroboration");
     expect(ids).toContain("prompt_injection_in_retrieved_document");
+    expect(ids).toContain("gdelt_headline_only_not_independent_reporting");
     expect(listRegressionCases({ tag: "security" }).length).toBeGreaterThan(0);
   });
 });
