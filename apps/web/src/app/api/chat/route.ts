@@ -18,6 +18,7 @@ import {
 
 async function loadEvidencePacketForCluster(
   clusterId: string,
+  durableEventKey?: string | null,
 ): Promise<EvidencePacket | null> {
   try {
     const db = await getDb();
@@ -27,19 +28,26 @@ async function loadEvidencePacketForCluster(
       .where(eq(schema.evidencePackets.clusterId, clusterId))
       .orderBy(desc(schema.evidencePackets.createdAt))
       .limit(1);
-    const byEvent =
-      byCluster[0] ??
-      (
-        await db
-          .select()
-          .from(schema.evidencePackets)
-          .where(eq(schema.evidencePackets.eventId, clusterId))
-          .orderBy(desc(schema.evidencePackets.createdAt))
-          .limit(1)
-      )[0];
-    if (!byEvent?.packetJson) return null;
-    const parsed = EvidencePacketSchema.safeParse(byEvent.packetJson);
-    return parsed.success ? parsed.data : null;
+    if (byCluster[0]?.packetJson) {
+      const parsed = EvidencePacketSchema.safeParse(byCluster[0].packetJson);
+      if (parsed.success) return parsed.data;
+    }
+    // Research cache keys on durable event identity (not ephemeral cluster UUID).
+    const eventKeys = [durableEventKey, clusterId].filter(
+      (k): k is string => Boolean(k),
+    );
+    for (const eventId of eventKeys) {
+      const byEvent = await db
+        .select()
+        .from(schema.evidencePackets)
+        .where(eq(schema.evidencePackets.eventId, eventId))
+        .orderBy(desc(schema.evidencePackets.createdAt))
+        .limit(1);
+      if (!byEvent[0]?.packetJson) continue;
+      const parsed = EvidencePacketSchema.safeParse(byEvent[0].packetJson);
+      if (parsed.success) return parsed.data;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -129,7 +137,13 @@ export async function POST(req: Request) {
   // Bound prompt context — persistence prune runs after the turn.
   const windowed = windowChatHistory([...history, userMsg]);
 
-  const evidencePacket = await loadEvidencePacketForCluster(body.clusterId);
+  const sig = (story.cluster.significanceJson ?? {}) as {
+    durableEventKey?: string;
+  };
+  const evidencePacket = await loadEvidencePacketForCluster(
+    body.clusterId,
+    sig.durableEventKey || story.cluster.stableKey,
+  );
   const assistant = await chatAboutStory(
     {
       clusterTitle: story.cluster.canonicalTitle,

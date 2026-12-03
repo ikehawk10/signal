@@ -18,12 +18,12 @@ import {
   PipelineMetricsSchema,
   activeNarratives,
   annotateRankingWithPersonalization,
+  assessFollowingFromPacket,
   auditAntiFilterBubble,
   buildHorizonEntry,
   buildNarrativeKnowledge,
   buildPushIntent,
   candidateToPrimaryDocument,
-  classifyNarrativeChange,
   classifyRelation,
   clusterArticles,
   contentHash,
@@ -1735,7 +1735,23 @@ async function buildEdition(
           isAiSpeculation: p.isAiSpeculation,
         })),
       );
-      const decision = classifyNarrativeChange(
+      // Prefer durable event identity when loading researched evidence for Following.
+      const followIdentity = clusterIdentity(match);
+      const followEventId =
+        followIdentity.durableEventKey || match.stableKey || match.id;
+      const packetRows = await db
+        .select()
+        .from(schema.evidencePackets)
+        .where(eq(schema.evidencePackets.eventId, followEventId))
+        .orderBy(desc(schema.evidencePackets.createdAt))
+        .limit(1);
+      const followPacket = packetRows[0]?.packetJson
+        ? (() => {
+            const parsed = EvidencePacketSchema.safeParse(packetRows[0]!.packetJson);
+            return parsed.success ? parsed.data : null;
+          })()
+        : null;
+      const followAssessment = assessFollowingFromPacket(
         knowledge,
         {
           clusterId: match.id,
@@ -1749,10 +1765,12 @@ async function buildEdition(
           stableKey: match.stableKey,
           publisherCount: sourceCount,
         },
+        followPacket,
         {
           quietRepetitive: prefs.notifications.quietRepetitiveCoverage !== false,
         },
       );
+      const decision = followAssessment.decision;
       if (decision.skipPersist) continue;
 
       await db.insert(schema.narrativeEvents).values({
@@ -1763,7 +1781,15 @@ async function buildEdition(
         summary: decision.summary,
         whyItMatters: decision.whyItMatters,
         dedupeKey: decision.dedupeKey,
-        evidenceJson: decision.novelSignals.slice(0, 8),
+        evidenceJson: [
+          ...decision.novelSignals.slice(0, 6),
+          followAssessment.rationale,
+          ...(followAssessment.packetBacked
+            ? []
+            : [
+                "Following decision lacked a usable researched evidence packet — lexical/heuristic only; not independent source proof.",
+              ]),
+        ].slice(0, 10),
         isAiSpeculation: false,
       });
 
