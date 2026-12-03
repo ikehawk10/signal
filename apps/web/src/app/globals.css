@@ -642,6 +642,71 @@ main {
   border-top: 1px dashed var(--rule);
 }
 
+.horizon-legend {
+  margin: 0 0 1.75rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--rule);
+  max-width: 44rem;
+}
+
+.horizon-legend ul {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.horizon-legend li {
+  display: flex;
+  gap: 0.55rem;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.horizon-board {
+  margin-top: 1.5rem;
+}
+
+.horizon-split {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.25rem;
+}
+
+@media (min-width: 820px) {
+  .horizon-split {
+    grid-template-columns: 1fr 1fr;
+    gap: 1.75rem;
+  }
+}
+
+.horizon-chip-list {
+  list-style: none;
+  margin: 0.65rem 0 0;
+  padding: 0;
+  max-width: 44rem;
+}
+
+.horizon-chip-list li {
+  padding: 0.7rem 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--rule) 70%, transparent);
+  line-height: 1.45;
+}
+
+.badge-fact {
+  background: color-mix(in oklab, var(--exp-horizon) 14%, var(--paper));
+}
+
+.badge-expert {
+  background: color-mix(in oklab, #6b5a3e 16%, var(--paper));
+}
+
+.badge-signal {
+  background: color-mix(in oklab, var(--exp-horizon) 22%, var(--paper));
+}
+
 .discovery-aside {
   margin: 0 0 1.25rem;
   padding: 1rem 0 1rem 1rem;

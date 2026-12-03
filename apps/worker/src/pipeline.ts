@@ -14,8 +14,11 @@ import {
   clusterArticles,
   contentHash,
   explainInclusion,
+  projectHorizonNotes,
+  revisitForecastRegister,
   selectBriefing,
   selectDiscovery,
+  selectHorizon,
   type Preferences,
   type RankingExplanation,
 } from "@signal/domain";
@@ -233,7 +236,7 @@ async function rebuildClusters(
   await db.delete(schema.storyChats);
   await db.delete(schema.clusterArticles);
   await db.delete(schema.storyAnalyses);
-  // Detach forecasts from clusters but keep register rows for Horizon history.
+  // Detach forecast cluster FKs before rebuild; status revisit happens after analysis.
   const priorForecasts = await db.select().from(schema.forecasts);
   for (const f of priorForecasts) {
     if (f.clusterId) {
@@ -241,11 +244,9 @@ async function rebuildClusters(
         .update(schema.forecasts)
         .set({
           clusterId: null,
-          status: f.status === "open" ? "expired" : f.status,
-          revisitedAt: new Date(),
           revisitNote:
             f.revisitNote ??
-            "Cluster graph rebuilt; prior forecast detached from live cluster id.",
+            "Cluster graph rebuilt; awaiting evidence match in new edition.",
         })
         .where(eq(schema.forecasts.id, f.id));
     }
@@ -391,10 +392,12 @@ async function analyzeClusters(
     globalImportance: c.globalImportance,
     discoveryScore: c.discoveryScore,
   }));
-  const horizonIds = [...rankable]
-    .sort((a, b) => b.globalImportance - a.globalImportance)
-    .slice(0, 6)
-    .map((h) => h.id);
+  const briefingSelected = selectBriefing(rankable, prefs);
+  const horizonSelected = selectHorizon(rankable, prefs, {
+    count: 6,
+    briefingIds: briefingSelected.map((b) => b.id),
+    maxBriefingOverlap: 1,
+  });
   const importanceShortlist = shortlistClusterIds(
     inScope.map((c) => ({
       id: c.id,
@@ -404,19 +407,20 @@ async function analyzeClusters(
     { briefingLength: prefs.briefingLength },
   );
   const editionTargets: EditionTargets = {
-    briefing: selectBriefing(rankable, prefs).map((b) => ({
+    briefing: briefingSelected.map((b) => ({
       id: b.id,
       relevance: b.relevance,
     })),
-    horizon: horizonIds.map((id) => ({
-      id,
-      relevance: rankable.find((r) => r.id === id)?.globalImportance ?? 0,
+    horizon: horizonSelected.map((h) => ({
+      id: h.id,
+      relevance: h.horizonScore,
     })),
     discovery: selectDiscovery(rankable, prefs, 2).map((d) => ({
       id: d.id,
       relevance: d.discoveryScore ?? 0,
     })),
   };
+  const horizonTargetIds = new Set(editionTargets.horizon.map((h) => h.id));
   // Freeze pre-analysis selection so buildEdition cannot re-rank into unanalyzed stories.
   const toAnalyze = [
     ...new Set([
@@ -474,34 +478,117 @@ async function analyzeClusters(
         publisher: a.publisher,
       })),
       experienceHints: {
-        horizon: true,
+        horizon: horizonTargetIds.has(clusterId),
         discovery: (cluster.discoveryScore ?? 0) > 0.75,
       },
     });
     modelInfos.add(result.modelInfo);
+    const analysis = result.analysis.horizonNotes
+      ? {
+          ...result.analysis,
+          horizonNotes: projectHorizonNotes(result.analysis),
+        }
+      : result.analysis;
     await db.insert(schema.storyAnalyses).values({
       clusterId,
-      analysisJson: result.analysis,
+      analysisJson: analysis,
       modelInfo: result.modelInfo,
       stagesJson: result.stages,
     });
 
-    for (const f of result.analysis.horizonNotes?.forecasts ?? []) {
+    for (const f of analysis.horizonNotes?.forecasts ?? []) {
       await db.insert(schema.forecasts).values({
         clusterId,
         userId,
         text: f.text,
         horizon: f.horizon,
         status: f.status,
-        source: "signal_analysis",
+        source:
+          f.attribution === "expert"
+            ? "expert_attributed"
+            : f.attribution === "signal_analysis"
+              ? "signal_analysis"
+              : "unattributed",
       });
     }
   }
+
+  await revisitOpenForecasts(db, userId);
+
   return {
     modelInfos: [...modelInfos],
     analyzedCount: toAnalyze.length,
     editionTargets,
   };
+}
+
+/** Match detached/open forecasts against new edition evidence; never invent outcomes. */
+async function revisitOpenForecasts(
+  db: Awaited<ReturnType<typeof getDb>>,
+  userId: string,
+) {
+  const prior = await db
+    .select()
+    .from(schema.forecasts)
+    .where(eq(schema.forecasts.userId, userId));
+  const openish = prior.filter((f) => f.status === "open" || f.status === "revisited");
+  if (!openish.length) return;
+
+  const analyses = await db.select().from(schema.storyAnalyses);
+  const evidenceLines: string[] = [];
+  for (const row of analyses) {
+    const analysis = row.analysisJson as {
+      whatHappened?: string;
+      whyItMatters?: string;
+      implications?: string;
+      horizonNotes?: {
+        facts?: string[];
+        expertPredictions?: string[];
+        aiAnalysis?: string[];
+        forecasts?: Array<{ text: string }>;
+        monitoringSignals?: string[];
+      };
+    };
+    evidenceLines.push(
+      analysis.whatHappened ?? "",
+      analysis.whyItMatters ?? "",
+      analysis.implications ?? "",
+      ...(analysis.horizonNotes?.facts ?? []),
+      ...(analysis.horizonNotes?.expertPredictions ?? []),
+      ...(analysis.horizonNotes?.aiAnalysis ?? []),
+      ...(analysis.horizonNotes?.monitoringSignals ?? []),
+      ...(analysis.horizonNotes?.forecasts ?? []).map((f) => f.text),
+    );
+  }
+
+  const decisions = revisitForecastRegister(
+    openish.map((f) => ({
+      id: f.id,
+      text: f.text,
+      horizon: f.horizon,
+      status: f.status as "open" | "revisited" | "confirmed" | "falsified" | "expired",
+      source: f.source,
+      clusterId: f.clusterId,
+      revisitNote: f.revisitNote,
+    })),
+    evidenceLines,
+    // Keep unmatched open forecasts visible on Horizon; only expire when no signal at all.
+    { expireUnmatchedOpen: evidenceLines.filter(Boolean).length === 0 },
+  );
+
+  for (const d of decisions) {
+    const priorRow = openish.find((o) => o.id === d.id);
+    if (!priorRow) continue;
+    if (d.status === priorRow.status && !d.revisitedAt) continue;
+    await db
+      .update(schema.forecasts)
+      .set({
+        status: d.status,
+        revisitedAt: d.revisitedAt ? new Date(d.revisitedAt) : new Date(),
+        revisitNote: d.revisitNote ?? priorRow.revisitNote,
+      })
+      .where(eq(schema.forecasts.id, d.id));
+  }
 }
 
 async function buildEdition(

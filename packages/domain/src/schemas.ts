@@ -180,6 +180,11 @@ export const StoryAnalysisSchema = z.object({
       aiAnalysis: z.array(z.string()).default([]),
       competingPerspectives: z.array(z.string()).default([]),
       uncertainty: z.array(z.string()).default([]),
+      /** Additive Phase 3 Horizon layers — filled by analyzers or projected from existing notes. */
+      emergingTrends: z.array(z.string()).default([]),
+      structuralChanges: z.array(z.string()).default([]),
+      competingScenarios: z.array(z.string()).default([]),
+      monitoringSignals: z.array(z.string()).default([]),
       forecasts: z
         .array(
           z.object({
@@ -189,6 +194,9 @@ export const StoryAnalysisSchema = z.object({
             status: z
               .enum(["open", "revisited", "confirmed", "falsified", "expired"])
               .default("open"),
+            attribution: z
+              .enum(["expert", "signal_analysis", "unattributed"])
+              .default("unattributed"),
           }),
         )
         .default([]),
