@@ -203,7 +203,7 @@ Format inspired by lightweight ADRs without the ceremony.
 | **Context** | Local Qwen3 4B runs, but analysis was shallow/generic; RSS truncation leaked into prose; URL allowlisting was mistaken for semantic proof. #8 already landed schema format, Zod, one repair, validate-then-cache. Agent 5 owns D13–D16 (UX/trust/evals). |
 | **Decision** | (1) Truncation hygiene without ellipsis artifacts. (2) Story-specific stakes/watchpoints; explicit uncertainty/insufficient-evidence abstention. (3) Semantic quoteSpan⊆snippet + light narrative↔source overlap checks in the LLM path (URL ≠ truth). (4) Adaptive depth (`short`/`standard`/`deep`) still **one** model call (+ optional repair) — deterministic evidence pack, not five stage calls. (5) Default Ollama budgets aligned to one observed founder success (`NUM_PREDICT=2048`, `NUM_CTX=8192`, `TIMEOUT_MS=600000`) — not a fabricated benchmark. (6) Reject truncated (`done_reason=length`) outputs as publishable analysis. (7) `pnpm llm:compare` harness for heuristic vs optional live providers. (8) Never claim founder MacBook Ollama metrics from agent VMs. |
 | **Ownership** | `packages/llm/**` (Agent 2). Domain schemas/evidence/trust remain Agent 5 — call, don’t fork. |
-| **Status** | Accepted for Phase 3 PR |
+| **Status** | Accepted for Phase 3 (merged to main via #9) |
 | **Live verification** | **Unverified** on founder Ollama — agent environments cannot reach localhost:11434 |
 
 ### D18 — Horizon distinctness (Phase 3 Agent 3)
