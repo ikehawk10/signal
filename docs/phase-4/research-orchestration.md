@@ -17,7 +17,7 @@ Entry points:
 
 - `createResearchPlan(event)` — event-adaptive objectives/queries (counterevidence by default)
 - `ResearchOrchestrator.researchEvent(event)` — bounded execution + packet persistence
-- `researchEventWithFixture(event)` — CI helper (fixture provider, $0)
+- `researchEventWithFixture(event)` — CI helper (explicit fixture provider only)
 
 Limits enforced: queries/story, results/query, documents, iterations, duration, context chars, provider/edition spend.
 
@@ -25,47 +25,59 @@ Limits enforced: queries/story, results/query, documents, iterations, duration, 
 
 | Provider | Role | Network |
 | --- | --- | --- |
-| `fixture` | Required CI path; deterministic Fed/BLS/Reuters/FT corpus | Never |
-| `tavily` | Primary paid adapter candidate | Opt-in only |
-| `exa` | Optional neural/keyword complement | Opt-in only |
-| `manual` / `none` | Fall through to fixture factory | Never |
+| `fixture` | Explicit CI path only | Never |
+| `tavily` | Primary paid adapter | Opt-in + key + network auth |
+| `exa` | Optional complement | Opt-in + key + network auth |
+| `DisabledResearchProvider` | Missing auth/keys/unknown id | Never |
 
-### Tavily vs Exa (evaluation — no live agent calls)
+**No silent fixture fallback.** Selecting `tavily`/`exa` without authorization yields `DisabledResearchProvider` and a degraded/discovery_only packet — never synthetic fixture evidence labeled as live research.
+
+### Tavily vs Exa
 
 | Dimension | Tavily | Exa |
 | --- | --- | --- |
-| News fit | Strong; search + extract oriented to current events | Strong semantic discovery; good for broader context |
-| Domain filters | `include_domains` / `exclude_domains` | `includeDomains` / `excludeDomains` |
-| Date filters | `days` approximation from `publishedAfter` | `startPublishedDate` / `endPublishedDate` |
-| Cost model | Per-request → `search` stage budget | Per-request → `search` stage budget |
-| Agent 2 choice | **Implemented as first paid adapter** | Implemented as optional second adapter |
+| News fit | Strong | Strong semantic discovery |
+| Agent 2 choice | First paid adapter | Optional second |
 
-Interface: `ResearchProvider` (`health`, `search` with `allowPaid` + timeout).
+Paid search requires **all** of: search stage opt-in, limit > 0 when spending, `SIGNAL_ALLOW_PAID_SEARCH_NETWORK`, API key, per-call `allowPaid`.
 
-Paid search requires **all** of:
+## Budgets (pre-dispatch reservation)
 
-1. `SIGNAL_SEARCH_ENABLED` / `SIGNAL_ALLOW_PAID_SEARCH` (budget envelope `searchEnabled`)
-2. `SIGNAL_SEARCH_LIMIT_USD` > 0 when spend expected
-3. `SIGNAL_ALLOW_PAID_SEARCH_NETWORK=true` (founder network auth)
-4. Provider API key (`TAVILY_API_KEY` / `EXA_API_KEY`)
-5. Per-call `allowPaid: true` from orchestrator
+1. Provider-specific worst-case estimates (`cost-estimates.ts`), including retries.
+2. **Atomic reserve** on shared `ResearchBudgetTracker` / `CostLedgerStore` **before** health or search network I/O.
+3. Health checks are treated as potentially billable.
+4. Settle with `confirmed` | `failed_unknown` | `failed_no_charge` | `ambiguous` | `rate_limited` | `credits_exhausted` — never assume failed calls cost $0.
+5. Concurrent jobs **must share** one tracker/ledger so they cannot each spend the full envelope.
+6. File-backed `FileCostLedgerStore` preserves history (append/status transition only; never truncate).
 
-API keys alone never enable paid network. Agents must not set network auth in CI.
+Inference $10 envelope remains separate.
 
-## Jobs / cache / packets
+## Evidence quality (conservative)
 
-- `research_jobs` contract via `ResearchJobStore` (memory impl + idempotency_key)
-- `research_cache` via `MemoryResearchCacheStore` / `FileResearchCacheStore`
-  - Key: event + objectives + workflow version + provider config hash
-  - Soft invalidation preserves snapshots; material fingerprint change invalidates
-- `evidence_packets` via `EvidencePacketStore` (memory impl; Drizzle tables already migrated)
+- Retrieval **never** sets `sufficiency: sufficient` or `coverageLabel: fully_researched`.
+- Coverage completeness ≠ factual verification (unresolved question always notes claim-verification).
+- Publisher/independence counts do not imply evidentiary support.
+- `conflictingEvidence` requires **textual disagreement markers**, not merely a counterevidence-oriented query. Query objectives remain in `queriesExecuted`.
 
-Failed/disabled provider must not destroy a valid edition; orchestrator emits degraded / discovery_only packets.
+## Cache / idempotency freshness
 
-## Diagnostics
+- Live cache hit only when entry is non-invalidated and within freshness window.
+- Material change / explicit invalidation / expiry **bypass** completed-job idempotent replay (`idempotency_bypass_stale_cache`).
+- Soft invalidation preserves historical snapshots.
 
-Orchestrator returns funnel fields: `researchQueriesExecuted`, `documentsRetrieved`, `searchUsage`, `cacheHitRates.research`, `stageLatencyMs.research`, `evidenceSufficiency`.
+## HTTP hardening
+
+Research `fetchJson`: `assertSafeOutboundUrl`, manual redirects with cap, max response bytes (security policy default 2MB), bounded retries (`hardMaxAttempts`).
+
+**Coordinate with Agent 1:** shared `guardedFetch` extraction remains **Agent 5 tip-integration** once Agent 1’s feed helper lands; research currently mirrors the same SSRF/redirect/size controls.
 
 ## Status
 
-**Implemented (Agent 2)** — providers (fixture + Tavily/Exa adapters with mocks), planner, bounded orchestrator, packet builder, cache/invalidation, search budget gates. Live paid validation: founder only.
+**Implemented (Agent 2, PR #18 follow-up)** — budget reservation, durable shared ledger, conservative sufficiency, conflict markers, cache freshness, disabled provider, HTTP hardening, regression tests.
+
+### Remaining for Agent 5 tip integration
+
+- Wire `CostLedgerStore` → Drizzle `cost_stage_ledger` (and packet/job/cache tables) in worker
+- `pipeline.ts` research stage hook + DevPanel metrics population
+- Shared `guardedFetch` with Agent 1 discovery fetch
+- Live Tavily/Exa founder validation (blocked for agents)

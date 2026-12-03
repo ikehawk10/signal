@@ -1,8 +1,13 @@
 # Evaluation results — Phase 4 tip (fixture / heuristic)
 
-Generated: 2026-12-03T15:50:06.698Z
+Generated: 2026-12-03T16:24:25.817Z
 
 Phase 4 regression structural checks run via unit harness (`phase4-regression.test.ts`). Live retrieval / commercial validation: **Blocked** for agents.
+
+### Agent 2 research (unit)
+
+- `packages/llm/src/research/research.test.ts` — fixture + mocked Tavily/Exa; atomic budget reserve; shared ledger concurrency; cache/idempotency freshness; disabled-provider (no fixture fallback); conservative sufficiency; conflict markers; HTTP SSRF/size gates.
+- Live paid search: **Blocked**.
 
 ## Overall (fixture / heuristic — deterministic)
 

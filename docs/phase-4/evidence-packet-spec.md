@@ -32,11 +32,12 @@ Schema: `EvidencePacketSchema` in `packages/domain/src/phase4/evidence-packet.ts
 - Maps search results → documents + excerpts (source id + `location` when available)
 - Classifies primary vs secondary (gov hosts / fixture metadata)
 - Flags syndicate fingerprints (not independent corroboration)
-- Separates supporting vs conflicting vs historical spans by query objective
-- Sets `sufficiency` + `coverageLabel` (`fixture` for CI corpus)
+- **Conflict requires textual disagreement markers** — counterevidence query intent alone is not enough (objectives still recorded in `queriesExecuted`)
+- Conservative sufficiency: retrieval alone never yields `sufficient` / `fully_researched` (coverage ≠ verification)
+- `fixture` coverage label for explicit CI corpus only
 - Never invents evidence; empty path uses `emptyEvidencePacket()` semantics
 
-Persistence: `EvidencePacketStore` (memory for tests; DB `evidence_packets` ready).
+Persistence: `EvidencePacketStore` (memory for tests; DB `evidence_packets` ready — Agent 5 tip wires Drizzle).
 
 ## Owner notes
 
