@@ -1,7 +1,9 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "@signal/db";
 import {
+  HorizonEntrySchema,
   PreferencesSchema,
+  type HorizonEntry,
   type Preferences,
   type PipelineMetrics,
   type StoryAnalysis,
@@ -227,6 +229,56 @@ export async function getForecasts(limit = 20) {
     .from(schema.forecasts)
     .orderBy(desc(schema.forecasts.createdAt))
     .limit(limit);
+}
+
+export async function getHorizonTrends(limit = 8) {
+  const user = await getOwner();
+  if (!user) return [] as Array<{
+    id: string;
+    stableKey: string;
+    title: string;
+    status: string;
+    entry: HorizonEntry | null;
+    lastSeenAt: Date;
+    firstSeenAt: Date;
+  }>;
+  const db = await getDb();
+  const rows = await db
+    .select()
+    .from(schema.horizonTrends)
+    .where(eq(schema.horizonTrends.userId, user.id))
+    .orderBy(desc(schema.horizonTrends.lastSeenAt))
+    .limit(limit);
+  return rows.map((r) => {
+    const parsed = HorizonEntrySchema.safeParse(r.entryJson);
+    return {
+      id: r.id,
+      stableKey: r.stableKey,
+      title: r.title,
+      status: r.status,
+      entry: parsed.success ? parsed.data : null,
+      lastSeenAt: r.lastSeenAt,
+      firstSeenAt: r.firstSeenAt,
+    };
+  });
+}
+
+export async function getHorizonTrendEvents(limit = 24) {
+  const trends = await getHorizonTrends(12);
+  if (!trends.length) return [];
+  const db = await getDb();
+  const trendIds = trends.map((t) => t.id);
+  const events = await db
+    .select()
+    .from(schema.horizonTrendEvents)
+    .where(inArray(schema.horizonTrendEvents.trendId, trendIds))
+    .orderBy(desc(schema.horizonTrendEvents.createdAt))
+    .limit(limit);
+  const titleById = new Map(trends.map((t) => [t.id, t.title]));
+  return events.map((e) => ({
+    ...e,
+    trendTitle: titleById.get(e.trendId) ?? "Trend",
+  }));
 }
 
 export async function getPipelineMetrics(): Promise<PipelineMetrics | null> {

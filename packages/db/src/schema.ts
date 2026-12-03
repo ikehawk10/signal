@@ -268,6 +268,48 @@ export const forecasts = pgTable("forecasts", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   revisitedAt: timestamp("revisited_at", { withTimezone: true }),
   revisitNote: text("revisit_note"),
+  /** Optional durable Horizon trend key (Phase 3). */
+  trendKey: text("trend_key").notNull().default(""),
+  metaJson: jsonb("meta_json").notNull().default({}),
+});
+
+/**
+ * Durable Horizon trends — theme-level identities across editions.
+ * Optional narrativeId coordinates with Agent 4 Following narratives.
+ */
+export const horizonTrends = pgTable(
+  "horizon_trends",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    stableKey: text("stable_key").notNull(),
+    title: text("title").notNull(),
+    topicsJson: jsonb("topics_json").notNull().default([]),
+    status: text("status").notNull().default("emerging"),
+    entryJson: jsonb("entry_json").notNull().default({}),
+    narrativeId: uuid("narrative_id").references(() => narratives.id),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [uniqueIndex("horizon_trends_user_stable_uidx").on(t.userId, t.stableKey)],
+);
+
+export const horizonTrendEvents = pgTable("horizon_trend_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  trendId: uuid("trend_id")
+    .notNull()
+    .references(() => horizonTrends.id),
+  editionId: uuid("edition_id").references(() => editions.id),
+  kind: text("kind").notNull(),
+  summary: text("summary").notNull(),
+  evidenceJson: jsonb("evidence_json").notNull().default([]),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export type User = typeof users.$inferSelect;

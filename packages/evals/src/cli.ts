@@ -23,6 +23,7 @@ async function main() {
   const golden = await loadCases(path.join(here, "../cases/golden.json"));
   const hard = await loadCases(path.join(here, "../cases/hard.json"));
   const phase3 = await loadCases(path.join(here, "../cases/phase3.json"));
+  const horizon = await loadCases(path.join(here, "../cases/horizon.json"));
 
   // Deterministic fixture/heuristic suite always runs under heuristic provider.
   const prevProvider = process.env.SIGNAL_LLM_PROVIDER;
@@ -31,6 +32,7 @@ async function main() {
     await runSuite("golden-fixture", golden),
     await runSuite("hard-adversarial", hard),
     await runSuite("phase3-quality", phase3),
+    await runSuite("horizon-intelligence", horizon),
   ];
   if (prevProvider === undefined) delete process.env.SIGNAL_LLM_PROVIDER;
   else process.env.SIGNAL_LLM_PROVIDER = prevProvider;
@@ -38,13 +40,13 @@ async function main() {
   let liveSuite: Awaited<ReturnType<typeof runSuite>> | null = null;
   if (process.env.OPENAI_API_KEY && process.env.SIGNAL_EVAL_LIVE === "true") {
     process.env.SIGNAL_LLM_PROVIDER = "openai";
-    liveSuite = await runSuite("live-openai", [...golden, ...hard, ...phase3]);
+    liveSuite = await runSuite("live-openai", [...golden, ...hard, ...phase3, ...horizon]);
   }
 
   let ollamaSuite: Awaited<ReturnType<typeof runSuite>> | null = null;
   if (process.env.SIGNAL_EVAL_OLLAMA === "true") {
     process.env.SIGNAL_LLM_PROVIDER = "ollama";
-    ollamaSuite = await runSuite("live-ollama", [...golden, ...hard, ...phase3]);
+    ollamaSuite = await runSuite("live-ollama", [...golden, ...hard, ...phase3, ...horizon]);
   }
 
   const reportDir = path.resolve(here, "../../../docs");
@@ -94,13 +96,14 @@ async function main() {
     "- **Fixture suite:** always runs in CI with heuristic analyzer (no paid/local model calls).",
     "- **Hard/adversarial set:** syndicate vs corroboration, contradictions, injection, unknown lean, forecast separation, discovery.",
     "- **Phase 3 quality set:** grounding/trust notes, horizon distinctness, depth/non-truncation, epistemic injection, discovery.",
+    "- **Horizon set:** trend vs isolated event, attribution honesty, Briefing redundancy exclusions.",
     "- **Live OpenAI suite:** optional; never fabricated.",
     "- **Live Ollama suite:** optional founder-side (`pnpm eval:ollama`); agents must not claim founder MacBook access or invent pass rates.",
     "- Deterministic, mocked-provider, and real-model results are kept separate.",
     "",
     "## Thresholds",
     "",
-    "- CI gate: fixture + hard + phase3 suites must be 100% pass under heuristic path.",
+    "- CI gate: fixture + hard + phase3 + horizon suites must be 100% pass under heuristic path.",
     "- Live Ollama/OpenAI: informational until founder calibrates with human rubric (docs/PHASE_2_1.md / docs/PHASE_3.md).",
     "",
   ];

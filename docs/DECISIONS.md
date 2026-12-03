@@ -159,9 +159,10 @@ Format inspired by lightweight ADRs without the ceremony.
 | D10 | 2026-12-02 | Story chat grounded + voice-ready schema; **no realtime voice** | Phase 2 lead |
 | D13 | 2026-12-02 | **Consumer vs DevPanel split** — raw RSS/HTTP/provider diagnostics never in edition banner; calm paraphrases only | Phase 3 Agent 5 |
 | D14 | 2026-12-02 | **Citation ≠ correctness** — `EvidenceIntegrity.trustNotes` required; grounding proves allowlisted provenance only | Phase 3 Agent 5 |
-| D15 | 2026-12-02 | **Empty RSS = health failure** — never fabricate articles to fill broken feeds (Reuters 404 verified) | Phase 3 Agent 5 (+ Agent 1 owns URL fix) |
+| D15 | 2026-12-02 | **Empty RSS = health failure** — never fabricate articles to fill broken feeds (Reuters disabled, not silently swapped) | Phase 3 Agent 5 (+ Agent 1) |
 | D16 | 2026-12-02 | **Eval layers separated** — fixture/heuristic CI gate; live Ollama founder-only; agents must not claim MacBook Ollama | Phase 3 Agent 5 |
 | D17 | 2026-12-02 | **AI reasoning depth (Agent 2):** truncation hygiene; story-specific why/implications; semantic quoteSpan⊆snippet + narrative overlap checks; adaptive single-pass depth; founder Ollama budget baselines; compare harness; live Ollama unverified in agents | Phase 3 Agent 2 |
+| D18 | 2026-12-02 | **Horizon ≠ Briefing** — eligibility-gated trends (not recycled headlines); durable `horizon_trends`; attributed forecasts + lifecycle; 3–5 entry UX. See `docs/PHASE_3_HORIZON.md` | Phase 3 Agent 3 |
 
 ### D13 — Consumer diagnostics boundary
 
@@ -184,7 +185,7 @@ Format inspired by lightweight ADRs without the ceremony.
 | | |
 | --- | --- |
 | **Context** | Reuters agency feed 404s; `fetchRssFeed` returns empty without throwing. |
-| **Decision** | Ingest marks zero-article responses as `ok: false`; Agent 1 owns replacement URL; no fabricated fill. |
+| **Decision** | Disable `reuters-world` with explicit reason; keep name (no silent publisher swap). Empty RSS ⇒ health fail; no fabricated fill. |
 | **Status** | Accepted (Phase 3) |
 
 ### D16 — Live Ollama claims
@@ -204,6 +205,14 @@ Format inspired by lightweight ADRs without the ceremony.
 | **Ownership** | `packages/llm/**` (Agent 2). Domain schemas/evidence/trust remain Agent 5 — call, don’t fork. |
 | **Status** | Accepted for Phase 3 PR |
 | **Live verification** | **Unverified** on founder Ollama — agent environments cannot reach localhost:11434 |
+
+### D18 — Horizon distinctness (Phase 3 Agent 3)
+
+| | |
+| --- | --- |
+| **Context** | Horizon risked recycling Briefing headlines. |
+| **Decision** | Eligibility-gated trends; durable horizon trends; attributed forecasts + lifecycle; distinct UX. |
+| **Status** | Accepted (Phase 3) |
 
 ---
 

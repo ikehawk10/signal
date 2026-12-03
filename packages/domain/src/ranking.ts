@@ -148,7 +148,7 @@ export function explainInclusion(
     opts.experience === "discovery"
       ? `Included in Discovery to expand worldview beyond top interests (worldview ${((byKey.worldview_expansion?.score ?? 0) * 100) | 0}/100 ordinal). Top signals: ${topBrief}.${pubNote}`
       : opts.experience === "horizon"
-        ? `Included in Horizon for longer-horizon consequence (global ${(byKey.global_consequence?.score ?? 0).toFixed(2)} ordinal). Top signals: ${topBrief}.${pubNote}`
+        ? `Included in Horizon for structural / forecast fit (global ${(byKey.global_consequence?.score ?? 0).toFixed(2)} ordinal) — not a recycled Briefing headline. Top signals: ${topBrief}.${pubNote}`
         : opts.experience === "following"
           ? `Attached to a followed narrative because title/topic tokens matched tracked continuity. Top signals: ${topBrief}.${pubNote}`
           : consequential
