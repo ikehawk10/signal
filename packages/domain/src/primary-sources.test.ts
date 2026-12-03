@@ -4,14 +4,17 @@ import {
   createPrimaryConnectorAdapter,
   discoverAllPrimary,
   discoverPrimary,
+  analyzePrimaryCandidateRelevance,
   filterPrimaryCandidatesForEvent,
   interpretPrimaryDocument,
+  isPrimaryCandidateRelevantForEvent,
   isPrimaryLiveEnabled,
   parseFeedItems,
   PRIMARY_CONNECTOR_CATALOG,
   primaryConnectorsForTopics,
   scorePrimaryCandidateForEvent,
 } from "./primary-sources.js";
+import { DiscoveryCandidateSchema } from "./phase4/discovery.js";
 
 describe("primary-source connectors", () => {
   it("catalog prioritizes a small solid set", () => {
@@ -184,13 +187,78 @@ describe("primary-source connectors", () => {
     expect(unrelated.warnings.some((w) => /PRIMARY_RELEVANCE/i.test(w))).toBe(
       true,
     );
+    const relatedScore = analyzePrimaryCandidateRelevance(fed, {
+      title: "Federal Reserve holds rates after FOMC meeting",
+      summary: "The Fed kept the federal funds target range unchanged.",
+      entities: ["Federal Reserve", "FOMC"],
+    });
+    const unrelatedScore = analyzePrimaryCandidateRelevance(fed, {
+      title: "Eurozone factory PMI rises on export rebound",
+      summary: "Manufacturing output improved across the currency bloc.",
+    });
+    expect(relatedScore.contentOverlap).toBeGreaterThan(
+      unrelatedScore.contentOverlap,
+    );
+    expect(relatedScore.score).toBeGreaterThan(unrelatedScore.score);
     expect(scorePrimaryCandidateForEvent(fed, {
       title: "Federal Reserve holds rates after FOMC meeting",
-      entities: ["FOMC"],
-    })).toBeGreaterThan(
-      scorePrimaryCandidateForEvent(fed, {
-        title: "Eurozone factory PMI rises on export rebound",
-      }),
+      summary: "The Fed kept the federal funds target range unchanged.",
+    })).toBeGreaterThan(0);
+  });
+
+  it("does not accept a different Fed decision that only shares FOMC/institution terms", () => {
+    const otherDecision = DiscoveryCandidateSchema.parse({
+      externalId: "fed-other-decision",
+      url: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240320a.htm",
+      title: "FOMC announces balance-sheet runoff pace adjustment",
+      snippet:
+        "The Federal Open Market Committee will slow Treasury runoff and revise reinvestment caps.",
+      publisher: "Federal Reserve",
+      sourceId: "primary:federal_reserve",
+      retrievedAt: new Date().toISOString(),
+      language: "en",
+      coverageMode: "excerpt",
+      topics: ["economics"],
+      isFixture: true,
+      provenance: {
+        adapter: "primary_connector",
+        rawRef: "https://www.federalreserve.gov/feeds/press_all.xml",
+      },
+    });
+
+    // Event is about holding the funds rate — not QT/runoff.
+    const event = {
+      title: "Federal Reserve holds rates after FOMC meeting",
+      summary: "Officials maintained the target range for the federal funds rate.",
+      entities: ["FOMC", "Federal Reserve"],
+      topics: ["economics"],
+    };
+
+    const breakdown = analyzePrimaryCandidateRelevance(otherDecision, event);
+    expect(breakdown.institutionOverlap).toBeGreaterThan(0);
+    expect(breakdown.contentOverlap).toBeLessThan(2);
+    expect(isPrimaryCandidateRelevantForEvent(otherDecision, event)).toBe(
+      false,
     );
+
+    const institutionOnly = DiscoveryCandidateSchema.parse({
+      ...otherDecision,
+      externalId: "fed-institution-only",
+      title: "FOMC statement",
+      snippet: "Federal Reserve press release from the Committee.",
+    });
+    expect(
+      isPrimaryCandidateRelevantForEvent(institutionOnly, {
+        title: "FOMC officials meet in Washington",
+        entities: ["FOMC"],
+        topics: ["economics"],
+      }),
+    ).toBe(false);
+
+    const { accepted } = filterPrimaryCandidatesForEvent(
+      [otherDecision, institutionOnly],
+      event,
+    );
+    expect(accepted).toEqual([]);
   });
 });

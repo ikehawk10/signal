@@ -62,6 +62,20 @@ describe("live / fixture isolation regressions", () => {
     expect(warnings.some((w) => /PRIMARY_RELEVANCE/i.test(w))).toBe(true);
   });
 
+  it("shared institution tokens alone never clear primary relevance", async () => {
+    const fed = (
+      await discoverPrimary("federal_reserve", { mode: "fixture" })
+    ).candidates[0]!;
+    // Same institution, different subject — only FOMC/Fed overlap.
+    const { accepted } = filterPrimaryCandidatesForEvent([fed], {
+      title: "FOMC signals separate discussion on digital dollar research",
+      summary: "Governors reviewed exploratory CBDC workstreams.",
+      entities: ["FOMC", "Federal Reserve"],
+      topics: ["economics"],
+    });
+    expect(accepted).toHaveLength(0);
+  });
+
   it("reader partition hides registry/ingest ops noise", () => {
     const { consumer } = partitionWarnings([
       "Registry sync: inserted=3 updated=0 safetyDisabled=1 newlyEnabled=0",

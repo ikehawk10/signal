@@ -289,14 +289,68 @@ export type PrimaryEventRelevanceInput = {
 };
 
 /**
+ * Institution / publisher boilerplate. Sharing only these tokens (e.g. both
+ * mention FOMC) must never clear the relevance gate — a Fed release about a
+ * different decision is still the wrong evidence.
+ */
+const INSTITUTION_TOKENS = new Set([
+  "fomc",
+  "federal",
+  "reserve",
+  "fed",
+  "edgar",
+  "sec",
+  "arxiv",
+  "congress",
+  "senate",
+  "house",
+  "committee",
+  "open",
+  "market",
+  "government",
+  "official",
+  "press",
+  "release",
+  "statement",
+  "fixture",
+]);
+
+const INSTITUTION_ENTITY_RE =
+  /\b(federal reserve|fomc|u\.?s\.? securities and exchange|sec|arxiv|congress\.?gov|congress|senate|house of representatives)\b/i;
+
+function isInstitutionToken(token: string): boolean {
+  return INSTITUTION_TOKENS.has(token);
+}
+
+function isInstitutionEntity(entity: string): boolean {
+  const e = entity.trim();
+  if (!e) return true;
+  if (INSTITUTION_ENTITY_RE.test(e)) return true;
+  const tokens = tokenizeForRelevance(e);
+  return tokens.size > 0 && [...tokens].every(isInstitutionToken);
+}
+
+export type PrimaryRelevanceBreakdown = {
+  /** Overlapping non-institution tokens (decision/subject matter). */
+  contentOverlap: number;
+  /** Overlapping institution/publisher tokens (never sufficient alone). */
+  institutionOverlap: number;
+  /** Non-institution entity string hits inside the candidate. */
+  specificEntityHits: number;
+  /** Ranking aid = contentOverlap + specificEntityHits (institutions excluded). */
+  score: number;
+};
+
+/**
  * Require event-specific relevance before attaching primary docs.
  * Topic routing alone is not enough — a Fed release must not attach to an
  * unrelated economics story just because both share a domain tag.
+ * Shared institution names (FOMC, Fed, SEC, …) never clear the bar alone.
  */
-export function scorePrimaryCandidateForEvent(
+export function analyzePrimaryCandidateRelevance(
   candidate: DiscoveryCandidate,
   event: PrimaryEventRelevanceInput,
-): number {
+): PrimaryRelevanceBreakdown {
   const eventBlob = [
     event.title,
     event.summary ?? "",
@@ -307,57 +361,81 @@ export function scorePrimaryCandidateForEvent(
   const candTokens = tokenizeForRelevance(
     `${candidate.title} ${candidate.snippet ?? ""} ${candidate.publisher ?? ""}`,
   );
-  if (!eventTokens.size || !candTokens.size) return 0;
+  if (!eventTokens.size || !candTokens.size) {
+    return {
+      contentOverlap: 0,
+      institutionOverlap: 0,
+      specificEntityHits: 0,
+      score: 0,
+    };
+  }
 
-  let overlap = 0;
+  let contentOverlap = 0;
+  let institutionOverlap = 0;
   for (const t of candTokens) {
-    if (eventTokens.has(t)) overlap += 1;
+    if (!eventTokens.has(t)) continue;
+    if (isInstitutionToken(t)) institutionOverlap += 1;
+    else contentOverlap += 1;
   }
 
-  // Strong institutional anchors when both sides mention them.
-  const anchors = [
-    "fomc",
-    "federal",
-    "reserve",
-    "fed",
-    "edgar",
-    "sec",
-    "arxiv",
-    "congress",
-    "senate",
-    "house",
-  ];
-  let anchorHits = 0;
-  for (const a of anchors) {
-    if (eventTokens.has(a) && candTokens.has(a)) anchorHits += 1;
-  }
-
-  const entityHits = (event.entities ?? []).reduce((n, ent) => {
-    const e = ent.trim().toLowerCase();
-    if (e.length < 3) return n;
-    const hay = `${candidate.title} ${candidate.snippet ?? ""}`.toLowerCase();
-    return hay.includes(e) ? n + 1 : n;
+  const hay = `${candidate.title} ${candidate.snippet ?? ""}`.toLowerCase();
+  const specificEntityHits = (event.entities ?? []).reduce((n, ent) => {
+    const e = ent.trim();
+    if (e.length < 3 || isInstitutionEntity(e)) return n;
+    return hay.includes(e.toLowerCase()) ? n + 1 : n;
   }, 0);
 
-  return overlap + anchorHits * 2 + entityHits * 2;
+  return {
+    contentOverlap,
+    institutionOverlap,
+    specificEntityHits,
+    score: contentOverlap + specificEntityHits,
+  };
+}
+
+/** Ranking score — institutions do not inflate relevance. */
+export function scorePrimaryCandidateForEvent(
+  candidate: DiscoveryCandidate,
+  event: PrimaryEventRelevanceInput,
+): number {
+  return analyzePrimaryCandidateRelevance(candidate, event).score;
+}
+
+/**
+ * Accept only with enough non-institution content overlap (default ≥2),
+ * or one content token plus a specific non-institution entity hit.
+ */
+export function isPrimaryCandidateRelevantForEvent(
+  candidate: DiscoveryCandidate,
+  event: PrimaryEventRelevanceInput,
+  opts?: { minContentOverlap?: number },
+): boolean {
+  const minContent = opts?.minContentOverlap ?? 2;
+  const b = analyzePrimaryCandidateRelevance(candidate, event);
+  if (b.contentOverlap >= minContent) return true;
+  if (b.contentOverlap >= 1 && b.specificEntityHits >= 1) return true;
+  return false;
 }
 
 export function filterPrimaryCandidatesForEvent(
   candidates: DiscoveryCandidate[],
   event: PrimaryEventRelevanceInput,
-  opts?: { minScore?: number },
+  opts?: { minScore?: number; minContentOverlap?: number },
 ): {
   accepted: DiscoveryCandidate[];
   rejected: DiscoveryCandidate[];
   warnings: string[];
 } {
-  const minScore = opts?.minScore ?? 2;
+  // minScore retained as alias for minContentOverlap for backward-compatible callers.
+  const minContentOverlap = opts?.minContentOverlap ?? opts?.minScore ?? 2;
   const accepted: DiscoveryCandidate[] = [];
   const rejected: DiscoveryCandidate[] = [];
   for (const c of candidates) {
-    const score = scorePrimaryCandidateForEvent(c, event);
-    if (score >= minScore) accepted.push(c);
-    else rejected.push(c);
+    if (isPrimaryCandidateRelevantForEvent(c, event, { minContentOverlap })) {
+      accepted.push(c);
+    } else {
+      rejected.push(c);
+    }
   }
   const warnings: string[] = [];
   if (candidates.length && !accepted.length) {
