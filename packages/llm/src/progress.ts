@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { signalDataDir } from "./paths.js";
 
 export interface PipelineProgress {
   status: "idle" | "running" | "ok" | "failed";
@@ -19,8 +20,7 @@ export interface PipelineProgress {
 
 function progressPath(): string {
   if (process.env.SIGNAL_PROGRESS_PATH) return process.env.SIGNAL_PROGRESS_PATH;
-  const root = process.env.SIGNAL_DATA_DIR ?? path.join(process.cwd(), ".data", "signal");
-  return path.join(root, "pipeline-progress.json");
+  return path.join(signalDataDir(), "pipeline-progress.json");
 }
 
 export function writeProgress(partial: Partial<PipelineProgress> & { phase: string; message: string }): void {

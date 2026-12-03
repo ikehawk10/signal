@@ -20,7 +20,14 @@ export interface LlmRuntimeConfig {
 export function resolveProvider(): LlmProviderId {
   const raw = (process.env.SIGNAL_LLM_PROVIDER ?? "").trim().toLowerCase();
   if (raw === "ollama" || raw === "openai" || raw === "heuristic") return raw;
-  // Back-compat: OpenAI key without explicit provider → openai (paid path still needs key).
+  if (raw) {
+    // Unknown/typo values must not quietly enable paid OpenAI.
+    console.warn(
+      `[signal-llm] Unknown SIGNAL_LLM_PROVIDER="${raw}" — using heuristic. Valid: ollama|openai|heuristic.`,
+    );
+    return "heuristic";
+  }
+  // Back-compat only when unset: OpenAI key → openai.
   if (process.env.OPENAI_API_KEY) return "openai";
   return "heuristic";
 }

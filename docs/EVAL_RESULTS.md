@@ -1,6 +1,6 @@
 # Evaluation results — Phase 2.1
 
-Generated: 2026-12-03T02:45:18.319Z
+Generated: 2026-12-03T02:53:57.374Z
 
 ## Overall (fixture / heuristic — deterministic)
 

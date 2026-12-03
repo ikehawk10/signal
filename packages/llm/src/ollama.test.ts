@@ -49,8 +49,16 @@ describe("ollama provider contract (mocked)", () => {
     expect(getLlmConfig().openaiAuthorized).toBe(false);
   });
 
+  it("typo provider does not enable OpenAI spend", () => {
+    process.env.SIGNAL_LLM_PROVIDER = "ollmaa";
+    process.env.OPENAI_API_KEY = "sk-test";
+    expect(getLlmConfig().provider).toBe("heuristic");
+    expect(getLlmConfig().openaiAuthorized).toBe(false);
+  });
+
   it("checkOllamaHealth parses tags", async () => {
     process.env.SIGNAL_LLM_PROVIDER = "ollama";
+    process.env.OLLAMA_MODEL = "qwen3:4b";
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -62,6 +70,22 @@ describe("ollama provider contract (mocked)", () => {
     const health = await checkOllamaHealth(getLlmConfig());
     expect(health.ok).toBe(true);
     expect(health.modelAvailable).toBe(true);
+  });
+
+  it("checkOllamaHealth rejects sibling tags", async () => {
+    process.env.SIGNAL_LLM_PROVIDER = "ollama";
+    process.env.OLLAMA_MODEL = "qwen3:4b";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(JSON.stringify({ models: [{ name: "qwen3:8b" }] }), {
+          status: 200,
+        }),
+      ),
+    );
+    const health = await checkOllamaHealth(getLlmConfig());
+    expect(health.ok).toBe(true);
+    expect(health.modelAvailable).toBe(false);
   });
 
   it("completeJson uses Ollama native chat + caches", async () => {

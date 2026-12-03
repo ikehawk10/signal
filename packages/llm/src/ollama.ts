@@ -63,12 +63,16 @@ export async function checkOllamaHealth(
     const models = (data.models ?? [])
       .map((m) => m.name || m.model || "")
       .filter(Boolean);
-    const modelAvailable = models.some(
-      (m) =>
-        m === cfg.ollamaModel ||
-        m.startsWith(`${cfg.ollamaModel}:`) ||
-        m.split(":")[0] === cfg.ollamaModel.split(":")[0],
-    );
+    // Exact tag match only (qwen3:8b must not satisfy qwen3:4b).
+    // Also accept "name:latest" when requested model has no tag and equals base name.
+    const requested = cfg.ollamaModel;
+    const modelAvailable = models.some((m) => {
+      if (m === requested) return true;
+      if (!requested.includes(":") && (m === `${requested}:latest` || m.startsWith(`${requested}:`))) {
+        return true;
+      }
+      return false;
+    });
     return {
       ok: true,
       baseUrl: cfg.ollamaBaseUrl,

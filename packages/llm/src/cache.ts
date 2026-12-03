@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { contentHash } from "@signal/domain";
 import { getLlmConfig } from "./config.js";
+import { signalDataDir } from "./paths.js";
 
 export interface PersistentCacheEntry {
   content: string;
@@ -14,8 +15,7 @@ export interface PersistentCacheEntry {
 
 function cacheDir(): string {
   if (process.env.SIGNAL_LLM_CACHE_DIR) return process.env.SIGNAL_LLM_CACHE_DIR;
-  const root = process.env.SIGNAL_DATA_DIR ?? path.join(process.cwd(), ".data", "signal");
-  return path.join(root, "llm-cache");
+  return path.join(signalDataDir(), "llm-cache");
 }
 
 export function buildCacheFingerprint(parts: {

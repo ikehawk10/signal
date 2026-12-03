@@ -365,6 +365,12 @@ async function rebuildClusters(
   return { clusterIds, articleCount: articles.length };
 }
 
+type EditionTargets = {
+  briefing: Array<{ id: string; relevance?: number }>;
+  horizon: Array<{ id: string; relevance?: number }>;
+  discovery: Array<{ id: string; relevance?: number }>;
+};
+
 async function analyzeClusters(
   db: Awaited<ReturnType<typeof getDb>>,
   clusterIds: string[],
@@ -384,8 +390,6 @@ async function analyzeClusters(
     globalImportance: c.globalImportance,
     discoveryScore: c.discoveryScore,
   }));
-  const briefingIds = selectBriefing(rankable, prefs).map((b) => b.id);
-  const discoveryIds = selectDiscovery(rankable, prefs, 2).map((d) => d.id);
   const horizonIds = [...rankable]
     .sort((a, b) => b.globalImportance - a.globalImportance)
     .slice(0, 6)
@@ -398,11 +402,26 @@ async function analyzeClusters(
     })),
     { briefingLength: prefs.briefingLength },
   );
+  const editionTargets: EditionTargets = {
+    briefing: selectBriefing(rankable, prefs).map((b) => ({
+      id: b.id,
+      relevance: b.relevance,
+    })),
+    horizon: horizonIds.map((id) => ({
+      id,
+      relevance: rankable.find((r) => r.id === id)?.globalImportance ?? 0,
+    })),
+    discovery: selectDiscovery(rankable, prefs, 2).map((d) => ({
+      id: d.id,
+      relevance: d.discoveryScore ?? 0,
+    })),
+  };
+  // Freeze pre-analysis selection so buildEdition cannot re-rank into unanalyzed stories.
   const toAnalyze = [
     ...new Set([
-      ...briefingIds,
-      ...horizonIds,
-      ...discoveryIds,
+      ...editionTargets.briefing.map((b) => b.id),
+      ...editionTargets.horizon.map((h) => h.id),
+      ...editionTargets.discovery.map((d) => d.id),
       ...importanceShortlist,
     ]),
   ];
@@ -477,7 +496,11 @@ async function analyzeClusters(
       });
     }
   }
-  return { modelInfos: [...modelInfos], analyzedCount: toAnalyze.length };
+  return {
+    modelInfos: [...modelInfos],
+    analyzedCount: toAnalyze.length,
+    editionTargets,
+  };
 }
 
 async function buildEdition(
@@ -489,6 +512,7 @@ async function buildEdition(
   isFixture: boolean,
   liveInserted: number,
   metrics: Record<string, unknown>,
+  editionTargets: EditionTargets,
 ) {
   const clusters = await db.select().from(schema.storyClusters);
   const analyses = await db.select().from(schema.storyAnalyses);
@@ -522,11 +546,21 @@ async function buildEdition(
     ),
   }));
 
-  const briefing = selectBriefing(rankable, prefs);
-  const discovery = selectDiscovery(rankable, prefs, 2);
-  const horizon = [...rankable]
-    .sort((a, b) => b.globalImportance - a.globalImportance)
-    .slice(0, 6);
+  // Use frozen pre-analysis targets — do not re-select with summaries (would
+  // pull in clusters that were never analyzed).
+  const missingAnalysis = [
+    ...editionTargets.briefing,
+    ...editionTargets.horizon,
+    ...editionTargets.discovery,
+  ].filter((item) => !analysisByCluster.has(item.id));
+  if (missingAnalysis.length) {
+    warnings.push(
+      `Edition targets missing analysis (skipped): ${missingAnalysis
+        .map((m) => m.id)
+        .slice(0, 8)
+        .join(", ")}`,
+    );
+  }
 
   const editionDate = todayInTz(prefs.timezone);
   const existing = await db
@@ -595,18 +629,9 @@ async function buildEdition(
     }
   };
 
-  await insertItems(
-    "briefing",
-    briefing.map((b) => ({ id: b.id, relevance: b.relevance })),
-  );
-  await insertItems(
-    "horizon",
-    horizon.map((h) => ({ id: h.id, relevance: h.globalImportance })),
-  );
-  await insertItems(
-    "discovery",
-    discovery.map((d) => ({ id: d.id, relevance: d.discoveryScore ?? 0 })),
-  );
+  await insertItems("briefing", editionTargets.briefing);
+  await insertItems("horizon", editionTargets.horizon);
+  await insertItems("discovery", editionTargets.discovery);
 
   const narratives = await db
     .select()
@@ -827,7 +852,7 @@ async function main() {
     });
     console.log(`Built ${clusterIds.length} clusters from ${articleCount} articles.`);
 
-    const { modelInfos, analyzedCount } = await analyzeClusters(
+    const { modelInfos, analyzedCount, editionTargets } = await analyzeClusters(
       db,
       clusterIds,
       prefs.depth,
@@ -898,6 +923,7 @@ async function main() {
       fixtureOnly || !allowLive,
       liveInserted,
       metrics,
+      editionTargets,
     );
 
     metrics.editionVersion = edition.version;
