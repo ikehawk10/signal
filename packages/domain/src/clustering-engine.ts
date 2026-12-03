@@ -7,7 +7,9 @@ import {
   classifyRelation,
   clusterArticles,
   durableEventKey,
+  durableNarrativeKey,
   isMultiSubjectArticle,
+  legacyDayScopedEventKey,
   pairSimilarityScore,
   shouldMergeArticles,
   type ClusterableArticle,
@@ -70,10 +72,11 @@ function relationKindToHint(
 function clusterHint(
   articles: ClusteringArticleInput[],
   relations: Record<string, RelationKind>,
+  excludeFromEventSynthesis: boolean,
 ): ClusterRelationHint {
+  if (excludeFromEventSynthesis) return "unrelated_multi_subject";
   const members = articles;
   if (members.some((m) => isMultiSubjectArticle(toClusterable(m)))) {
-    // Only flag the cluster if members do not share a tight entity core.
     const entitySets = members.map((m) => new Set(m.entities.map((e) => e.toLowerCase())));
     if (entitySets.length >= 2) {
       const [a, b] = entitySets;
@@ -104,6 +107,7 @@ export class HeuristicClusteringEngine implements ClusteringEngine {
 
     let syndicateMerged = 0;
     let multiSubjectSplit = 0;
+    let excludedFromSynthesis = 0;
     const edges: ClusteringEdge[] = [];
     const clusters = raw.map((c) => {
       const members = c.articleIds
@@ -112,10 +116,11 @@ export class HeuristicClusteringEngine implements ClusteringEngine {
       for (const id of c.articleIds) {
         if (c.relations[id] === "syndicate") syndicateMerged += 1;
       }
-      const hint = clusterHint(members, c.relations);
+      const exclude = Boolean(c.excludeFromEventSynthesis);
+      if (exclude) excludedFromSynthesis += 1;
+      const hint = clusterHint(members, c.relations, exclude);
       if (hint === "unrelated_multi_subject") multiSubjectSplit += 1;
 
-      // Pairwise edges for explainability
       for (let i = 0; i < c.articleIds.length; i++) {
         for (let j = i + 1; j < c.articleIds.length; j++) {
           const left = mapped.find((m) => m.id === c.articleIds[i]!);
@@ -139,16 +144,25 @@ export class HeuristicClusteringEngine implements ClusteringEngine {
         }
       }
 
-      const durable =
-        c.stableKey ||
-        durableEventKey(c.canonicalTitle, c.entities, mapped.find((m) => m.id === c.representativeId));
+      const rep = mapped.find((m) => m.id === c.representativeId);
+      const narrative =
+        c.durableNarrativeKey ||
+        durableNarrativeKey(c.canonicalTitle, c.entities, rep);
+      const event =
+        c.durableEventKey || durableEventKey(c.canonicalTitle, c.entities, rep);
+      const legacy =
+        c.legacyDayScopedKey ||
+        legacyDayScopedEventKey(c.canonicalTitle, c.entities, rep);
 
       return {
-        clusterKey: c.stableKey || durable,
-        durableEventKey: durable,
+        clusterKey: narrative,
+        durableNarrativeKey: narrative,
+        durableEventKey: event,
+        legacyDayScopedKey: legacy,
         articleIds: c.articleIds,
         canonicalTitle: c.canonicalTitle,
         relationHint: hint,
+        excludeFromEventSynthesis: exclude,
       };
     });
 
@@ -160,6 +174,7 @@ export class HeuristicClusteringEngine implements ClusteringEngine {
         clustersBuilt: clusters.length,
         syndicateMerged,
         multiSubjectSplit,
+        excludedFromSynthesis,
       },
     });
   }

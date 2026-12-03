@@ -183,21 +183,68 @@ export interface ClusterableArticle {
 const ROUNDUP_MARKERS =
   /\b(roundup|round-up|what to watch|markets wrap|morning brief|evening brief|top stories|also today|in other news|meanwhile)\b/i;
 
+/** Proper nouns that count toward roundup detection (exclude common headline nouns). */
+const ROUNDUP_ENTITY_NOISE = new Set([
+  "interest",
+  "rates",
+  "rate",
+  "policy",
+  "prices",
+  "price",
+  "inflation",
+  "steady",
+  "further",
+  "unchanged",
+  "cooling",
+  "officials",
+  "benchmark",
+  "consumer",
+  "central",
+  "bank",
+  "federal",
+  "reserve",
+  "letter",
+  "annual",
+  "morning",
+  "evening",
+  "market",
+  "markets",
+]);
+
 export function isMultiSubjectArticle(article: ClusterableArticle): boolean {
-  if (ROUNDUP_MARKERS.test(article.title) || ROUNDUP_MARKERS.test(article.snippet ?? "")) {
+  const hay = `${article.title} ${article.snippet ?? ""}`;
+  if (ROUNDUP_MARKERS.test(hay)) {
     return true;
   }
+  // Distinct organization/person names only — not title-case topic nouns.
   const named = [
     ...extractNamedEntities(article.title),
     ...extractNamedEntities(article.snippet ?? ""),
-  ];
-  const unique = [...new Set(named)];
-  // Many distinct proper nouns with weak shared event verbs → multi-subject.
-  if (unique.length >= 4) {
-    const hay = `${article.title} ${article.snippet ?? ""}`.toLowerCase();
-    const eventish = /\b(announc|agre|pass(ed)?|vot|strike|attack|cut rates|holds rates|earnings|merger)\b/.test(
-      hay,
+  ]
+    .map((e) => e.toLowerCase())
+    .filter((e) => !ROUNDUP_ENTITY_NOISE.has(e) && e !== "federal_reserve");
+  // Keep canonical orgs that are real multi-subject anchors.
+  const orgish = [
+    ...extractNamedEntities(article.title),
+    ...extractNamedEntities(article.snippet ?? ""),
+  ]
+    .map((e) => e.toLowerCase())
+    .filter(
+      (e) =>
+        e === "federal_reserve" ||
+        e.length > 3 &&
+          !ROUNDUP_ENTITY_NOISE.has(e) &&
+          !/^(rate|rates|price|prices)$/.test(e),
     );
+  const unique = [...new Set(orgish.length ? orgish : named)];
+  // Many distinct proper nouns with list/conjunction structure → multi-subject.
+  if (unique.length >= 3 && /\b(and|,|;)\b/.test(article.title)) {
+    const eventish =
+      /\b(announc|agre|pass(ed)?|vot|strike|attack|cut(?:s|ting)?\s+rates?|holds?\s+(?:interest\s+)?rates?|keep(?:s|ing)?\s+(?:policy\s+)?rates?|earnings|merger)\b/i.test(
+        hay,
+      );
+    // Single coherent monetary/policy event with Fed + inflation tokens is NOT a roundup.
+    if (eventish && unique.length <= 3) return false;
     if (!eventish) return true;
   }
   return false;
@@ -219,8 +266,27 @@ export interface ArticleCluster {
   scores: Record<string, number>;
   relations: Record<string, RelationKind>;
   canonicalTitle: string;
+  /**
+   * Following / edition continuity key — enduring narrative identity
+   * (entity+topic, day-independent). Prefer this for cross-edition links.
+   */
   stableKey: string;
+  /** Same as stableKey (narrative). Alias for Agent 4/5 consumers. */
+  durableNarrativeKey: string;
+  /**
+   * Event/development identity within a narrative (paraphrase-stable,
+   * day-independent). Distinct developments can diverge later via
+   * developmentKey when relation is new_development.
+   */
+  durableEventKey: string;
+  /**
+   * Legacy day-scoped key — retained so migrations can alias prior
+   * Following / edition relationships without destructive rewrites.
+   */
+  legacyDayScopedKey: string;
   entities: string[];
+  /** Roundup / multi-subject clusters are not event-level synthesis candidates. */
+  excludeFromEventSynthesis?: boolean;
 }
 
 const SYNDICATE_HINTS = [
@@ -357,6 +423,19 @@ export function shouldMergeArticles(
     return false;
   }
 
+  // Opposing event verbs with shared entities → adjacent but different developments.
+  const actionA = `${candidate.title} ${candidate.snippet ?? ""}`.toLowerCase();
+  const actionB = `${representative.title} ${representative.snippet ?? ""}`.toLowerCase();
+  const holdish = /\b(hold|holds|held|unchanged|steady|pause|pauses)\b/;
+  const cutish = /\b(cut|cuts|cutting|lower|lowers|reduce|reduces|hike|hikes|raise|raises)\b/;
+  if (
+    namedOverlap >= 0.3 &&
+    ((holdish.test(actionA) && cutish.test(actionB)) ||
+      (cutish.test(actionA) && holdish.test(actionB)))
+  ) {
+    return false;
+  }
+
   // Soft threshold: strong entity+time+location+embed alignment = same event
   // even when titles diverge lexically (fixes over-fragmentation ~65/69).
   const temporalClose = hours == null || hours <= 36;
@@ -434,20 +513,156 @@ export function pairSimilarityScore(
   );
 }
 
-/** @deprecated Prefer durableEventKey — kept for callers expecting title+entity hash only. */
+/** @deprecated Prefer durableNarrativeKey — kept for callers expecting title+entity hash only. */
 export function stableClusterKey(title: string, entities: string[]): string {
-  return durableEventKey(title, entities);
+  return durableNarrativeKey(title, entities);
+}
+
+/**
+ * Enduring narrative identity — entity + coarse topic, paraphrase- and day-stable.
+ * Use for Following / cross-edition continuity (Agent 4).
+ */
+export function durableNarrativeKey(
+  title: string,
+  entities: string[],
+  article?: ClusterableArticle,
+): string {
+  const locs = article ? extractLocationHints(article) : [];
+  const named = [
+    ...entities.map((e) => canonicalizeEntity(e)),
+    ...extractNamedEntities(title),
+  ]
+    .map((e) => e.toLowerCase())
+    // Collapse Fed / Federal Reserve / federal / reserve noise into one key.
+    .map((e) =>
+      e === "federal" || e === "reserve" || e === "fed" ? "federal_reserve" : e,
+    )
+    .filter(
+      (e) =>
+        e === "federal_reserve" ||
+        e === "inflation" ||
+        (!ROUNDUP_ENTITY_NOISE.has(e) && e.length > 2),
+    );
+  // Topic families (normalized) — paraphrase-stable coarse themes only.
+  const topicFamilies = new Set<string>();
+  for (const t of tokenizeTitle(title)) {
+    if (/^rates?$|^policy$/.test(t)) topicFamilies.add("rates_policy");
+    else if (/^inflation$/.test(t)) topicFamilies.add("inflation");
+    else if (/^border|conflict$/.test(t)) topicFamilies.add("conflict");
+    else if (/^climate$/.test(t)) topicFamilies.add("climate");
+    else if (/^cyber|chip|ai$/.test(t)) topicFamilies.add("tech");
+    else if (/^election|vote$/.test(t)) topicFamilies.add("election");
+    else if (/^trade|tariff$/.test(t)) topicFamilies.add("trade");
+    else if (/^earnings$/.test(t)) topicFamilies.add("earnings");
+  }
+  const core = [
+    ...new Set([...named, ...locs, ...topicFamilies]),
+  ].sort();
+  return contentHash(core.length ? core : [title.toLowerCase()]);
+}
+
+/**
+ * Event/development identity within a narrative — paraphrase-stable, day-independent.
+ * Does not include publication day so same-event coverage across days stays linked.
+ */
+export function durableEventKey(
+  title: string,
+  entities: string[],
+  article?: ClusterableArticle,
+): string {
+  const narrative = durableNarrativeKey(title, entities, article);
+  const locs = article ? extractLocationHints(article) : [];
+  const eventTokens = tokenizeTitle(title).slice(0, 8);
+  const core = [
+    ...new Set([
+      narrative,
+      ...entities.map((e) => e.toLowerCase()),
+      ...locs,
+      ...eventTokens,
+    ]),
+  ].sort();
+  return contentHash(core);
+}
+
+/**
+ * Legacy day-scoped key (pre-fix identity). Retained for migration aliasing
+ * so existing Following / edition relationships can be remapped without data loss.
+ */
+export function legacyDayScopedEventKey(
+  title: string,
+  entities: string[],
+  article?: ClusterableArticle,
+): string {
+  const locs = article ? extractLocationHints(article) : [];
+  const day =
+    article?.publishedAt && !Number.isNaN(new Date(article.publishedAt).getTime())
+      ? new Date(article.publishedAt).toISOString().slice(0, 10)
+      : "";
+  const core = [
+    ...new Set([
+      ...entities.map((e) => e.toLowerCase()),
+      ...locs,
+      ...tokenizeTitle(title).slice(0, 8),
+    ]),
+  ].sort();
+  return contentHash(core.length ? [...core, day] : [title.toLowerCase(), day]);
+}
+
+function finishCluster(c: {
+  ids: string[];
+  scores: Record<string, number>;
+  relations: Record<string, RelationKind>;
+  title: string;
+  entities: string[];
+  representative: ClusterableArticle;
+}): ArticleCluster {
+  const narrative = durableNarrativeKey(c.title, c.entities, c.representative);
+  const event = durableEventKey(c.title, c.entities, c.representative);
+  const legacy = legacyDayScopedEventKey(c.title, c.entities, c.representative);
+  const excludeFromEventSynthesis = isMultiSubjectArticle(c.representative);
+  return {
+    representativeId: c.ids[0]!,
+    articleIds: c.ids,
+    scores: c.scores,
+    relations: c.relations,
+    canonicalTitle: c.title,
+    stableKey: narrative,
+    durableNarrativeKey: narrative,
+    durableEventKey: event,
+    legacyDayScopedKey: legacy,
+    entities: c.entities,
+    excludeFromEventSynthesis,
+  };
+}
+
+/**
+ * Legacy greedy behavior: only attempt merge against the single highest-scoring
+ * cluster. Kept for corpus A/B comparison — do not use in production path.
+ */
+export function clusterArticlesFirstBestOnly(
+  articles: ClusterableArticle[],
+  threshold = 0.34,
+): ArticleCluster[] {
+  return clusterArticlesInternal(articles, threshold, "first_best_only");
 }
 
 /**
  * Greedy clustering by title + entity + local embedding + time/location.
+ * Tries eligible cluster representatives in descending similarity order so a
+ * failed merge guard on the top score does not reject better-fitting clusters.
  * Also merges same-canonical-URL and shared syndicate/content fingerprints.
- * Preserves stableKey from title+entity fingerprint for cross-run identity
- * (Agent 4 narrative continuity can key off stableKey).
  */
 export function clusterArticles(
   articles: ClusterableArticle[],
   threshold = 0.34,
+): ArticleCluster[] {
+  return clusterArticlesInternal(articles, threshold, "try_all_eligible");
+}
+
+function clusterArticlesInternal(
+  articles: ClusterableArticle[],
+  threshold: number,
+  mode: "try_all_eligible" | "first_best_only",
 ): ArticleCluster[] {
   const byUrl = new Map<string, string>();
   const bySyndicate = new Map<string, number>();
@@ -492,39 +707,76 @@ export function clusterArticles(
       }
     }
 
+    // Roundups: keep as isolated non-synthesis clusters — never absorb
+    // unrelated single-subject articles, and never invent split events.
+    if (isMultiSubjectArticle(article)) {
+      const idx = clusters.length;
+      const entities = [
+        ...extractEntities(article.title),
+        ...(article.entities ?? []).map((e) => canonicalizeEntity(e)),
+      ];
+      clusters.push({
+        ids: [article.id],
+        scores: { [article.id]: 1 },
+        relations: { [article.id]: "related" },
+        title: article.title,
+        tokens: tokenizeTitle(article.title),
+        entities,
+        representative: article,
+      });
+      byUrl.set(canon, article.id);
+      if (article.syndicateFingerprint) {
+        bySyndicate.set(article.syndicateFingerprint, idx);
+      }
+      continue;
+    }
+
     const tokens = tokenizeTitle(article.title);
     const entities = [
       ...extractEntities(article.title),
       ...(article.entities ?? []).map((e) => canonicalizeEntity(e)),
     ];
-    let bestIdx = -1;
-    let bestScore = 0;
-    for (let i = 0; i < clusters.length; i++) {
-      const score = pairSimilarityScore(article, clusters[i]!.representative);
-      if (score > bestScore) {
-        bestScore = score;
-        bestIdx = i;
+
+    // Include near-threshold candidates so soft same-event merges (effective
+  // threshold ~0.28) are still considered when the raw pair score is slightly low.
+  const ranked = clusters
+      .map((cluster, i) => ({
+        i,
+        score: pairSimilarityScore(article, cluster.representative),
+      }))
+      .filter((row) => row.score >= 0.22)
+      .sort((a, b) => b.score - a.score);
+
+    let mergedIdx = -1;
+    let mergedScore = 0;
+    const candidates =
+      mode === "first_best_only" ? ranked.slice(0, 1) : ranked;
+
+    for (const cand of candidates) {
+      const rep = clusters[cand.i]!.representative;
+      if (isMultiSubjectArticle(rep)) continue;
+      if (shouldMergeArticles(article, rep, cand.score, threshold)) {
+        mergedIdx = cand.i;
+        mergedScore = cand.score;
+        break;
       }
     }
 
-    if (
-      bestIdx >= 0 &&
-      shouldMergeArticles(article, clusters[bestIdx]!.representative, bestScore, threshold)
-    ) {
-      const cluster = clusters[bestIdx]!;
+    if (mergedIdx >= 0) {
+      const cluster = clusters[mergedIdx]!;
       cluster.ids.push(article.id);
-      cluster.scores[article.id] = bestScore;
+      cluster.scores[article.id] = mergedScore;
       cluster.relations[article.id] = classifyRelation(
         article,
         cluster.representative,
-        bestScore,
+        mergedScore,
       );
       for (const e of entities) {
         if (!cluster.entities.includes(e)) cluster.entities.push(e);
       }
       byUrl.set(canon, article.id);
       if (article.syndicateFingerprint) {
-        bySyndicate.set(article.syndicateFingerprint, bestIdx);
+        bySyndicate.set(article.syndicateFingerprint, mergedIdx);
       }
     } else {
       const idx = clusters.length;
@@ -544,36 +796,7 @@ export function clusterArticles(
     }
   }
 
-  return clusters.map((c) => ({
-    representativeId: c.ids[0]!,
-    articleIds: c.ids,
-    scores: c.scores,
-    relations: c.relations,
-    canonicalTitle: c.title,
-    stableKey: durableEventKey(c.title, c.entities, c.representative),
-    entities: c.entities,
-  }));
-}
-
-/** Durable event identity across editions — entity-forward, not raw title alone. */
-export function durableEventKey(
-  title: string,
-  entities: string[],
-  article?: ClusterableArticle,
-): string {
-  const locs = article ? extractLocationHints(article) : [];
-  const day =
-    article?.publishedAt && !Number.isNaN(new Date(article.publishedAt).getTime())
-      ? new Date(article.publishedAt).toISOString().slice(0, 10)
-      : "";
-  const core = [
-    ...new Set([
-      ...entities.map((e) => e.toLowerCase()),
-      ...locs,
-      ...tokenizeTitle(title).slice(0, 8),
-    ]),
-  ].sort();
-  return contentHash(core.length ? [...core, day] : [title.toLowerCase(), day]);
+  return clusters.map(finishCluster);
 }
 
 export function contentHash(parts: string[]): string {
