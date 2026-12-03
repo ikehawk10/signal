@@ -39,6 +39,11 @@ function groundedFallback(
 ): ChatMessage {
   const allowedUrls = ctx.sources.map((s) => s.url);
   const primary = ctx.sources[0];
+  const quoteSpan = primary
+    ? sanitizeUntrustedText(primary.snippet, 160, allowedUrls)
+        .replace(/…+/g, "")
+        .trim()
+    : "";
   const citations: Citation[] = primary
     ? filterGroundedCitations(
         [
@@ -47,7 +52,7 @@ function groundedFallback(
             url: primary.url,
             publisher: primary.publisher,
             title: primary.title,
-            quoteSpan: primary.snippet.slice(0, 160),
+            ...(quoteSpan ? { quoteSpan } : {}),
           },
         ],
         allowedUrls,
@@ -62,10 +67,13 @@ function groundedFallback(
       c.label,
     ),
   );
+  const uncertain = (ctx.analysis.warnings ?? []).filter((w) =>
+    /INSUFFICIENT_EVIDENCE|UNCERTAIN|NARRATIVE_GROUNDING/i.test(w),
+  );
   let text: string;
-  if (/verif|fact|interpret|claim|ground|support|evidence/.test(q)) {
+  if (/verif|fact|interpret|claim|ground|support|evidence|uncertain|monitor/.test(q)) {
     text = [
-      `Verified vs interpretation for “${ctx.clusterTitle}” (from stored analysis only):`,
+      `Known vs interpretation for “${ctx.clusterTitle}” (from stored analysis only):`,
       "",
       "Closer to verified / sourced claims:",
       ...(facts.length
@@ -76,6 +84,9 @@ function groundedFallback(
       ...(interpretations.length
         ? interpretations.map((c) => `• [${c.label}] ${c.text}`)
         : ["• None explicitly labeled."]),
+      "",
+      `Implications / monitor: ${ctx.analysis.implications}`,
+      ...(uncertain.length ? ["", "Uncertainty notes:", ...uncertain.map((u) => `• ${u}`)] : []),
       note ?? "",
     ]
       .filter(Boolean)
@@ -86,6 +97,8 @@ function groundedFallback(
       ctx.analysis.whatHappened,
       "",
       `Why it matters: ${ctx.analysis.whyItMatters}`,
+      `Implications: ${ctx.analysis.implications}`,
+      ...(uncertain.length ? [`Open uncertainty: ${uncertain[0]}`] : []),
       note ?? "",
     ]
       .filter(Boolean)
@@ -151,17 +164,21 @@ Analysis: ${JSON.stringify({
       whatHappened: ctx.analysis.whatHappened.slice(0, 400),
       whyItMatters: ctx.analysis.whyItMatters.slice(0, 300),
       implications: ctx.analysis.implications.slice(0, 300),
-      claims: ctx.analysis.claims.slice(0, 4),
+      claims: ctx.analysis.claims.slice(0, 6),
+      warnings: (ctx.analysis.warnings ?? [])
+        .filter((w) => /INSUFFICIENT|UNCERTAIN|NARRATIVE_GROUNDING|DEGRADED|AI_INFERENCE/i.test(w))
+        .slice(0, 4),
     })}
 Sources:
 ${sourceBlock}
 History:
 ${historyBlock}
-User: ${cleanUser}`,
+User: ${cleanUser}
+Answer in plain spoken prose. Label interpretation when you leave sourced facts.`,
     operation: "story_chat",
     promptVersion: CHAT_PROMPT_VERSION,
     formatSchema: CHAT_REPLY_OLLAMA_FORMAT as unknown as Record<string, unknown>,
-    numPredict: Math.min(cfg.ollamaNumPredict, 400),
+    numPredict: Math.min(Math.max(cfg.ollamaNumPredict, 400), 768),
     acceptCached: (content) => {
       try {
         const p = JSON.parse(content) as { text?: unknown };

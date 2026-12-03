@@ -273,6 +273,43 @@ describe("ollama provider contract (mocked)", () => {
     expect(StoryAnalysisSchema.parse(result.analysis).claims.length).toBeGreaterThan(0);
   });
 
+  it("rejects truncated Ollama output as non-publishable failure", async () => {
+    process.env.SIGNAL_LLM_PROVIDER = "ollama";
+    delete process.env.SIGNAL_ALLOW_HEURISTIC_FALLBACK;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) => {
+        const u = String(url);
+        if (u.endsWith("/api/tags")) {
+          return new Response(JSON.stringify({ models: [{ name: "qwen3:4b" }] }), {
+            status: 200,
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            message: { content: '{"whatHappened":"partial' },
+            done_reason: "length",
+            eval_count: 700,
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+    const result = await analyzeStory({
+      clusterTitle: "Central banks hold rates",
+      topics: ["business"],
+      sources: sampleSources,
+    });
+    expect(result.analysis.analysisMode).toBe("llm");
+    expect(result.analysis.warnings.some((w) => w.startsWith("AI_INFERENCE_FAILED"))).toBe(
+      true,
+    );
+    expect(result.analysis.warnings.some((w) => /truncated/i.test(w))).toBe(true);
+    expect(result.analysis.warnings.some((w) => /NOT silently substituted/i.test(w))).toBe(
+      true,
+    );
+  });
+
   it("does not silently substitute heuristic when Ollama is down", async () => {
     process.env.SIGNAL_LLM_PROVIDER = "ollama";
     delete process.env.SIGNAL_ALLOW_HEURISTIC_FALLBACK;

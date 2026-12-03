@@ -12,7 +12,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "doctor": "tsx src/cli-doctor.ts",
     "smoke": "tsx src/cli-smoke.ts",
-    "benchmark": "tsx src/cli-benchmark.ts"
+    "benchmark": "tsx src/cli-benchmark.ts",
+    "compare": "tsx src/cli-compare.ts"
   },
   "dependencies": {
     "@signal/domain": "workspace:*",

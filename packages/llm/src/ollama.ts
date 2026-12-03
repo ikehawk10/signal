@@ -20,6 +20,9 @@ export interface OllamaChatResult {
   promptEvalCount?: number;
   evalDurationNs?: number;
   loadDurationNs?: number;
+  /** Ollama stop reason — `length` means output truncated by num_predict. */
+  doneReason?: string;
+  truncated: boolean;
   error?: string;
 }
 
@@ -150,10 +153,13 @@ export async function ollamaChatJson(input: {
           prompt_eval_count?: number;
           eval_duration?: number;
           load_duration?: number;
+          done_reason?: string;
         };
         const content = data.message?.content ?? null;
+        const doneReason = data.done_reason;
+        const truncated = doneReason === "length";
         return {
-          content,
+          content: truncated ? null : content,
           latencyMs,
           inputTokensEst: data.prompt_eval_count ?? estimateTokens(input.system + input.user),
           outputTokensEst: data.eval_count ?? estimateTokens(content ?? ""),
@@ -161,6 +167,11 @@ export async function ollamaChatJson(input: {
           promptEvalCount: data.prompt_eval_count,
           evalDurationNs: data.eval_duration,
           loadDurationNs: data.load_duration,
+          doneReason,
+          truncated,
+          error: truncated
+            ? `Ollama truncated output (done_reason=length, eval_count=${data.eval_count ?? "?"}). Incomplete JSON is not publishable — raise OLLAMA_NUM_PREDICT or reduce schema.`
+            : undefined,
         };
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);
@@ -171,6 +182,7 @@ export async function ollamaChatJson(input: {
       latencyMs: 0,
       inputTokensEst: estimateTokens(input.system + input.user),
       outputTokensEst: 0,
+      truncated: false,
       error: lastError || "Ollama request failed",
     };
   }, cfg.ollamaConcurrency);
