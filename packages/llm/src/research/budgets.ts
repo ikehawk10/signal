@@ -5,69 +5,162 @@ import {
   type CostLedgerEntry,
   type CostStage,
 } from "@signal/domain";
+import {
+  computeReservedUsd,
+  computeSpentUsd,
+  isPendingReservation,
+  MemoryCostLedgerStore,
+  RESERVATION_PENDING_NOTE,
+  type CostLedgerStore,
+} from "./ledger.js";
+
+export type BudgetSettleOutcome =
+  | "confirmed"
+  | "failed_no_charge"
+  | "failed_unknown"
+  | "ambiguous"
+  | "rate_limited"
+  | "credits_exhausted";
+
+export interface BudgetReservation {
+  entryId: string;
+  stage: CostStage;
+  estimatedUsd: number;
+}
 
 /**
- * In-memory append-only stage spend tracker for research orchestration.
- * Does not wipe history — callers may also persist to cost_stage_ledger.
+ * Shared research budget tracker backed by an append-only ledger store.
+ * Concurrent jobs must share one instance (or the same durable store + mutex)
+ * so they cannot each independently spend the full envelope.
  */
 export class ResearchBudgetTracker {
-  private readonly entries: CostLedgerEntry[] = [];
   private readonly envelope: BudgetEnvelope;
+  private readonly store: CostLedgerStore;
+  private seq = 0;
 
-  constructor(envelope: BudgetEnvelope, seed: CostLedgerEntry[] = []) {
+  constructor(
+    envelope: BudgetEnvelope,
+    store: CostLedgerStore = new MemoryCostLedgerStore(),
+  ) {
     this.envelope = envelope;
-    this.entries.push(...seed);
+    this.store = store;
   }
 
-  getEntries(): CostLedgerEntry[] {
-    return [...this.entries];
+  getStore(): CostLedgerStore {
+    return this.store;
   }
 
-  spentUsd(stage: CostStage): number {
-    return this.entries
-      .filter((e) => e.stage === stage)
-      .reduce((s, e) => s + (e.actualUsd ?? e.estimatedUsd), 0);
+  async getEntries(): Promise<CostLedgerEntry[]> {
+    return this.store.list();
+  }
+
+  async spentUsd(stage: CostStage): Promise<number> {
+    return computeSpentUsd(await this.store.list(), stage);
+  }
+
+  async reservedUsd(stage: CostStage): Promise<number> {
+    return computeReservedUsd(await this.store.list(), stage);
   }
 
   /**
-   * Gate a paid search/retrieval spend. Zero-cost fixture searches always pass.
+   * Atomically reserve worst-case USD before any network I/O.
+   * Zero-cost ops succeed without writing a row.
    */
-  authorize(input: {
+  async reserve(input: {
     stage: CostStage;
     estimatedUsd: number;
     provider: string;
     eventId?: string;
     jobKey?: string;
     notes?: string;
-  }):
-    | { ok: true; entry: CostLedgerEntry | null }
-    | { ok: false; reason: string; code: "disabled" | "budget" } {
-    if (input.estimatedUsd <= 0) {
-      return { ok: true, entry: null };
-    }
-    const gate = assertStageBudget({
-      stage: input.stage,
-      estimatedUsd: input.estimatedUsd,
-      envelope: this.envelope,
-      spentUsd: this.spentUsd(input.stage),
-    });
-    if (!gate.ok) return gate;
+    modelOrSku?: string;
+  }): Promise<
+    | { ok: true; reservation: BudgetReservation | null }
+    | { ok: false; reason: string; code: "disabled" | "budget" }
+  > {
+    return this.store.withLock(async () => {
+      if (input.estimatedUsd <= 0) {
+        return { ok: true as const, reservation: null };
+      }
+      const entries = await this.store.list();
+      const spentUsd = computeSpentUsd(entries, input.stage);
+      const reservedUsd = computeReservedUsd(entries, input.stage);
+      const gate = assertStageBudget({
+        stage: input.stage,
+        estimatedUsd: input.estimatedUsd,
+        envelope: this.envelope,
+        spentUsd,
+        reservedUsd,
+      });
+      if (!gate.ok) return gate;
 
-    const entry = CostLedgerEntrySchema.parse({
-      id: `cost_${Date.now()}_${this.entries.length}`,
-      stage: input.stage,
-      provider: input.provider,
-      estimatedUsd: input.estimatedUsd,
-      actualUsd: input.estimatedUsd,
-      billingStatus: "estimated",
-      unitKind: "usd_direct",
-      units: 1,
-      eventId: input.eventId,
-      jobKey: input.jobKey,
-      notes: input.notes,
-      createdAt: new Date().toISOString(),
+      this.seq += 1;
+      const entryId = `cost_${Date.now()}_${this.seq}_${Math.random().toString(36).slice(2, 8)}`;
+      const entry = CostLedgerEntrySchema.parse({
+        id: entryId,
+        stage: input.stage,
+        provider: input.provider,
+        modelOrSku: input.modelOrSku,
+        estimatedUsd: input.estimatedUsd,
+        billingStatus: "estimated",
+        unitKind: "usd_direct",
+        units: 1,
+        eventId: input.eventId,
+        jobKey: input.jobKey,
+        notes: [RESERVATION_PENDING_NOTE, input.notes]
+          .filter(Boolean)
+          .join("|"),
+        createdAt: new Date().toISOString(),
+      });
+      await this.store.append(entry);
+      return {
+        ok: true as const,
+        reservation: {
+          entryId,
+          stage: input.stage,
+          estimatedUsd: input.estimatedUsd,
+        },
+      };
     });
-    this.entries.push(entry);
-    return { ok: true, entry };
+  }
+
+  /**
+   * Settle a prior reservation. Never deletes history — transitions status in place.
+   * Uncertain/failed outcomes still count conservatively via computeSpentUsd.
+   */
+  async settle(input: {
+    reservation: BudgetReservation | null;
+    outcome: BudgetSettleOutcome;
+    actualUsd?: number;
+    notes?: string;
+  }): Promise<void> {
+    if (!input.reservation) return;
+    await this.store.withLock(async () => {
+      const entries = await this.store.list();
+      const existing = entries.find((e) => e.id === input.reservation!.entryId);
+      if (!existing) return;
+      if (!isPendingReservation(existing)) return;
+
+      const baseNotes = (existing.notes ?? "")
+        .split("|")
+        .filter((n) => n && n !== RESERVATION_PENDING_NOTE);
+      if (input.notes) baseNotes.push(input.notes);
+
+      const settled = CostLedgerEntrySchema.parse({
+        ...existing,
+        billingStatus: input.outcome,
+        actualUsd:
+          input.outcome === "confirmed"
+            ? (input.actualUsd ?? existing.estimatedUsd)
+            : input.outcome === "failed_no_charge"
+              ? 0
+              : input.actualUsd,
+        notes: baseNotes.join("|") || undefined,
+      });
+      await this.store.updateEntry(settled);
+    });
   }
 }
+
+/** @deprecated Prefer reserve/settle — kept for simple zero-cost authorize paths in tests. */
+export type { CostLedgerStore };

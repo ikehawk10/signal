@@ -33,6 +33,8 @@ export interface BuildEvidencePacketInput {
   /** Optional fixture metadata for richer classification in CI. */
   fixtureProvider?: FixtureResearchProvider;
   contextCharBudget?: number;
+  /** Explicit degraded research path (disabled provider, budget, etc.). */
+  forceDegraded?: boolean;
 }
 
 function classifySource(
@@ -75,35 +77,53 @@ function independenceGroup(
   }
 }
 
-function isConflictOriented(query: ResearchQuery): boolean {
-  return /conflict|disput|deny|contradict|critic|skeptic|counter/i.test(
+function isConflictOrientedQuery(query: ResearchQuery): boolean {
+  return /conflict|disput|deny|contradict|critic|skeptic|counter|rebut/i.test(
     `${query.objective} ${query.text}`,
   );
 }
 
-function isHistorical(query: ResearchQuery): boolean {
+function isHistoricalQuery(query: ResearchQuery): boolean {
   return /historical|previous|context|prior/i.test(
     `${query.objective} ${query.text}`,
   );
 }
 
-function assessSufficiency(input: {
+/**
+ * Require textual markers of disagreement — query intent alone is insufficient.
+ */
+const DISAGREEMENT_MARKERS =
+  /\b(deny|denies|denied|dispute|disputes|disputed|contradict|contradicts|contradicted|rebut|rebuts|refute|refutes|false|incorrect|misleading|skeptic|skepticism|however|nevertheless|critics?\s+say|on\s+the\s+other\s+hand|disagree|disagrees|disagreement|warning\s+it\s+risks|others\s+warned|split\s+on)\b/i;
+
+export function excerptShowsDisagreement(text: string): boolean {
+  return DISAGREEMENT_MARKERS.test(text);
+}
+
+/**
+ * Coverage completeness ≠ factual verification.
+ * Retrieval alone never yields "sufficient" — max "partial" until claim verification.
+ * Document count / publisher diversity alone do not imply evidentiary support.
+ */
+export function assessSufficiency(input: {
   documents: EvidenceDocument[];
+  excerpts: EvidenceExcerpt[];
   primarySourceCoverage: boolean;
-  independentSourceCount: number;
-  hasConflictSignal: boolean;
+  independentNonSyndicateCount: number;
   degraded: boolean;
 }): EvidenceSufficiency {
   if (input.degraded && input.documents.length === 0) return "degraded";
   if (input.documents.length === 0) return "insufficient";
-  if (
+
+  const hasSubstance = input.excerpts.some((e) => e.text.trim().length >= 40);
+  const coverageComplete =
     input.primarySourceCoverage &&
-    input.independentSourceCount >= 2 &&
-    input.documents.length >= 3
-  ) {
-    return "sufficient";
-  }
-  if (input.documents.length >= 2 || input.primarySourceCoverage) {
+    input.independentNonSyndicateCount >= 2 &&
+    hasSubstance &&
+    input.documents.length >= 2;
+
+  // Conservative: coverage-complete retrieval is still only "partial" —
+  // factual verification is Agent 4/5 claim-verification territory.
+  if (coverageComplete || input.documents.length >= 1) {
     return "partial";
   }
   return "insufficient";
@@ -129,6 +149,7 @@ export function buildEvidencePacket(
   let contextChars = 0;
   const contextBudget = input.contextCharBudget ?? 48_000;
   let blockedCount = 0;
+  let counterevidenceQueries = 0;
 
   const syndicateGroups = new Map<string, string[]>();
 
@@ -139,6 +160,7 @@ export function buildEvidencePacket(
       objective: record.query.objective,
       resultCount: record.results.length,
     });
+    if (isConflictOrientedQuery(record.query)) counterevidenceQueries += 1;
 
     for (const result of record.results) {
       const gate = gateRetrievalUrl(result.url);
@@ -154,9 +176,7 @@ export function buildEvidencePacket(
       const fixtureMeta = input.fixtureProvider?.lookupDocument(result.url);
       const sourceClass = classifySource(result, fixtureMeta);
       const group = independenceGroup(result, fixtureMeta);
-      const syn =
-        fixtureMeta?.syndicateFingerprint ??
-        undefined;
+      const syn = fixtureMeta?.syndicateFingerprint ?? undefined;
 
       if (syn) {
         const list = syndicateGroups.get(syn) ?? [];
@@ -193,12 +213,16 @@ export function buildEvidencePacket(
         excerpts.push(excerpt);
         contextChars += excerpt.text.length;
 
-        if (isConflictOriented(record.query)) {
-          conflictingEvidence.push(`${doc.publisher}: ${snippet.slice(0, 240)}`);
-        } else if (isHistorical(record.query)) {
-          historicalContext.push(`${doc.publisher}: ${snippet.slice(0, 240)}`);
+        const line = `${doc.publisher}: ${snippet.slice(0, 240)}`;
+        // Preserve objective via queriesExecuted; only mark conflicting when
+        // the excerpt itself shows disagreement — not merely because the
+        // query sought counterevidence.
+        if (excerptShowsDisagreement(snippet)) {
+          conflictingEvidence.push(line);
+        } else if (isHistoricalQuery(record.query)) {
+          historicalContext.push(line);
         } else {
-          supportingEvidence.push(`${doc.publisher}: ${snippet.slice(0, 240)}`);
+          supportingEvidence.push(line);
         }
       }
     }
@@ -212,60 +236,70 @@ export function buildEvidencePacket(
     }
   }
 
-  const independentGroups = new Set(
+  independenceNotes.push(
+    "Publisher count reflects coverage diversity, not verified factual corroboration.",
+  );
+
+  const independentNonSyndicate = new Set(
     documents
       .filter((d) => !d.syndicateFingerprint)
       .map((d) => d.independenceGroup ?? d.publisher),
   );
-  // Count syndicated groups once
+  // Syndicated clusters count as one group at most
   for (const [fp] of syndicateGroups) {
-    independentGroups.add(`syn:${fp}`);
+    independentNonSyndicate.add(`syn:${fp}`);
   }
 
   const primarySourceCoverage = documents.some((d) => d.sourceClass === "primary");
-  const independentSourceCount = independentGroups.size;
-  const degraded = blockedCount > 0 && documents.length === 0;
+  const independentSourceCount = independentNonSyndicate.size;
+  const degraded =
+    Boolean(input.forceDegraded) ||
+    (blockedCount > 0 && documents.length === 0);
 
-  if (!primarySourceCoverage) {
+  if (!primarySourceCoverage && documents.length > 0) {
     unresolvedQuestions.push("Primary-source document not retrieved.");
   }
-  if (independentSourceCount < 2) {
+  if (independentSourceCount < 2 && documents.length > 0) {
     unresolvedQuestions.push(
       "Fewer than two independent source groups identified.",
     );
   }
-  if (conflictingEvidence.length === 0 && input.plan.seekCounterevidence) {
+  if (
+    counterevidenceQueries > 0 &&
+    conflictingEvidence.length === 0 &&
+    input.plan.seekCounterevidence
+  ) {
     unresolvedQuestions.push(
-      "No conflicting evidence located; disagreement may still exist.",
+      "Counterevidence queries ran but no textual disagreement markers were found; disagreement may still exist.",
+    );
+  }
+  if (documents.length > 0) {
+    unresolvedQuestions.push(
+      "Coverage completeness is not factual verification — claims require claim-verification workflow.",
     );
   }
 
   const sufficiency = assessSufficiency({
     documents,
+    excerpts,
     primarySourceCoverage,
-    independentSourceCount,
-    hasConflictSignal: conflictingEvidence.length > 0,
+    independentNonSyndicateCount: independentSourceCount,
     degraded,
   });
 
   let coverageLabel: EvidencePacket["coverageLabel"] = "discovery_only";
-  if (documents.some((d) => d.provider === "fixture")) {
-    coverageLabel =
-      sufficiency === "sufficient" ? "fixture" : "partial_research";
-  } else if (sufficiency === "sufficient") {
-    coverageLabel = "fully_researched";
+  const allFixture =
+    documents.length > 0 &&
+    documents.every((d) => d.provider === "fixture");
+
+  if (allFixture) {
+    coverageLabel = "fixture";
   } else if (documents.length > 0) {
+    // Never fully_researched from retrieval alone — needs evidence-quality /
+    // verification beyond publisher counts.
     coverageLabel = "partial_research";
   } else if (degraded) {
-    coverageLabel = "partial_research";
-  }
-
-  // Prefer fixture label when all providers are fixture
-  if (
-    documents.length > 0 &&
-    documents.every((d) => d.provider === "fixture")
-  ) {
-    coverageLabel = "fixture";
+    coverageLabel = "discovery_only";
   }
 
   return EvidencePacketSchema.parse({

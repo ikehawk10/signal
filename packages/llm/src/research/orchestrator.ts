@@ -1,6 +1,4 @@
 import {
-  assertStageBudget,
-  ResearchJobSchema,
   emptyEvidencePacket,
   emptyDiagnosticsFunnel,
   type DiagnosticsFunnel,
@@ -10,6 +8,7 @@ import {
   type ResearchProvider,
   type ResearchQuery,
   type ResearchResult,
+  ResearchJobSchema,
 } from "@signal/domain";
 import { contentHash } from "@signal/domain";
 import { ResearchBudgetTracker } from "./budgets.js";
@@ -25,12 +24,19 @@ import {
   RESEARCH_WORKFLOW_VERSION,
   type ResearchRuntimeConfig,
 } from "./config.js";
+import {
+  worstCaseHealthReserveUsd,
+  worstCaseSearchReserveUsd,
+} from "./cost-estimates.js";
+import { MemoryCostLedgerStore, type CostLedgerStore } from "./ledger.js";
 import { buildEvidencePacket, type BuiltQueryRecord } from "./packet.js";
 import {
   createResearchPlan,
   type ResearchEventInput,
 } from "./planner.js";
+import { DisabledResearchProvider } from "./providers/disabled.js";
 import { FixtureResearchProvider } from "./providers/fixture.js";
+import type { SearchOutcome } from "./providers/search-outcome.js";
 import {
   MemoryEvidencePacketStore,
   MemoryResearchJobStore,
@@ -50,6 +56,9 @@ export interface ResearchOrchestratorOptions {
   cache?: OrchestratorCacheStore;
   packetStore?: EvidencePacketStore;
   jobStore?: ResearchJobStore;
+  /** Shared durable spend ledger — concurrent jobs must share one store/tracker. */
+  budgetTracker?: ResearchBudgetTracker;
+  costLedger?: CostLedgerStore;
   /** Incoming source fingerprints for material-change invalidation. */
   incomingFingerprints?: string[];
   freshnessWindowMs?: number;
@@ -101,8 +110,24 @@ function dedupeResults(results: ResearchResult[]): ResearchResult[] {
   return out;
 }
 
+function asSearchOutcome(raw: {
+  results: ResearchResult[];
+  costUsd: number;
+  warnings: string[];
+  attempts?: number;
+  billingHint?: SearchOutcome["billingHint"];
+}): SearchOutcome {
+  return {
+    results: raw.results,
+    costUsd: raw.costUsd,
+    warnings: raw.warnings,
+    attempts: raw.attempts ?? 1,
+    billingHint: raw.billingHint ?? (raw.costUsd > 0 ? "confirmed" : "failed_no_charge"),
+  };
+}
+
 function assessNeedsFollowUp(packet: EvidencePacket, plan: ResearchPlan): boolean {
-  if (packet.sufficiency === "sufficient") return false;
+  if (packet.sufficiency === "degraded") return false;
   if (!packet.primarySourceCoverage) return true;
   if (plan.seekCounterevidence && packet.conflictingEvidence.length === 0) {
     return true;
@@ -141,6 +166,17 @@ function followUpQueries(
   return queries.slice(0, 2);
 }
 
+function isLiveCacheEntry(
+  entry: ReturnType<OrchestratorCacheStore["get"]>,
+  freshnessWindowMs: number,
+): boolean {
+  if (!entry || entry.invalidatedAt) return false;
+  if (!freshnessWindowMs || freshnessWindowMs <= 0) return true;
+  const created = Date.parse(entry.createdAt);
+  if (!Number.isFinite(created)) return false;
+  return Date.now() - created <= freshnessWindowMs;
+}
+
 /**
  * Bounded research orchestrator.
  * Terminates on query/doc/iteration/duration/spend limits — never an open browsing loop.
@@ -151,6 +187,7 @@ export class ResearchOrchestrator {
   private readonly cache: OrchestratorCacheStore;
   private readonly packetStore: EvidencePacketStore;
   private readonly jobStore: ResearchJobStore;
+  private readonly budget: ResearchBudgetTracker;
   private readonly incomingFingerprints: string[];
   private readonly freshnessWindowMs: number;
 
@@ -160,6 +197,12 @@ export class ResearchOrchestrator {
     this.cache = opts.cache ?? new MemoryResearchCacheStore();
     this.packetStore = opts.packetStore ?? new MemoryEvidencePacketStore();
     this.jobStore = opts.jobStore ?? new MemoryResearchJobStore();
+    this.budget =
+      opts.budgetTracker ??
+      new ResearchBudgetTracker(
+        this.config.envelope,
+        opts.costLedger ?? new MemoryCostLedgerStore(),
+      );
     this.incomingFingerprints = opts.incomingFingerprints ?? [];
     this.freshnessWindowMs = opts.freshnessWindowMs ?? 0;
   }
@@ -180,6 +223,8 @@ export class ResearchOrchestrator {
       searchLimitUsd: this.config.searchLimitUsd,
     });
 
+    let cacheInvalidated = false;
+
     // Material-change invalidation against prior cache snapshots for this event
     if (this.incomingFingerprints.length > 0) {
       for (const prior of this.cache.listForEvent(event.eventId)) {
@@ -190,30 +235,30 @@ export class ResearchOrchestrator {
           })
         ) {
           this.cache.invalidate(prior.cacheKey, "material_development");
+          cacheInvalidated = true;
           warnings.push("cache_invalidated_material_development");
         }
       }
     }
 
-    const cacheKey = buildResearchCacheKey({
+    const cacheKeyInput = {
       eventId: event.eventId,
       objectives: plan.objectives,
       workflowVersion: plan.workflowVersion,
       providerConfigHash,
-    });
+      freshnessWindowMs: this.freshnessWindowMs,
+    };
+    const cacheKey = buildResearchCacheKey(cacheKeyInput);
 
-    const lookup =
-      this.cache.lookupLive?.({
-        eventId: event.eventId,
-        objectives: plan.objectives,
-        workflowVersion: plan.workflowVersion,
-        providerConfigHash,
-        freshnessWindowMs: this.freshnessWindowMs,
-      }) ?? this.cache.get(cacheKey);
+    // Prefer freshness-aware lookup; never fall back to a stale get() via `??`
+    // when lookupLive intentionally returns null for expiry.
+    const lookup = this.cache.lookupLive
+      ? this.cache.lookupLive(cacheKeyInput)
+      : this.cache.get(cacheKey);
 
-    if (lookup && !lookup.invalidatedAt) {
+    if (isLiveCacheEntry(lookup, this.freshnessWindowMs)) {
       const cachedPacket = {
-        ...lookup.packet,
+        ...lookup!.packet,
         cacheHit: true,
       };
       await this.packetStore.upsert(cachedPacket);
@@ -241,32 +286,44 @@ export class ResearchOrchestrator {
       };
     }
 
+    if (lookup?.invalidatedAt) {
+      cacheInvalidated = true;
+    }
+
+    // Freshness expired or missing live cache → do NOT replay stale completed jobs.
     const idem = idempotencyKey(event.eventId, plan, this.provider.id);
     const existing = await this.jobStore.getByIdempotencyKey(idem);
-    if (
+    const canReplayIdempotent =
       existing &&
-      (existing.status === "completed" || existing.status === "degraded")
-    ) {
+      (existing.status === "completed" || existing.status === "degraded") &&
+      !cacheInvalidated &&
+      isLiveCacheEntry(this.cache.get(cacheKey), this.freshnessWindowMs);
+
+    if (canReplayIdempotent) {
       const priorPackets = await this.packetStore.listByEventId(event.eventId);
       const prior = priorPackets[priorPackets.length - 1];
       if (prior) {
         return {
-          job: existing,
+          job: existing!,
           packet: prior,
           warnings: [...warnings, "research_job_idempotent_replay"],
           diagnostics: this.toDiagnostics(
             prior,
             prior.queriesExecuted.length,
-            existing.latencyMs,
-            existing.cacheHit,
+            existing!.latencyMs,
+            existing!.cacheHit,
           ),
         };
       }
     }
 
+    if (cacheInvalidated && existing) {
+      warnings.push("idempotency_bypass_stale_cache");
+    }
+
     let job = await this.jobStore.upsertByIdempotency(
       ResearchJobSchema.parse({
-        jobKey: jobKey(event.eventId, idem),
+        jobKey: existing?.jobKey ?? jobKey(event.eventId, idem),
         eventId: event.eventId,
         status: "running",
         plan,
@@ -278,16 +335,42 @@ export class ResearchOrchestrator {
         latencyMs: 0,
       }),
     );
+    // Force update when reusing idempotency key after invalidation
+    if (existing) {
+      await this.jobStore.update(
+        ResearchJobSchema.parse({
+          ...job,
+          status: "running",
+          startedAt: new Date(started).toISOString(),
+          finishedAt: undefined,
+          error: undefined,
+          cacheHit: false,
+        }),
+      );
+      job = (await this.jobStore.getByJobKey(job.jobKey)) ?? job;
+    }
 
-    const budget = new ResearchBudgetTracker(this.config.envelope);
+    const isFixture = this.provider instanceof FixtureResearchProvider;
+    const isDisabled = this.provider instanceof DisabledResearchProvider;
     const allowPaid =
-      this.config.searchEnabled && this.provider.id !== "fixture";
+      this.config.searchEnabled &&
+      !isFixture &&
+      !isDisabled &&
+      this.provider.id !== "none" &&
+      this.provider.id !== "manual";
+
     const queryRecords: BuiltQueryRecord[] = [];
     let totalCost = 0;
     let queriesExecuted = 0;
     let documents = 0;
     let iteration = 0;
     let timedOut = false;
+    let forceDegraded = isDisabled;
+
+    if (isDisabled) {
+      const health = await this.provider.health();
+      warnings.push(`provider_disabled:${health.error ?? this.provider.id}`);
+    }
 
     const runQueries = async (queries: ResearchQuery[]) => {
       for (const query of queries) {
@@ -305,59 +388,82 @@ export class ResearchOrchestrator {
           return;
         }
 
-        // Pre-flight budget gate for paid providers (ledger write happens after success).
-        const estimated =
-          this.provider.id === "fixture" || this.provider.id === "none"
-            ? 0
-            : 0.01;
-        if (!allowPaid && this.provider.id !== "fixture") {
+        if (!allowPaid && !isFixture) {
           warnings.push(
             "search_budget_disabled:Paid search requires explicit opt-in.",
           );
+          forceDegraded = true;
           return;
         }
-        if (allowPaid && estimated > 0) {
-          const gate = assertStageBudget({
-            stage: "search",
-            estimatedUsd: estimated,
-            envelope: this.config.envelope,
-            spentUsd: budget.spentUsd("search"),
-          });
-          if (!gate.ok) {
-            warnings.push(`search_budget_${gate.code}:${gate.reason}`);
-            return;
-          }
+
+        const reserveUsd = isFixture
+          ? 0
+          : worstCaseSearchReserveUsd(
+              this.provider.id,
+              this.config.maxRetries,
+            );
+
+        const reservation = await this.budget.reserve({
+          stage: "search",
+          estimatedUsd: reserveUsd,
+          provider: this.provider.id,
+          eventId: event.eventId,
+          jobKey: job.jobKey,
+          notes: `search:${query.id}`,
+        });
+        if (!reservation.ok) {
+          warnings.push(
+            `search_budget_${reservation.code}:${reservation.reason}`,
+          );
+          forceDegraded = true;
+          return;
         }
 
         const searchOpts = {
           allowPaid,
           timeoutMs: this.config.defaultTimeoutMs,
         };
-        const outcome = await this.provider.search(query, searchOpts);
+        let outcome: SearchOutcome;
+        try {
+          outcome = asSearchOutcome(
+            await this.provider.search(query, searchOpts),
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          outcome = {
+            results: [],
+            costUsd: reserveUsd,
+            warnings: [`search_exception:${msg}`],
+            attempts: 1,
+            billingHint: "failed_unknown",
+          };
+        }
+
         for (const w of outcome.warnings) warnings.push(w);
 
-        if (outcome.costUsd > 0) {
-          const paidAuth = budget.authorize({
-            stage: "search",
-            estimatedUsd: outcome.costUsd,
-            provider: this.provider.id,
-            eventId: event.eventId,
-            jobKey: job.jobKey,
-            notes: query.id,
-          });
-          if (!paidAuth.ok) {
-            warnings.push(`search_budget_${paidAuth.code}:${paidAuth.reason}`);
-            // Do not apply results we cannot afford — stop without recording them.
-            return;
-          }
-          totalCost += outcome.costUsd;
+        await this.budget.settle({
+          reservation: reservation.reservation,
+          outcome: outcome.billingHint,
+          actualUsd: outcome.costUsd,
+          notes: `attempts:${outcome.attempts}`,
+        });
+        totalCost += outcome.costUsd;
+
+        // Do not apply results when billing failed with uncertainty and zero results
+        // — still OK to apply successful confirmed results.
+        if (
+          outcome.results.length === 0 &&
+          (outcome.billingHint === "failed_unknown" ||
+            outcome.billingHint === "credits_exhausted" ||
+            outcome.billingHint === "rate_limited")
+        ) {
+          forceDegraded = true;
         }
 
         const deduped = dedupeResults(outcome.results).slice(
           0,
           this.config.bounds.resultsPerQuery,
         );
-        // Cap documents across the job
         const room = Math.max(0, plan.maxDocuments - documents);
         const capped = deduped.slice(0, room);
         queryRecords.push({ query, results: capped });
@@ -366,20 +472,58 @@ export class ResearchOrchestrator {
       }
     };
 
-    // Health check only when paid search is enabled — never probe paid APIs otherwise.
-    if (allowPaid || this.provider.id === "fixture") {
+    // Health check: potentially billable for paid providers — reserve first.
+    if (allowPaid) {
+      const healthReserve = worstCaseHealthReserveUsd(this.provider.id);
+      const healthRes = await this.budget.reserve({
+        stage: "search",
+        estimatedUsd: healthReserve,
+        provider: this.provider.id,
+        eventId: event.eventId,
+        jobKey: job.jobKey,
+        notes: "healthcheck",
+      });
+      if (!healthRes.ok) {
+        warnings.push(`search_budget_${healthRes.code}:${healthRes.reason}`);
+        forceDegraded = true;
+      } else {
+        const health = await this.provider.health();
+        const healthOutcome = health.ok
+          ? ("confirmed" as const)
+          : health.creditsExhausted
+            ? ("credits_exhausted" as const)
+            : health.rateLimited
+              ? ("rate_limited" as const)
+              : ("failed_unknown" as const);
+        await this.budget.settle({
+          reservation: healthRes.reservation,
+          outcome: healthOutcome,
+          actualUsd: health.ok || !health.ok ? healthReserve : healthReserve,
+          notes: health.ok ? "health_ok" : `health_fail:${health.error ?? ""}`,
+        });
+        if (!health.ok) {
+          warnings.push(`provider_unhealthy:${health.error ?? "unknown"}`);
+          totalCost += healthReserve;
+          forceDegraded = true;
+        } else {
+          totalCost += healthReserve;
+        }
+      }
+    } else if (isFixture) {
       const health = await this.provider.health();
-      if (!health.ok && this.provider.id !== "fixture") {
+      if (!health.ok) {
         warnings.push(`provider_unhealthy:${health.error ?? "unknown"}`);
+        forceDegraded = true;
       }
     }
 
-    await runQueries(plan.queries.slice(0, plan.maxQueries));
+    if (!forceDegraded || isFixture) {
+      await runQueries(plan.queries.slice(0, plan.maxQueries));
+    }
 
-    const fixtureProvider =
-      this.provider instanceof FixtureResearchProvider
-        ? this.provider
-        : undefined;
+    const fixtureProvider = isFixture
+      ? (this.provider as FixtureResearchProvider)
+      : undefined;
 
     let packet = buildEvidencePacket({
       packetId: `pkt_${contentHash([event.eventId, idem]).slice(0, 16)}`,
@@ -392,10 +536,12 @@ export class ResearchOrchestrator {
       cacheHit: false,
       fixtureProvider,
       contextCharBudget: this.config.bounds.contextChars,
+      forceDegraded,
     });
 
     // Limited follow-up iteration
     while (
+      !forceDegraded &&
       iteration + 1 < plan.maxIterations &&
       !timedOut &&
       assessNeedsFollowUp(packet, plan) &&
@@ -423,16 +569,16 @@ export class ResearchOrchestrator {
         cacheHit: false,
         fixtureProvider,
         contextCharBudget: this.config.bounds.contextChars,
+        forceDegraded,
       });
     }
 
     const status =
+      forceDegraded ||
       packet.sufficiency === "degraded" ||
-      (packet.documents.length === 0 && warnings.length > 0)
+      packet.documents.length === 0
         ? "degraded"
-        : packet.documents.length === 0
-          ? "degraded"
-          : "completed";
+        : "completed";
 
     if (packet.documents.length === 0) {
       packet = {
@@ -451,7 +597,7 @@ export class ResearchOrchestrator {
         researchCostUsd: totalCost,
         researchLatencyMs: Date.now() - started,
         workflowVersion: plan.workflowVersion ?? RESEARCH_WORKFLOW_VERSION,
-        sufficiency: status === "degraded" ? "degraded" : "insufficient",
+        sufficiency: "degraded",
         coverageLabel: "discovery_only",
       };
       warnings.push("empty_evidence_packet");
@@ -473,15 +619,18 @@ export class ResearchOrchestrator {
       .map((d) => d.contentFingerprint)
       .filter((x): x is string => Boolean(x));
 
-    this.cache.put({
-      cacheKey,
-      eventId: event.eventId,
-      workflowVersion: plan.workflowVersion,
-      providerConfigHash,
-      packet,
-      contentFingerprints: fingerprints,
-      createdAt: new Date().toISOString(),
-    });
+    // Only cache non-empty successful-ish packets; still soft-write degraded empty for audit? skip empty.
+    if (packet.documents.length > 0) {
+      this.cache.put({
+        cacheKey,
+        eventId: event.eventId,
+        workflowVersion: plan.workflowVersion,
+        providerConfigHash,
+        packet,
+        contentFingerprints: fingerprints,
+        createdAt: new Date().toISOString(),
+      });
+    }
 
     return {
       job,
@@ -545,6 +694,8 @@ export async function researchEventWithFixture(
     cache: opts?.cache ?? new MemoryResearchCacheStore(),
     packetStore: opts?.packetStore,
     jobStore: opts?.jobStore,
+    budgetTracker: opts?.budgetTracker,
+    costLedger: opts?.costLedger,
     incomingFingerprints: opts?.incomingFingerprints,
     freshnessWindowMs: opts?.freshnessWindowMs,
   });

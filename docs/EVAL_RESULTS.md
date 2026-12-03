@@ -1,13 +1,13 @@
 # Evaluation results — Phase 3 (+ Phase 4 harness stubs)
 
-Generated: 2026-12-03T15:44:11.164Z
+Generated: 2026-12-03T16:24:25.817Z
 
 Phase 4 regression fixture structural checks run via `packages/evals/src/phase4-regression.test.ts` (unit), not this CLI gate yet. Live retrieval / commercial validation: **Blocked** for agents.
 
 ### Agent 2 research (unit)
 
-- `packages/llm/src/research/research.test.ts` — fixture provider, mocked Tavily/Exa, bounded orchestrator, cache/idempotency, search budget default-off.
-- Live paid search: **Blocked** (no `SIGNAL_ALLOW_PAID_SEARCH_NETWORK` from agents).
+- `packages/llm/src/research/research.test.ts` — fixture + mocked Tavily/Exa; atomic budget reserve; shared ledger concurrency; cache/idempotency freshness; disabled-provider (no fixture fallback); conservative sufficiency; conflict markers; HTTP SSRF/size gates.
+- Live paid search: **Blocked**.
 
 ## Overall (fixture / heuristic — deterministic)
 

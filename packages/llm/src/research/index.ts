@@ -4,7 +4,24 @@ export {
   RESEARCH_WORKFLOW_VERSION,
   type ResearchRuntimeConfig,
 } from "./config.js";
-export { ResearchBudgetTracker } from "./budgets.js";
+export {
+  ResearchBudgetTracker,
+  type BudgetReservation,
+  type BudgetSettleOutcome,
+} from "./budgets.js";
+export {
+  MemoryCostLedgerStore,
+  FileCostLedgerStore,
+  computeSpentUsd,
+  computeReservedUsd,
+  type CostLedgerStore,
+} from "./ledger.js";
+export {
+  PROVIDER_COST_ESTIMATES,
+  providerCostEstimate,
+  worstCaseSearchReserveUsd,
+  worstCaseHealthReserveUsd,
+} from "./cost-estimates.js";
 export {
   buildResearchCacheKey,
   hashProviderConfig,
@@ -22,6 +39,8 @@ export {
 } from "./planner.js";
 export {
   buildEvidencePacket,
+  assessSufficiency,
+  excerptShowsDisagreement,
   type BuildEvidencePacketInput,
   type BuiltQueryRecord,
 } from "./packet.js";
@@ -51,9 +70,12 @@ export {
   ExaResearchProvider,
   type ExaProviderOptions,
 } from "./providers/exa.js";
+export { DisabledResearchProvider } from "./providers/disabled.js";
 export {
   fetchJson,
   withRetries,
   ResearchHttpError,
+  ResearchRetryExhaustedError,
   type FetchLike,
 } from "./providers/http.js";
+export type { SearchOutcome } from "./providers/search-outcome.js";

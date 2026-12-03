@@ -10,9 +10,11 @@ import { contentHash } from "@signal/domain";
 import {
   fetchJson,
   ResearchHttpError,
+  ResearchRetryExhaustedError,
   withRetries,
   type FetchLike,
 } from "./http.js";
+import type { SearchOutcome } from "./search-outcome.js";
 
 /**
  * Tavily search adapter.
@@ -96,6 +98,7 @@ export class TavilyResearchProvider implements ResearchProvider {
     const started = Date.now();
     try {
       // Lightweight authenticated probe — still gated by allowNetwork.
+      // Potentially billable; orchestrator must reserve before calling health().
       await withRetries(
         () =>
           fetchJson<TavilySearchResponse>(`${this.baseUrl}/search`, {
@@ -110,7 +113,7 @@ export class TavilyResearchProvider implements ResearchProvider {
             timeoutMs: Math.min(this.defaultTimeoutMs, 8_000),
             fetchImpl: this.fetchImpl,
           }),
-        { maxRetries: 0 },
+        { maxRetries: 0, hardMaxAttempts: 1 },
       );
       return ResearchProviderHealthSchema.parse({
         provider: this.id,
@@ -136,11 +139,17 @@ export class TavilyResearchProvider implements ResearchProvider {
   async search(
     query: ResearchQuery,
     opts?: { allowPaid?: boolean; timeoutMs?: number },
-  ): Promise<{ results: ResearchResult[]; costUsd: number; warnings: string[] }> {
+  ): Promise<SearchOutcome> {
     const q = ResearchQuerySchema.parse(query);
     const block = this.assertNetworkAllowed(opts?.allowPaid);
     if (block) {
-      return { results: [], costUsd: 0, warnings: [block] };
+      return {
+        results: [],
+        costUsd: 0,
+        warnings: [block],
+        attempts: 0,
+        billingHint: "failed_no_charge",
+      };
     }
 
     const body: Record<string, unknown> = {
@@ -169,8 +178,9 @@ export class TavilyResearchProvider implements ResearchProvider {
     }
 
     const retrievedAt = new Date().toISOString();
+    let attempts = 0;
     try {
-      const data = await withRetries(
+      const retried = await withRetries(
         () =>
           fetchJson<TavilySearchResponse>(`${this.baseUrl}/search`, {
             method: "POST",
@@ -179,8 +189,10 @@ export class TavilyResearchProvider implements ResearchProvider {
             timeoutMs: opts?.timeoutMs ?? this.defaultTimeoutMs,
             fetchImpl: this.fetchImpl,
           }),
-        { maxRetries: this.maxRetries },
+        { maxRetries: this.maxRetries, hardMaxAttempts: 3 },
       );
+      attempts = retried.attempts;
+      const data = retried.value;
 
       const results: ResearchResult[] = (data.results ?? [])
         .filter((r) => typeof r.url === "string" && r.url.length > 0)
@@ -207,15 +219,42 @@ export class TavilyResearchProvider implements ResearchProvider {
 
       return {
         results,
-        costUsd: this.estimatedCostPerSearchUsd,
+        costUsd: Number(
+          (this.estimatedCostPerSearchUsd * attempts).toFixed(6),
+        ),
         warnings: results.length === 0 ? ["tavily_empty_results"] : [],
+        attempts,
+        billingHint: "confirmed",
       };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const cause =
+        err instanceof ResearchRetryExhaustedError ? err.cause : err;
+      const msg = cause instanceof Error ? cause.message : String(cause);
+      const status =
+        cause instanceof ResearchHttpError
+          ? cause.status
+          : err instanceof ResearchHttpError
+            ? err.status
+            : undefined;
+      attempts =
+        err instanceof ResearchRetryExhaustedError
+          ? err.attempts
+          : Math.max(attempts, 1);
+      const billingHint =
+        status === 429
+          ? ("rate_limited" as const)
+          : status === 402 || status === 403
+            ? ("credits_exhausted" as const)
+            : ("failed_unknown" as const);
       return {
         results: [],
-        costUsd: 0,
-        warnings: [`tavily_error:${msg}`],
+        // Do not assume zero cost on failure — attempts may have billed.
+        costUsd: Number(
+          (this.estimatedCostPerSearchUsd * attempts).toFixed(6),
+        ),
+        warnings: [`tavily_error:${msg}`, `billing:${billingHint}`],
+        attempts,
+        billingHint,
       };
     }
   }
