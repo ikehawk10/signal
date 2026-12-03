@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { contentHash } from "@signal/domain";
-import { getLlmConfig } from "./config.js";
+import { getLlmConfig, LLM_CACHE_SCHEMA_VERSION } from "./config.js";
 import { signalDataDir } from "./paths.js";
 
 export interface PersistentCacheEntry {
@@ -9,8 +9,10 @@ export interface PersistentCacheEntry {
   provider: string;
   model: string;
   promptVersion: string;
+  cacheSchemaVersion: string;
   createdAt: string;
   fingerprint: string;
+  validated: true;
 }
 
 function cacheDir(): string {
@@ -27,6 +29,7 @@ export function buildCacheFingerprint(parts: {
 }): string {
   const cfg = getLlmConfig();
   return contentHash([
+    LLM_CACHE_SCHEMA_VERSION,
     cfg.provider,
     cfg.provider === "ollama" ? cfg.ollamaModel : cfg.openaiModel,
     String(cfg.ollamaNumCtx),
@@ -45,19 +48,42 @@ export function readPersistentCache(
   try {
     const file = path.join(cacheDir(), `${fingerprint}.json`);
     if (!fs.existsSync(file)) return null;
-    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as PersistentCacheEntry;
+    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<PersistentCacheEntry>;
     if (!raw?.content || raw.fingerprint !== fingerprint) return null;
-    return raw;
+    // Reject legacy / unvalidated entries so invalid cached JSON cannot poison retries.
+    if (
+      raw.validated !== true ||
+      raw.cacheSchemaVersion !== LLM_CACHE_SCHEMA_VERSION
+    ) {
+      deletePersistentCache(fingerprint);
+      return null;
+    }
+    return raw as PersistentCacheEntry;
   } catch {
     return null;
   }
 }
 
 export function writePersistentCache(entry: PersistentCacheEntry): void {
+  if (entry.validated !== true) {
+    throw new Error("Refusing to cache unvalidated LLM content");
+  }
+  if (entry.cacheSchemaVersion !== LLM_CACHE_SCHEMA_VERSION) {
+    throw new Error("Refusing to cache with mismatched cache schema version");
+  }
   const dir = cacheDir();
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${entry.fingerprint}.json`);
   fs.writeFileSync(file, JSON.stringify(entry, null, 2));
+}
+
+export function deletePersistentCache(fingerprint: string): void {
+  try {
+    const file = path.join(cacheDir(), `${fingerprint}.json`);
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+  } catch {
+    // ignore
+  }
 }
 
 export function clearPersistentCacheForTests(): void {

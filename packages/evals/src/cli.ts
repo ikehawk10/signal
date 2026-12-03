@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadRootEnv } from "@signal/llm";
 import { runCase, summarizeResults, type EvalCase, type CaseResult } from "./scorers.js";
 
 async function loadCases(file: string): Promise<EvalCase[]> {
@@ -17,6 +18,7 @@ async function runSuite(name: string, cases: EvalCase[]) {
 }
 
 async function main() {
+  loadRootEnv();
   const here = path.dirname(fileURLToPath(import.meta.url));
   const golden = await loadCases(path.join(here, "../cases/golden.json"));
   const hard = await loadCases(path.join(here, "../cases/hard.json"));

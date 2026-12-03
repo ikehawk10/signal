@@ -7,9 +7,10 @@ import {
   sanitizeUntrustedText,
   wrapUntrustedContext,
 } from "@signal/domain";
+import { CHAT_REPLY_OLLAMA_FORMAT } from "./analysis-json-schema.js";
 import { CHAT_PROMPT_VERSION, getLlmConfig } from "./config.js";
 import { buildCompactChatSystem } from "./prompts.js";
-import { completeJson } from "./provider.js";
+import { commitValidatedCache, completeJson } from "./provider.js";
 
 export interface StoryChatContext {
   clusterTitle: string;
@@ -157,6 +158,16 @@ ${historyBlock}
 User: ${cleanUser}`,
     operation: "story_chat",
     promptVersion: CHAT_PROMPT_VERSION,
+    formatSchema: CHAT_REPLY_OLLAMA_FORMAT as unknown as Record<string, unknown>,
+    numPredict: Math.min(cfg.ollamaNumPredict, 400),
+    acceptCached: (content) => {
+      try {
+        const p = JSON.parse(content) as { text?: unknown };
+        return typeof p.text === "string" && p.text.trim().length > 0;
+      } catch {
+        return false;
+      }
+    },
   });
 
   if (!completion.content) {
@@ -183,6 +194,9 @@ User: ${cleanUser}`,
       text?: string;
       citationUrls?: string[];
     };
+    if (typeof parsed.text !== "string" || !parsed.text.trim()) {
+      throw new Error("chat text missing");
+    }
     const urls = (parsed.citationUrls ?? []).filter((u) => allowedUrls.includes(u));
     const citations = filterGroundedCitations(
       ctx.sources
@@ -195,6 +209,19 @@ User: ${cleanUser}`,
         })),
       allowedUrls,
     );
+    if (
+      !completion.cacheHit &&
+      completion.fingerprint &&
+      completion.promptVersion
+    ) {
+      commitValidatedCache({
+        fingerprint: completion.fingerprint,
+        content: completion.content,
+        provider: String(completion.provider),
+        model: completion.model,
+        promptVersion: completion.promptVersion,
+      });
+    }
     return ChatMessageSchema.parse({
       id: id(),
       role: "assistant",

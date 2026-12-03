@@ -1,7 +1,14 @@
 export type LlmProviderId = "ollama" | "openai" | "heuristic";
 
-export const ANALYZE_PROMPT_VERSION = "signal-analyze-v3-ollama-compact";
-export const CHAT_PROMPT_VERSION = "signal-chat-v2-ollama-compact";
+/** Bump when prompt text or expected output shape changes (invalidates cache). */
+export const ANALYZE_PROMPT_VERSION = "signal-analyze-v4-ollama-schema";
+export const CHAT_PROMPT_VERSION = "signal-chat-v3-ollama-schema";
+
+/**
+ * Cache schema version — bump when validation/normalization rules change so
+ * previously cached invalid JSON cannot poison later attempts.
+ */
+export const LLM_CACHE_SCHEMA_VERSION = "cache-schema-v2-zod-validated";
 
 export interface LlmRuntimeConfig {
   provider: LlmProviderId;
@@ -48,11 +55,11 @@ export function getLlmConfig(): LlmRuntimeConfig {
       Number(process.env.OLLAMA_TIMEOUT_MS ?? 180_000) || 180_000,
     ),
     ollamaMaxRetries: Math.max(0, Number(process.env.OLLAMA_MAX_RETRIES ?? 2) || 2),
-    // Conservative context for Intel CPU + 4B
-    ollamaNumCtx: Math.max(1024, Number(process.env.OLLAMA_NUM_CTX ?? 4096) || 4096),
+    // Conservative context for Intel CPU + 4B (smaller ctx = faster prompt eval)
+    ollamaNumCtx: Math.max(1024, Number(process.env.OLLAMA_NUM_CTX ?? 3072) || 3072),
     ollamaNumPredict: Math.max(
       128,
-      Number(process.env.OLLAMA_NUM_PREDICT ?? 900) || 900,
+      Number(process.env.OLLAMA_NUM_PREDICT ?? 700) || 700,
     ),
     // Never silently fall back when an AI provider is selected unless explicitly allowed.
     allowHeuristicFallback:

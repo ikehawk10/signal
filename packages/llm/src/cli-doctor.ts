@@ -1,7 +1,9 @@
 import { getLlmConfig } from "./config.js";
+import { loadRootEnv } from "./load-env.js";
 import { checkOllamaHealth } from "./ollama.js";
 
 async function main() {
+  loadRootEnv();
   const cfg = getLlmConfig();
   console.log("Signal LLM doctor");
   console.log(JSON.stringify({

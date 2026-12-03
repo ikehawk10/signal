@@ -3,9 +3,15 @@ import {
   buildCacheFingerprint,
   readPersistentCache,
   writePersistentCache,
+  deletePersistentCache,
   clearPersistentCacheForTests,
 } from "./cache.js";
-import { ANALYZE_PROMPT_VERSION, getLlmConfig, type LlmProviderId } from "./config.js";
+import {
+  ANALYZE_PROMPT_VERSION,
+  LLM_CACHE_SCHEMA_VERSION,
+  getLlmConfig,
+  type LlmProviderId,
+} from "./config.js";
 import { checkOllamaHealth, ollamaChatJson } from "./ollama.js";
 import { estimateCostUsd, estimateTokens } from "./tokens.js";
 
@@ -23,6 +29,9 @@ export interface LlmCallResult {
   cacheHit?: boolean;
   error?: string;
   tokensPerSecond?: number;
+  /** Fingerprint used for cache — callers commit validated content with this. */
+  fingerprint?: string;
+  promptVersion?: string;
 }
 
 export interface CostLedgerEntry {
@@ -82,6 +91,34 @@ function record(entry: CostLedgerEntry) {
 
 export function cacheKey(parts: string[]): string {
   return contentHash(parts);
+}
+
+/**
+ * Persist only after caller Zod-validates. Never cache raw/unvalidated model output.
+ */
+export function commitValidatedCache(input: {
+  fingerprint: string;
+  content: string;
+  provider: string;
+  model: string;
+  promptVersion: string;
+}): void {
+  memoryCache.set(input.fingerprint, { content: input.content, at: Date.now() });
+  writePersistentCache({
+    content: input.content,
+    provider: input.provider,
+    model: input.model,
+    promptVersion: input.promptVersion,
+    cacheSchemaVersion: LLM_CACHE_SCHEMA_VERSION,
+    createdAt: new Date().toISOString(),
+    fingerprint: input.fingerprint,
+    validated: true,
+  });
+}
+
+export function invalidateCacheEntry(fingerprint: string): void {
+  memoryCache.delete(fingerprint);
+  deletePersistentCache(fingerprint);
 }
 
 async function completeOpenAi(input: {
@@ -197,6 +234,8 @@ async function completeOllama(input: {
   system: string;
   user: string;
   operation: string;
+  formatSchema?: Record<string, unknown>;
+  numPredict?: number;
 }): Promise<LlmCallResult> {
   const cfg = getLlmConfig();
   const health = await checkOllamaHealth(cfg);
@@ -217,6 +256,8 @@ async function completeOllama(input: {
     system: input.system,
     user: input.user,
     cfg,
+    formatSchema: input.formatSchema,
+    numPredict: input.numPredict,
   });
   const tokensPerSecond =
     result.evalCount && result.evalDurationNs
@@ -261,8 +302,9 @@ async function completeOllama(input: {
 }
 
 /**
- * Provider-agnostic JSON completion with persistent cache.
- * Paid OpenAI only when SIGNAL_LLM_PROVIDER=openai + key.
+ * Provider-agnostic JSON completion.
+ * Does NOT write persistent cache until `commitValidatedCache` after Zod success.
+ * Optional `acceptCached` rejects poisoned legacy entries.
  */
 export async function completeJson(input: {
   system: string;
@@ -270,6 +312,10 @@ export async function completeJson(input: {
   operation: string;
   cacheParts?: string[];
   promptVersion?: string;
+  formatSchema?: Record<string, unknown>;
+  numPredict?: number;
+  /** Return false to treat a cache hit as a miss and delete it. */
+  acceptCached?: (content: string) => boolean;
 }): Promise<LlmCallResult> {
   const cfg = getLlmConfig();
   const promptVersion = input.promptVersion ?? ANALYZE_PROMPT_VERSION;
@@ -283,55 +329,67 @@ export async function completeJson(input: {
 
   const mem = memoryCache.get(fingerprint);
   if (mem) {
-    record({
-      provider: "cache",
-      model: "memory",
-      operation: input.operation,
-      inputTokensEst: 0,
-      outputTokensEst: 0,
-      latencyMs: 0,
-      estimatedCostUsd: 0,
-      cacheHit: true,
-      at: new Date().toISOString(),
-    });
-    return {
-      content: mem.content,
-      provider: "cache",
-      model: "memory",
-      latencyMs: 0,
-      inputTokensEst: 0,
-      outputTokensEst: 0,
-      estimatedCostUsd: 0,
-      degraded: false,
-      cacheHit: true,
-    };
+    if (input.acceptCached && !input.acceptCached(mem.content)) {
+      invalidateCacheEntry(fingerprint);
+    } else {
+      record({
+        provider: "cache",
+        model: "memory",
+        operation: input.operation,
+        inputTokensEst: 0,
+        outputTokensEst: 0,
+        latencyMs: 0,
+        estimatedCostUsd: 0,
+        cacheHit: true,
+        at: new Date().toISOString(),
+      });
+      return {
+        content: mem.content,
+        provider: "cache",
+        model: "memory",
+        latencyMs: 0,
+        inputTokensEst: 0,
+        outputTokensEst: 0,
+        estimatedCostUsd: 0,
+        degraded: false,
+        cacheHit: true,
+        fingerprint,
+        promptVersion,
+      };
+    }
   }
 
   const disk = readPersistentCache(fingerprint);
   if (disk) {
-    memoryCache.set(fingerprint, { content: disk.content, at: Date.now() });
-    record({
-      provider: "cache",
-      model: disk.model,
-      operation: input.operation,
-      inputTokensEst: 0,
-      outputTokensEst: 0,
-      latencyMs: 0,
-      estimatedCostUsd: 0,
-      cacheHit: true,
-      at: new Date().toISOString(),
-    });
-    return {
-      content: disk.content,
-      provider: "cache",
-      model: disk.model,
-      latencyMs: 0,
-      inputTokensEst: 0,
-      outputTokensEst: 0,
-      estimatedCostUsd: 0,
-      degraded: false,
-      cacheHit: true,
-    };
+    if (input.acceptCached && !input.acceptCached(disk.content)) {
+      invalidateCacheEntry(fingerprint);
+    } else {
+      memoryCache.set(fingerprint, { content: disk.content, at: Date.now() });
+      record({
+        provider: "cache",
+        model: disk.model,
+        operation: input.operation,
+        inputTokensEst: 0,
+        outputTokensEst: 0,
+        latencyMs: 0,
+        estimatedCostUsd: 0,
+        cacheHit: true,
+        at: new Date().toISOString(),
+      });
+      return {
+        content: disk.content,
+        provider: "cache",
+        model: disk.model,
+        latencyMs: 0,
+        inputTokensEst: 0,
+        outputTokensEst: 0,
+        estimatedCostUsd: 0,
+        degraded: false,
+        cacheHit: true,
+        fingerprint,
+        promptVersion,
+      };
+    }
   }
 
   let result: LlmCallResult;
@@ -353,18 +411,12 @@ export async function completeJson(input: {
     };
   }
 
-  if (result.content) {
-    memoryCache.set(fingerprint, { content: result.content, at: Date.now() });
-    writePersistentCache({
-      content: result.content,
-      provider: String(result.provider),
-      model: result.model,
-      promptVersion,
-      createdAt: new Date().toISOString(),
-      fingerprint,
-    });
-  }
-  return result;
+  // Intentionally do not write cache here — callers commit after Zod validation.
+  return {
+    ...result,
+    fingerprint,
+    promptVersion,
+  };
 }
 
 export function estimateOperatingCosts(): {

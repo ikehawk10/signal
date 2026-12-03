@@ -9,7 +9,7 @@ Make **Ollama + Qwen3 4B** Signal’s default local development AI provider so a
 | Area | Status |
 | --- | --- |
 | `SIGNAL_LLM_PROVIDER=ollama\|openai\|heuristic` | Implemented |
-| Native Ollama `/api/chat` + `format: json` + `think: false` | Implemented |
+| Native Ollama `/api/chat` + explicit JSON Schema `format` + `think: false` | Implemented |
 | Zod validation + no silent heuristic substitute | Implemented |
 | Compact prompts, shortlist, sequential concurrency, persistent cache | Implemented |
 | Pipeline progress file + DevPanel live status | Implemented |
@@ -87,12 +87,15 @@ Acceptance: majority of stories ≥1 on grounding + why-it-matters + epistemic h
 
 - **Single-pass analysis** kept; checklist stages are retrospective labels, not extra model calls.
 - **Shortlist** analyzes briefing+horizon+discovery budget, not every cluster.
-- **Cache** under `.data/signal/llm-cache` (override with `SIGNAL_LLM_CACHE_DIR`).
+- **Structured output**: Ollama `format` receives an explicit JSON Schema (not generic JSON mode). Prompts require `implications`/`whatHappened`/`whyItMatters` as strings; coerce joins equivalent array forms before strict Zod.
+- **Cache** under `.data/signal/llm-cache` (override with `SIGNAL_LLM_CACHE_DIR`). Only Zod-validated responses are written; `LLM_CACHE_SCHEMA_VERSION` invalidates legacy/poisoned entries.
+- **Bounded repair**: one corrective Ollama call on Zod failure; no silent heuristic substitute.
+- **CLI env**: doctor/smoke/benchmark/pipeline/eval load root `.env` / `.env.local` (shell env wins).
 - **Paid OpenAI** only when `SIGNAL_LLM_PROVIDER=openai` and `OPENAI_API_KEY` set.
 - Explicit heuristic after AI failure only if `SIGNAL_ALLOW_HEURISTIC_FALLBACK=true`.
 
 ## Remaining blockers
 
 1. Founder-side live run on Intel MacBook (CPU latency may be high — concurrency=1 by design).
-2. Optional: stream TTFT metrics once streaming UX is desired (benchmark notes wall/eval metrics today).
+2. Optional: stream TTFT metrics once streaming UX is desired (benchmark notes wall/eval + Zod `jsonOk` today).
 3. Quality tuning of compact prompts after first real briefing review.

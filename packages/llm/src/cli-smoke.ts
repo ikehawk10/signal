@@ -1,8 +1,10 @@
-import { ANALYZE_PROMPT_VERSION, getLlmConfig } from "./config.js";
 import { analyzeStory } from "./analyze.js";
+import { ANALYZE_PROMPT_VERSION, getLlmConfig } from "./config.js";
+import { loadRootEnv } from "./load-env.js";
 import { checkOllamaHealth } from "./ollama.js";
 
 async function main() {
+  loadRootEnv();
   const cfg = getLlmConfig();
   console.log(`Smoke: provider=${cfg.provider} model=${cfg.ollamaModel}`);
 
@@ -15,6 +17,7 @@ async function main() {
     }
   }
 
+  const started = Date.now();
   const result = await analyzeStory({
     clusterTitle: "Central banks hold rates as inflation cools",
     topics: ["business"],
@@ -38,6 +41,7 @@ async function main() {
       },
     ],
   });
+  const wallMs = Date.now() - started;
 
   const failed = result.analysis.warnings.some((w) =>
     w.startsWith("AI_INFERENCE_FAILED"),
@@ -50,8 +54,10 @@ async function main() {
         analysisMode: result.analysis.analysisMode,
         analysisPass: result.analysis.analysisPass,
         whatHappened: result.analysis.whatHappened,
+        implicationsType: typeof result.analysis.implications,
         claimCount: result.analysis.claims.length,
         grounded: result.analysis.evidenceIntegrity?.groundedClaimCount,
+        wallMs,
         warnings: result.analysis.warnings,
         failed,
       },

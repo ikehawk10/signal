@@ -1,12 +1,30 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StoryAnalysisSchema } from "@signal/domain";
-import { analyzeStory, coerceLlmAnalysisJson } from "./analyze.js";
-import { buildCacheFingerprint, clearPersistentCacheForTests } from "./cache.js";
-import { getLlmConfig } from "./config.js";
+import {
+  analyzeStory,
+  coerceLlmAnalysisJson,
+  tryParseStoryAnalysis,
+} from "./analyze.js";
+import {
+  buildCacheFingerprint,
+  clearPersistentCacheForTests,
+  writePersistentCache,
+  readPersistentCache,
+} from "./cache.js";
+import {
+  getLlmConfig,
+  LLM_CACHE_SCHEMA_VERSION,
+  ANALYZE_PROMPT_VERSION,
+} from "./config.js";
 import { checkOllamaHealth } from "./ollama.js";
-import { resetCostLedgerForTests, completeJson } from "./provider.js";
+import {
+  resetCostLedgerForTests,
+  completeJson,
+  commitValidatedCache,
+} from "./provider.js";
 import { shortlistClusterIds } from "./shortlist.js";
 import { writeProgress, readProgress } from "./progress.js";
+import { joinStringField } from "./analysis-json-schema.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -88,7 +106,7 @@ describe("ollama provider contract (mocked)", () => {
     expect(health.modelAvailable).toBe(false);
   });
 
-  it("completeJson uses Ollama native chat + caches", async () => {
+  it("completeJson uses Ollama native chat; caches only after commitValidatedCache", async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signal-llm-"));
     process.env.SIGNAL_LLM_PROVIDER = "ollama";
     process.env.SIGNAL_LLM_CACHE_DIR = path.join(tmp, "cache");
@@ -121,7 +139,7 @@ describe("ollama provider contract (mocked)", () => {
       },
     };
 
-    const fetchMock = vi.fn(async (url: string | URL) => {
+    const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
       const u = String(url);
       if (u.endsWith("/api/tags")) {
         return new Response(JSON.stringify({ models: [{ name: "qwen3:4b" }] }), {
@@ -129,6 +147,12 @@ describe("ollama provider contract (mocked)", () => {
         });
       }
       if (u.endsWith("/api/chat")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          format?: unknown;
+        };
+        expect(body.format).toBeTruthy();
+        expect(body.format).not.toBe("json");
+        expect(typeof body.format).toBe("object");
         return new Response(
           JSON.stringify({
             message: { content: JSON.stringify(payload) },
@@ -147,22 +171,41 @@ describe("ollama provider contract (mocked)", () => {
       system: "sys",
       user: "user",
       operation: "test",
+      formatSchema: { type: "object", properties: { whatHappened: { type: "string" } } },
     });
     expect(first.content).toContain("Central banks");
     expect(first.provider).toBe("ollama");
     expect(first.degraded).toBe(false);
+    expect(first.fingerprint).toBeTruthy();
+
+    // Without commitValidatedCache, second call must hit the network again.
+    const secondBeforeCommit = await completeJson({
+      system: "sys",
+      user: "user",
+      operation: "test",
+      formatSchema: { type: "object", properties: { whatHappened: { type: "string" } } },
+    });
+    expect(secondBeforeCommit.cacheHit).toBeFalsy();
+
+    commitValidatedCache({
+      fingerprint: first.fingerprint!,
+      content: first.content!,
+      provider: String(first.provider),
+      model: first.model,
+      promptVersion: first.promptVersion ?? ANALYZE_PROMPT_VERSION,
+    });
 
     const second = await completeJson({
       system: "sys",
       user: "user",
       operation: "test",
+      formatSchema: { type: "object", properties: { whatHappened: { type: "string" } } },
     });
     expect(second.cacheHit).toBe(true);
-    // tags + chat once; second call should not hit chat again
     const chatCalls = fetchMock.mock.calls.filter((c) =>
       String(c[0]).endsWith("/api/chat"),
     );
-    expect(chatCalls.length).toBe(1);
+    expect(chatCalls.length).toBe(2);
   });
 
   it("analyzeStory with mocked Ollama returns llm mode and no silent heuristic", async () => {
@@ -263,6 +306,213 @@ describe("ollama provider contract (mocked)", () => {
     expect((coerced.framing as { tone: string }).tone).toBe("unknown");
     const parsed = StoryAnalysisSchema.parse(coerced);
     expect(parsed.claims[0]?.id).toBeTruthy();
+  });
+
+  it("normalizes implications-as-array to string (Qwen3 regression)", () => {
+    expect(joinStringField(["Watch CPI", "Watch Fed minutes"])).toBe(
+      "Watch CPI Watch Fed minutes",
+    );
+    const coerced = coerceLlmAnalysisJson({
+      whatHappened: ["Banks held rates.", "Inflation cooled."],
+      whyItMatters: "Credit conditions.",
+      implications: ["Watch the next CPI print.", "Avoid over-extrapolating."],
+      claims: [
+        {
+          id: "c1",
+          text: "Banks held rates",
+          label: "fact",
+          citations: [
+            {
+              articleId: "a1",
+              url: "https://www.reuters.com/fixture/rates",
+              publisher: "Reuters",
+              quoteSpan: "Officials signaled patience",
+            },
+          ],
+        },
+      ],
+      framing: { tone: "neutral", summary: "Calm" },
+    }) as Record<string, unknown>;
+    expect(typeof coerced.implications).toBe("string");
+    expect(typeof coerced.whatHappened).toBe("string");
+    const parsed = StoryAnalysisSchema.parse(coerced);
+    expect(parsed.implications).toContain("Watch the next CPI print.");
+    expect(parsed.whatHappened).toContain("Banks held rates.");
+  });
+
+  it("tryParseStoryAnalysis rejects invalid and accepts normalized array fields", () => {
+    const bad = tryParseStoryAnalysis(`{"whatHappened":"only"}`);
+    expect(bad.ok).toBe(false);
+
+    const good = tryParseStoryAnalysis(
+      JSON.stringify({
+        whatHappened: "Banks held rates.",
+        whyItMatters: "Credit.",
+        implications: ["Watch CPI", "Watch wages"],
+        claims: [
+          {
+            id: "c1",
+            text: "Held rates",
+            label: "fact",
+            citations: [
+              {
+                articleId: "a1",
+                url: "https://www.reuters.com/fixture/rates",
+                publisher: "Reuters",
+              },
+            ],
+          },
+        ],
+        framing: { tone: "neutral", summary: "Calm" },
+      }),
+    );
+    expect(good.ok).toBe(true);
+    if (good.ok) {
+      expect(typeof good.analysis.implications).toBe("string");
+      expect(good.analysis.implications).toContain("Watch CPI");
+    }
+  });
+
+  it("rejects legacy unvalidated cache entries", () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signal-cache-"));
+    process.env.SIGNAL_LLM_CACHE_DIR = path.join(tmp, "cache");
+    const fp = "deadbeef";
+    const dir = path.join(tmp, "cache");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, `${fp}.json`),
+      JSON.stringify({
+        content: '{"implications":["poison"]}',
+        provider: "ollama",
+        model: "qwen3:4b",
+        promptVersion: "old",
+        createdAt: new Date().toISOString(),
+        fingerprint: fp,
+        // missing validated + cacheSchemaVersion
+      }),
+    );
+    expect(readPersistentCache(fp)).toBeNull();
+    expect(fs.existsSync(path.join(dir, `${fp}.json`))).toBe(false);
+  });
+
+  it("analyzeStory succeeds when model returns implications as array", async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signal-llm-"));
+    process.env.SIGNAL_LLM_PROVIDER = "ollama";
+    process.env.SIGNAL_LLM_CACHE_DIR = path.join(tmp, "cache");
+    resetCostLedgerForTests();
+
+    const payload = {
+      whatHappened: "Banks held rates.",
+      whyItMatters: "Credit conditions.",
+      // Reproduce the founder failure mode: Qwen3 returns an array.
+      implications: ["Watch CPI.", "Watch wage data."],
+      claims: [
+        {
+          id: "c1",
+          text: "Banks held rates",
+          label: "fact",
+          citations: [
+            {
+              articleId: "a1",
+              url: sampleSources[0]!.url,
+              publisher: "Reuters",
+              quoteSpan: "Officials signaled patience",
+            },
+          ],
+        },
+      ],
+      framing: { tone: "neutral", summary: "Calm coverage" },
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const u = String(url);
+        if (u.endsWith("/api/tags")) {
+          return new Response(JSON.stringify({ models: [{ name: "qwen3:4b" }] }), {
+            status: 200,
+          });
+        }
+        if (u.endsWith("/api/chat")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            format?: { required?: string[] };
+          };
+          expect(body.format && typeof body.format).toBe("object");
+          expect(body.format?.required).toContain("implications");
+        }
+        return new Response(
+          JSON.stringify({ message: { content: JSON.stringify(payload) } }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const result = await analyzeStory({
+      clusterTitle: "Central banks hold rates",
+      topics: ["business"],
+      sources: sampleSources,
+    });
+    expect(result.analysis.analysisMode).toBe("llm");
+    expect(result.analysis.warnings.some((w) => w.startsWith("AI_INFERENCE_FAILED"))).toBe(
+      false,
+    );
+    expect(typeof result.analysis.implications).toBe("string");
+    expect(result.analysis.implications).toContain("Watch CPI.");
+    StoryAnalysisSchema.parse(result.analysis);
+
+    // Second call should hit validated cache (no silent poison).
+    const second = await analyzeStory({
+      clusterTitle: "Central banks hold rates",
+      topics: ["business"],
+      sources: sampleSources,
+    });
+    expect(second.analysis.warnings.some((w) => /persistent inference cache/i.test(w))).toBe(
+      true,
+    );
+  });
+
+  it("does not cache invalid responses; acceptCached drops poison", async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signal-llm-"));
+    process.env.SIGNAL_LLM_PROVIDER = "ollama";
+    process.env.SIGNAL_LLM_CACHE_DIR = path.join(tmp, "cache");
+    resetCostLedgerForTests();
+
+    const invalid = JSON.stringify({ whatHappened: "only" });
+    const fingerprint = buildCacheFingerprint({
+      promptVersion: ANALYZE_PROMPT_VERSION,
+      operation: "poison-test",
+      system: "s",
+      user: "u",
+    });
+    // Simulate a mistakenly validated-but-schema-invalid entry.
+    writePersistentCache({
+      content: invalid,
+      provider: "ollama",
+      model: "qwen3:4b",
+      promptVersion: ANALYZE_PROMPT_VERSION,
+      cacheSchemaVersion: LLM_CACHE_SCHEMA_VERSION,
+      createdAt: new Date().toISOString(),
+      fingerprint,
+      validated: true,
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("ECONNREFUSED");
+      }),
+    );
+
+    const live = await completeJson({
+      system: "s",
+      user: "u",
+      operation: "poison-test",
+      promptVersion: ANALYZE_PROMPT_VERSION,
+      acceptCached: (content) => tryParseStoryAnalysis(content).ok,
+    });
+    expect(live.cacheHit).toBeFalsy();
+    expect(live.content).toBeNull();
+    expect(readPersistentCache(fingerprint)).toBeNull();
   });
 
   it("shortlists by importance and discovery", () => {
