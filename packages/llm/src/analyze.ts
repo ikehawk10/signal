@@ -8,17 +8,24 @@ import {
   heuristicFraming,
   lookupSourceLean,
   sanitizeUntrustedText,
-  wrapUntrustedContext,
   validateClaimCitations,
 } from "@signal/domain";
+import {
+  STORY_ANALYSIS_OLLAMA_FORMAT,
+  asStringArray,
+  joinStringField,
+} from "./analysis-json-schema.js";
 import { ANALYZE_PROMPT_VERSION, getLlmConfig } from "./config.js";
 import {
+  buildAnalysisRepairUser,
   buildCompactAnalyzeSystem,
   buildCompactAnalyzeUser,
 } from "./prompts.js";
 import {
+  commitValidatedCache,
   completeJson,
   getCostLedger,
+  invalidateCacheEntry,
   recordValidationFailure,
 } from "./provider.js";
 
@@ -290,11 +297,20 @@ function failedAiResult(input: AnalyzeInput, error: string, modelInfo: string): 
 
 /**
  * Coerce partial 4B JSON into a Zod-ready shape without inventing facts.
+ * Normalizes equivalent representations (e.g. implications array → joined string).
  * Framing/arrays get safe empty defaults; missing core narrative fields still fail Zod.
  */
 export function coerceLlmAnalysisJson(raw: unknown): unknown {
   if (!raw || typeof raw !== "object") return raw;
   const o = { ...(raw as Record<string, unknown>) };
+
+  const what = joinStringField(o.whatHappened);
+  const why = joinStringField(o.whyItMatters);
+  const impl = joinStringField(o.implications);
+  if (what !== undefined) o.whatHappened = what;
+  if (why !== undefined) o.whyItMatters = why;
+  if (impl !== undefined) o.implications = impl;
+
   if (!o.framing || typeof o.framing !== "object") {
     o.framing = {
       tone: "unknown",
@@ -308,12 +324,15 @@ export function coerceLlmAnalysisJson(raw: unknown): unknown {
   } else {
     const f = { ...(o.framing as Record<string, unknown>) };
     f.tone = f.tone ?? "unknown";
-    f.emotionalLanguage = f.emotionalLanguage ?? [];
-    f.selectiveEmphasis = f.selectiveEmphasis ?? [];
-    f.coverageDifferences = f.coverageDifferences ?? [];
-    f.summary = f.summary ?? "";
+    f.emotionalLanguage = asStringArray(f.emotionalLanguage);
+    f.selectiveEmphasis = asStringArray(f.selectiveEmphasis);
+    f.coverageDifferences = Array.isArray(f.coverageDifferences)
+      ? f.coverageDifferences
+      : [];
+    const summary = joinStringField(f.summary);
+    f.summary = summary ?? "";
     f.confidence = f.confidence ?? "unknown";
-    f.evidence = f.evidence ?? [];
+    f.evidence = asStringArray(f.evidence);
     o.framing = f;
   }
   if (!Array.isArray(o.claims)) o.claims = [];
@@ -329,7 +348,8 @@ export function coerceLlmAnalysisJson(raw: unknown): unknown {
     }
     const claim = { ...(c as Record<string, unknown>) };
     claim.id = String(claim.id ?? `c${i + 1}`);
-    claim.text = String(claim.text ?? "").trim() || "Empty claim text.";
+    const claimText = joinStringField(claim.text);
+    claim.text = claimText || "Empty claim text.";
     claim.label = claim.label ?? "unknown";
     claim.citations = Array.isArray(claim.citations) ? claim.citations : [];
     claim.contradictedBy = Array.isArray(claim.contradictedBy)
@@ -338,11 +358,88 @@ export function coerceLlmAnalysisJson(raw: unknown): unknown {
     return claim;
   });
   o.sourceLeans = Array.isArray(o.sourceLeans) ? o.sourceLeans : [];
-  o.events = Array.isArray(o.events) ? o.events : [];
-  o.comparisonNotes = Array.isArray(o.comparisonNotes) ? o.comparisonNotes : [];
-  o.warnings = Array.isArray(o.warnings) ? o.warnings : [];
+  o.events = asStringArray(o.events);
+  o.comparisonNotes = asStringArray(o.comparisonNotes);
+  o.warnings = asStringArray(o.warnings);
   o.analysisMode = "llm";
   return o;
+}
+
+/** Try parse + coerce + Zod. Returns error message on failure. */
+export function tryParseStoryAnalysis(content: string): {
+  ok: true;
+  analysis: StoryAnalysis;
+  normalizedJson: string;
+} | {
+  ok: false;
+  error: string;
+} {
+  try {
+    const parsed = JSON.parse(content) as unknown;
+    const withMode = coerceLlmAnalysisJson(parsed);
+    const analysis = StoryAnalysisSchema.parse(withMode);
+    return {
+      ok: true,
+      analysis,
+      normalizedJson: JSON.stringify(withMode),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+function finalizeLlmAnalysis(
+  input: AnalyzeInput,
+  analysis: StoryAnalysis,
+  meta: {
+    provider: string;
+    model: string;
+    latencyMs?: number;
+    cacheHit?: boolean;
+    repaired?: boolean;
+  },
+): AnalyzeResult {
+  const allowedUrls = input.sources.map((s) => s.url);
+  analysis.claims = validateClaimCitations(
+    analysis.claims.map((c) => ({
+      ...c,
+      citations: filterGroundedCitations(c.citations, allowedUrls),
+    })),
+    allowedUrls,
+  );
+  analysis.evidenceIntegrity = buildEvidenceIntegrity({
+    claims: analysis.claims,
+    allowedUrls,
+    sources: input.sources,
+    coverageMode: "excerpt",
+  });
+  analysis.analysisPass = "single_pass_llm";
+  const stages: AnalysisStageResult[] = ANALYSIS_STAGE_ORDER.map((name) =>
+    stage(
+      name,
+      `Mapped from one ${meta.provider} JSON completion`,
+      "ok",
+      meta.latencyMs,
+    ),
+  );
+  analysis.stages = stages;
+  analysis.warnings = [
+    ...(analysis.warnings ?? []),
+    `Provider ${meta.provider}:${meta.model}; prompt ${ANALYZE_PROMPT_VERSION}; single-pass checklist (not multi-call stages).`,
+    "Citation validity ≠ semantic truth — URLs prove grounding, not correctness.",
+    ...(meta.cacheHit ? ["Served from persistent inference cache."] : []),
+    ...(meta.repaired ? ["Bounded schema repair applied once after initial Zod failure."] : []),
+  ];
+  // Force unknown lean unless documented helper agrees — small models invent lean.
+  analysis.sourceLeans = input.sources.map((s) => lookupSourceLean(s.publisher));
+  return {
+    analysis,
+    modelInfo: `${meta.provider}:${meta.model}`,
+    stages,
+  };
 }
 
 async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> {
@@ -350,45 +447,40 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
   if (cfg.provider === "heuristic") return null;
 
   const allowedUrls = input.sources.map((s) => s.url);
-  // Keep untrusted wrapping for injection resistance while using compact JSON payload.
-  const wrapped = input.sources
-    .slice(0, 4)
-    .map((s, i) =>
-      wrapUntrustedContext(
-        `s${i}`,
-        JSON.stringify({
-          articleId: s.articleId,
-          url: s.url,
-          publisher: s.publisher,
-          title: s.title.slice(0, 160),
-          snippet: s.snippet.slice(0, 280),
-        }),
-        allowedUrls,
-      ),
-    )
-    .join("\n");
+  const depth = input.depth ?? "standard";
+  const system = buildCompactAnalyzeSystem(depth);
+  const user = buildCompactAnalyzeUser({
+    clusterTitle: input.clusterTitle,
+    topics: input.topics,
+    sources: input.sources,
+    allowedUrls,
+    horizon: input.experienceHints?.horizon,
+    discovery: input.experienceHints?.discovery,
+  });
 
-  const system = buildCompactAnalyzeSystem(input.depth ?? "standard");
-  const user =
-    buildCompactAnalyzeUser({
-      clusterTitle: input.clusterTitle,
-      topics: input.topics,
-      sources: input.sources,
-      allowedUrls,
-      horizon: input.experienceHints?.horizon,
-      discovery: input.experienceHints?.discovery,
-    }) + `\n\nWrapped sources:\n${wrapped}`;
+  const formatSchema = STORY_ANALYSIS_OLLAMA_FORMAT as unknown as Record<
+    string,
+    unknown
+  >;
+  // Short depth → fewer predicted tokens on Intel CPU without dropping grounding rules.
+  const numPredict =
+    depth === "short"
+      ? Math.min(cfg.ollamaNumPredict, 520)
+      : cfg.ollamaNumPredict;
 
   const completion = await completeJson({
     system,
     user,
     operation: "analyze_story_single_pass",
     promptVersion: ANALYZE_PROMPT_VERSION,
+    formatSchema,
+    numPredict,
     cacheParts: [
       input.clusterTitle,
       ...input.sources.map((s) => `${s.url}|${s.title}|${s.snippet}`),
-      input.depth ?? "standard",
+      depth,
     ],
+    acceptCached: (content) => tryParseStoryAnalysis(content).ok,
   });
 
   if (!completion.content) {
@@ -399,54 +491,102 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
     );
   }
 
-  try {
-    const parsed = JSON.parse(completion.content) as unknown;
-    const withMode = coerceLlmAnalysisJson(parsed);
-    const analysis = StoryAnalysisSchema.parse(withMode);
-    analysis.claims = validateClaimCitations(
-      analysis.claims.map((c) => ({
-        ...c,
-        citations: filterGroundedCitations(c.citations, allowedUrls),
-      })),
-      allowedUrls,
-    );
-    analysis.evidenceIntegrity = buildEvidenceIntegrity({
-      claims: analysis.claims,
-      allowedUrls,
-      sources: input.sources,
-      coverageMode: "excerpt",
-    });
-    analysis.analysisPass = "single_pass_llm";
-    const stages: AnalysisStageResult[] = ANALYSIS_STAGE_ORDER.map((name) =>
-      stage(
-        name,
-        `Mapped from one ${completion.provider} JSON completion`,
-        "ok",
-        completion.latencyMs,
-      ),
-    );
-    analysis.stages = stages;
-    analysis.warnings = [
-      ...(analysis.warnings ?? []),
-      `Provider ${completion.provider}:${completion.model}; prompt ${ANALYZE_PROMPT_VERSION}; single-pass checklist (not multi-call stages).`,
-      "Citation validity ≠ semantic truth — URLs prove grounding, not correctness.",
-      ...(completion.cacheHit ? ["Served from persistent inference cache."] : []),
-    ];
-    // Force unknown lean unless documented helper agrees — small models invent lean.
-    analysis.sourceLeans = input.sources.map((s) => lookupSourceLean(s.publisher));
-    return {
-      analysis,
-      modelInfo: `${completion.provider}:${completion.model}`,
-      stages,
-    };
-  } catch (err) {
+  let parsed = tryParseStoryAnalysis(completion.content);
+  let repaired = false;
+
+  // Bounded schema repair: one corrective call only (no inventing facts).
+  if (!parsed.ok && !completion.cacheHit && cfg.provider === "ollama") {
     recordValidationFailure();
+    if (completion.fingerprint) {
+      invalidateCacheEntry(completion.fingerprint);
+    }
+    const repairUser = buildAnalysisRepairUser({
+      previousJson: completion.content,
+      zodError: parsed.error,
+    });
+    const repair = await completeJson({
+      system,
+      user: repairUser,
+      operation: "analyze_story_schema_repair",
+      promptVersion: `${ANALYZE_PROMPT_VERSION}:repair`,
+      formatSchema,
+      numPredict: Math.min(numPredict, 520),
+      cacheParts: [
+        input.clusterTitle,
+        "repair",
+        parsed.error.slice(0, 200),
+        ...input.sources.map((s) => s.url),
+      ],
+      acceptCached: (content) => tryParseStoryAnalysis(content).ok,
+    });
+    if (repair.content) {
+      const repairedParsed = tryParseStoryAnalysis(repair.content);
+      if (repairedParsed.ok) {
+        parsed = repairedParsed;
+        repaired = true;
+        if (repair.fingerprint && repair.promptVersion) {
+          commitValidatedCache({
+            fingerprint: repair.fingerprint,
+            content: repairedParsed.normalizedJson,
+            provider: String(repair.provider),
+            model: repair.model,
+            promptVersion: repair.promptVersion,
+          });
+        }
+        // Also commit under original fingerprint so retries hit valid cache.
+        if (completion.fingerprint && completion.promptVersion) {
+          commitValidatedCache({
+            fingerprint: completion.fingerprint,
+            content: repairedParsed.normalizedJson,
+            provider: String(repair.provider),
+            model: repair.model,
+            promptVersion: completion.promptVersion,
+          });
+        }
+        return finalizeLlmAnalysis(input, repairedParsed.analysis, {
+          provider: String(repair.provider),
+          model: repair.model,
+          latencyMs: (completion.latencyMs ?? 0) + (repair.latencyMs ?? 0),
+          repaired: true,
+        });
+      }
+    }
+  }
+
+  if (!parsed.ok) {
+    recordValidationFailure();
+    if (completion.fingerprint) {
+      invalidateCacheEntry(completion.fingerprint);
+    }
     return failedAiResult(
       input,
-      `JSON/Zod validation failed: ${err instanceof Error ? err.message : String(err)}`,
+      `JSON/Zod validation failed: ${parsed.error}`,
       `${completion.provider}:${completion.model}`,
     );
   }
+
+  // Cache only successfully validated (normalized) responses.
+  if (
+    !completion.cacheHit &&
+    completion.fingerprint &&
+    completion.promptVersion
+  ) {
+    commitValidatedCache({
+      fingerprint: completion.fingerprint,
+      content: parsed.normalizedJson,
+      provider: String(completion.provider),
+      model: completion.model,
+      promptVersion: completion.promptVersion,
+    });
+  }
+
+  return finalizeLlmAnalysis(input, parsed.analysis, {
+    provider: String(completion.provider),
+    model: completion.model,
+    latencyMs: completion.latencyMs,
+    cacheHit: completion.cacheHit,
+    repaired,
+  });
 }
 
 /**

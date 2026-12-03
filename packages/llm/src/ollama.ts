@@ -98,13 +98,17 @@ export async function checkOllamaHealth(
 }
 
 /**
- * Native Ollama chat with JSON format. Disables thinking when supported.
+ * Native Ollama chat with structured JSON Schema `format` (preferred) or
+ * generic JSON mode. Disables thinking when supported.
  * Server-side only — never expose base URL to the browser.
  */
 export async function ollamaChatJson(input: {
   system: string;
   user: string;
   cfg?: LlmRuntimeConfig;
+  /** Explicit JSON Schema object for Ollama constrained decoding (not `"json"`). */
+  formatSchema?: Record<string, unknown>;
+  numPredict?: number;
 }): Promise<OllamaChatResult> {
   const cfg = input.cfg ?? getLlmConfig();
   return withConcurrency(async () => {
@@ -115,15 +119,16 @@ export async function ollamaChatJson(input: {
         const body: Record<string, unknown> = {
           model: cfg.ollamaModel,
           stream: false,
-          format: "json",
+          // Prefer explicit schema so 4B models emit the right field types.
+          format: input.formatSchema ?? "json",
           messages: [
             { role: "system", content: input.system },
             { role: "user", content: input.user },
           ],
           options: {
-            temperature: 0.2,
+            temperature: 0.1,
             num_ctx: cfg.ollamaNumCtx,
-            num_predict: cfg.ollamaNumPredict,
+            num_predict: input.numPredict ?? cfg.ollamaNumPredict,
           },
           // Qwen3 / recent Ollama: disable extended thinking for structured jobs
           think: false,

@@ -25,6 +25,7 @@ import {
   getCostLedger,
   getLlmConfig,
   getValidationFailureCount,
+  loadRootEnv,
   shortlistClusterIds,
   writeProgress,
 } from "@signal/llm";
@@ -733,6 +734,7 @@ async function buildEdition(
 }
 
 async function main() {
+  loadRootEnv();
   const fixtureOnly =
     process.argv.includes("--fixture") ||
     process.env.SIGNAL_DATA_MODE === "fixture";

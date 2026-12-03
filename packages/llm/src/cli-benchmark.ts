@@ -1,9 +1,13 @@
+import { tryParseStoryAnalysis } from "./analyze.js";
 import { ANALYZE_PROMPT_VERSION, getLlmConfig } from "./config.js";
+import { loadRootEnv } from "./load-env.js";
 import { checkOllamaHealth, ollamaChatJson } from "./ollama.js";
+import { STORY_ANALYSIS_OLLAMA_FORMAT } from "./analysis-json-schema.js";
 import { buildCompactAnalyzeSystem, buildCompactAnalyzeUser } from "./prompts.js";
 import { resetCostLedgerForTests } from "./provider.js";
 
 async function main() {
+  loadRootEnv();
   const cfg = getLlmConfig();
   if (cfg.provider !== "ollama") {
     console.error("Set SIGNAL_LLM_PROVIDER=ollama for benchmarks.");
@@ -36,24 +40,38 @@ async function main() {
     discovery: false,
   });
 
+  const formatSchema = STORY_ANALYSIS_OLLAMA_FORMAT as unknown as Record<
+    string,
+    unknown
+  >;
   const runs = Math.max(1, Number(process.argv[2] ?? 1) || 1);
   const samples = [];
   for (let i = 0; i < runs; i++) {
     const started = Date.now();
-    const result = await ollamaChatJson({ system, user, cfg });
+    const result = await ollamaChatJson({
+      system,
+      user,
+      cfg,
+      formatSchema,
+      numPredict: Math.min(cfg.ollamaNumPredict, 520),
+    });
     const wallMs = Date.now() - started;
     const tps =
       result.evalCount && result.evalDurationNs
         ? result.evalCount / (result.evalDurationNs / 1e9)
         : undefined;
-    // Approximate TTFT unavailable without streaming; report wall + eval metrics instead.
+    const schema = result.content
+      ? tryParseStoryAnalysis(result.content)
+      : { ok: false as const, error: result.error ?? "empty" };
     samples.push({
       wallMs,
       latencyMs: result.latencyMs,
       promptEvalCount: result.promptEvalCount,
       evalCount: result.evalCount,
       tokensPerSecond: tps,
-      jsonOk: Boolean(result.content && result.content.trim().startsWith("{")),
+      /** Actual Zod schema validation after coerce — not “starts with `{`”. */
+      jsonOk: schema.ok,
+      schemaError: schema.ok ? undefined : schema.error.slice(0, 240),
       error: result.error,
       loadDurationMs: result.loadDurationNs
         ? result.loadDurationNs / 1e6
@@ -72,15 +90,17 @@ async function main() {
         promptVersion: ANALYZE_PROMPT_VERSION,
         model: cfg.ollamaModel,
         numCtx: cfg.ollamaNumCtx,
+        format: "json_schema",
         runs,
         jsonSuccessRate: ok / samples.length,
+        schemaValidation: "StoryAnalysisSchema after coerce",
         samples,
         estimates: {
           avgWallMsPerStory: avgWall,
           estimatedFullBriefingMinutesAt10Stories: Number(
             briefingEstimateMin.toFixed(2),
           ),
-          note: "TTFT requires streaming; wall/eval metrics reported instead. Not fabricated.",
+          note: "TTFT requires streaming; wall/eval metrics reported instead. Not fabricated. jsonOk = Zod schema validation.",
         },
       },
       null,
