@@ -12,8 +12,11 @@ import {
  * Documented publisher orientation registry.
  * Political orientation ≠ factual reliability.
  * Only apply lean when methodology + provenance are recorded; otherwise unknown.
+ *
+ * Matching is alias/substring aware. See docs/SOURCE_ORIENTATION.md.
  */
 export interface DocumentedOrientation {
+  match: RegExp;
   lean: EditorialLean;
   /** Short human-readable provenance (charts, public editor statements, etc.). */
   evidence: string[];
@@ -23,86 +26,82 @@ export interface DocumentedOrientation {
   factualReliabilityNote: string;
 }
 
-const DOCUMENTED_ORIENTATIONS: Record<string, DocumentedOrientation> = {
-  reuters: {
+const DEFAULT_METHODOLOGY =
+  "Secondary synthesis of public media-bias chart placements / institutional norms. Not a Signal-original content audit.";
+const DEFAULT_UNCERTAINTY =
+  "Chart methodologies differ; story-level framing can diverge from outlet averages.";
+const DEFAULT_RELIABILITY =
+  "Orientation is not a reliability score.";
+
+const DOCUMENTED_ORIENTATIONS: DocumentedOrientation[] = [
+  {
+    match: /\breuters\b/i,
     lean: "center",
     evidence: [
       "Wire-service newsroom norms; commonly rated center / least-biased in public media-bias charts (AllSides/MBFC-style summaries).",
     ],
-    methodology:
-      "Secondary synthesis of widely cited media-bias chart placements + wire-service editorial norms. Not a Signal-original content audit.",
-    uncertainty:
-      "Chart methodologies differ; story-level framing can diverge from outlet averages.",
-    factualReliabilityNote:
-      "Orientation is not a reliability score. Wire corroboration still requires independent checking.",
+    methodology: DEFAULT_METHODOLOGY,
+    uncertainty: DEFAULT_UNCERTAINTY,
+    factualReliabilityNote: DEFAULT_RELIABILITY,
   },
-  "associated press": {
+  {
+    match: /\bassociated press\b|\bap\b/i,
     lean: "center",
-    evidence: [
-      "AP wire; commonly rated center in public media-bias chart summaries.",
-    ],
-    methodology:
-      "Secondary synthesis of public media-bias chart placements + wire norms.",
+    evidence: ["AP wire; commonly rated center in public media-bias chart summaries."],
+    methodology: DEFAULT_METHODOLOGY,
     uncertainty: "Individual AP stories may carry sourced partisan quotes.",
-    factualReliabilityNote:
-      "Orientation is not a reliability score.",
+    factualReliabilityNote: DEFAULT_RELIABILITY,
   },
-  ap: {
-    lean: "center",
-    evidence: ["Alias of Associated Press."],
-    methodology: "Alias map → Associated Press entry.",
-    uncertainty: "Same as Associated Press.",
-    factualReliabilityNote: "Orientation is not a reliability score.",
-  },
-  npr: {
+  {
+    match: /\bnpr\b/i,
     lean: "center_left",
     evidence: [
       "US public media; frequently rated center-left on editorial/tone charts.",
     ],
-    methodology: "Secondary synthesis of public media-bias chart placements.",
+    methodology: DEFAULT_METHODOLOGY,
     uncertainty: "Local member stations vary; news vs opinion differs.",
-    factualReliabilityNote: "Orientation is not a reliability score.",
+    factualReliabilityNote: DEFAULT_RELIABILITY,
   },
-  "bbc news": {
+  {
+    match: /\bbbc\b/i,
     lean: "center",
     evidence: [
       "UK public broadcaster; often rated center with mild institutional lean in charts.",
     ],
-    methodology: "Secondary synthesis of public media-bias chart placements.",
+    methodology: DEFAULT_METHODOLOGY,
     uncertainty: "UK vs international desks can differ in emphasis.",
-    factualReliabilityNote: "Orientation is not a reliability score.",
+    factualReliabilityNote: DEFAULT_RELIABILITY,
   },
-  bbc: {
-    lean: "center",
-    evidence: ["Alias of BBC News."],
-    methodology: "Alias map → BBC News entry.",
-    uncertainty: "Same as BBC News.",
-    factualReliabilityNote: "Orientation is not a reliability score.",
-  },
-  "the guardian": {
+  {
+    match: /\bthe guardian\b|\bguardian\b/i,
     lean: "center_left",
     evidence: [
       "Guardian editorial pages historically center-left / progressive in public ratings.",
     ],
-    methodology: "Secondary synthesis of public media-bias chart placements.",
+    methodology: DEFAULT_METHODOLOGY,
     uncertainty: "News reporting vs opinion pages differ.",
-    factualReliabilityNote: "Orientation is not a reliability score.",
+    factualReliabilityNote: DEFAULT_RELIABILITY,
   },
-  guardian: {
-    lean: "center_left",
-    evidence: ["Alias of The Guardian."],
-    methodology: "Alias map → The Guardian entry.",
-    uncertainty: "Same as The Guardian.",
-    factualReliabilityNote: "Orientation is not a reliability score.",
-  },
-  "washington post": {
+  {
+    match: /\bwashington post\b|\bwapo\b/i,
     lean: "center_left",
     evidence: ["Often rated center-left in US media-bias survey summaries."],
-    methodology: "Secondary synthesis of public media-bias chart placements.",
+    methodology: DEFAULT_METHODOLOGY,
     uncertainty: "Newsroom vs opinion separation matters.",
-    factualReliabilityNote: "Orientation is not a reliability score.",
+    factualReliabilityNote: DEFAULT_RELIABILITY,
   },
-  "wall street journal": {
+  {
+    match: /\bnew york times\b|\bnytimes\b|\bnyt\b/i,
+    lean: "center_left",
+    evidence: [
+      "Newsroom often rated center-left in US media bias surveys; opinion pages separate.",
+    ],
+    methodology: DEFAULT_METHODOLOGY,
+    uncertainty: DEFAULT_UNCERTAINTY,
+    factualReliabilityNote: DEFAULT_RELIABILITY,
+  },
+  {
+    match: /\bwall street journal\b|\bwsj\b/i,
     lean: "center_right",
     evidence: [
       "Newsroom often rated center-ish; opinion pages historically center-right.",
@@ -110,29 +109,94 @@ const DOCUMENTED_ORIENTATIONS: Record<string, DocumentedOrientation> = {
     methodology:
       "Secondary synthesis noting news/opinion split in public commentary.",
     uncertainty: "Collapsing news+opinion into one lean is imprecise.",
-    factualReliabilityNote: "Orientation is not a reliability score.",
+    factualReliabilityNote: DEFAULT_RELIABILITY,
   },
-  wsj: {
+  {
+    match: /\bfox news\b/i,
     lean: "center_right",
-    evidence: ["Alias of Wall Street Journal."],
-    methodology: "Alias map → Wall Street Journal entry.",
-    uncertainty: "Same as Wall Street Journal.",
-    factualReliabilityNote: "Orientation is not a reliability score.",
+    evidence: [
+      "US cable outlet frequently rated right / center-right on political coverage charts.",
+    ],
+    methodology: DEFAULT_METHODOLOGY,
+    uncertainty: DEFAULT_UNCERTAINTY,
+    factualReliabilityNote: DEFAULT_RELIABILITY,
   },
-};
+  {
+    match: /\bsky news\b/i,
+    lean: "center",
+    evidence: [
+      "UK/AU broadcast brand; often rated center with outlet-specific variation — treat as approximate.",
+    ],
+    methodology: DEFAULT_METHODOLOGY,
+    uncertainty: DEFAULT_UNCERTAINTY,
+    factualReliabilityNote: DEFAULT_RELIABILITY,
+  },
+  {
+    match: /\bbloomberg\b/i,
+    lean: "center",
+    evidence: ["Financial newswire; commonly rated center on political charts."],
+    methodology: DEFAULT_METHODOLOGY,
+    uncertainty: DEFAULT_UNCERTAINTY,
+    factualReliabilityNote: DEFAULT_RELIABILITY,
+  },
+  {
+    match: /\bars technica\b/i,
+    lean: "center_left",
+    evidence: ["Tech publication; commonly rated mild center-left on media charts."],
+    methodology: DEFAULT_METHODOLOGY,
+    uncertainty: DEFAULT_UNCERTAINTY,
+    factualReliabilityNote: DEFAULT_RELIABILITY,
+  },
+  {
+    match: /\btechcrunch\b/i,
+    lean: "center",
+    evidence: ["Tech/business trade press; commonly rated center on political charts."],
+    methodology: DEFAULT_METHODOLOGY,
+    uncertainty: DEFAULT_UNCERTAINTY,
+    factualReliabilityNote: DEFAULT_RELIABILITY,
+  },
+  {
+    match: /\bnasa\b/i,
+    lean: "center",
+    evidence: [
+      "US government science agency releases; institutional, not a partisan newsroom.",
+    ],
+    methodology: DEFAULT_METHODOLOGY,
+    uncertainty: DEFAULT_UNCERTAINTY,
+    factualReliabilityNote: DEFAULT_RELIABILITY,
+  },
+  // Al Jazeera intentionally omitted: insufficient evidence for confident lean.
+];
 
 export function lookupDocumentedOrientation(
   publisher: string,
 ): DocumentedOrientation | null {
+  const raw = publisher.trim();
+  if (!raw) return null;
+  for (const entry of DOCUMENTED_ORIENTATIONS) {
+    if (entry.match.test(raw)) return entry;
+  }
   for (const key of publisherLookupKeys(publisher)) {
-    const hit = DOCUMENTED_ORIENTATIONS[key];
-    if (hit) return hit;
+    for (const entry of DOCUMENTED_ORIENTATIONS) {
+      if (entry.match.test(key)) return entry;
+    }
   }
   return null;
 }
 
 export function lookupSourceLean(publisher: string): SourceLeanIndicator {
   const display = canonicalPublisherName(publisher);
+  const raw = publisher.trim();
+  if (!raw) {
+    return {
+      publisher: "unknown",
+      lean: "unknown",
+      reliabilityNote:
+        "Political lean is not a proxy for factual reliability. No publisher name supplied.",
+      evidence: [],
+      documented: false,
+    };
+  }
   const hit = lookupDocumentedOrientation(publisher);
   if (!hit) {
     return {

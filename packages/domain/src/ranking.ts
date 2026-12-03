@@ -110,6 +110,22 @@ export function scoreSignificance(
   ];
 }
 
+/** Top dimensions for inspectable why-included copy (highest score first). */
+export function topRankingDimensions(
+  dimensions: RankingDimension[],
+  count = 3,
+): RankingDimension[] {
+  return [...dimensions].sort((a, b) => b.score - a.score).slice(0, count);
+}
+
+function formatDimensionBrief(d: RankingDimension): string {
+  return `${d.key}=${d.score.toFixed(2)}`;
+}
+
+/**
+ * Inspectable inclusion rationale. Always cites ranked dimensions so a reader
+ * can see why editorial significance beat popularity/preference alone.
+ */
 export function explainInclusion(
   story: SignificanceInput,
   prefs: Preferences,
@@ -120,17 +136,24 @@ export function explainInclusion(
     string,
     RankingDimension
   >;
+  const top = topRankingDimensions(dimensions, 3);
+  const topBrief = top.map(formatDimensionBrief).join(", ");
   const consequential = (byKey.global_consequence?.score ?? 0) >= 0.72;
+  const pubs = (story.publishers ?? []).filter(Boolean);
+  const pubNote = pubs.length
+    ? ` Publishers: ${[...new Set(pubs)].slice(0, 4).join(", ")}.`
+    : "";
+
   const why =
     opts.experience === "discovery"
-      ? `Included in Discovery to expand worldview beyond top interests (worldview ${((byKey.worldview_expansion?.score ?? 0) * 100) | 0}/100 ordinal).`
+      ? `Included in Discovery to expand worldview beyond top interests (worldview ${((byKey.worldview_expansion?.score ?? 0) * 100) | 0}/100 ordinal). Top signals: ${topBrief}.${pubNote}`
       : opts.experience === "horizon"
-        ? `Included in Horizon for longer-horizon consequence (global ${(byKey.global_consequence?.score ?? 0).toFixed(2)} ordinal).`
+        ? `Included in Horizon for longer-horizon consequence (global ${(byKey.global_consequence?.score ?? 0).toFixed(2)} ordinal). Top signals: ${topBrief}.${pubNote}`
         : opts.experience === "following"
-          ? `Attached to a followed narrative because title/topic tokens matched tracked continuity.`
+          ? `Attached to a followed narrative because title/topic tokens matched tracked continuity. Top signals: ${topBrief}.${pubNote}`
           : consequential
-            ? `Lead/briefing inclusion: globally consequential floor applied so importance is not buried by preference weights.`
-            : `Briefing inclusion: blend of personal relevance and importance (rank ${opts.rank}).`;
+            ? `Lead/briefing inclusion: globally consequential floor applied so importance is not buried by preference or popularity. Top signals: ${topBrief}.${pubNote}`
+            : `Briefing inclusion: editorial blend of personal relevance and importance (rank ${opts.rank}) — not engagement/virality. Top signals: ${topBrief}.${pubNote}`;
 
   const topCats = [...prefs.categories]
     .sort((a, b) => b.weight - a.weight)
@@ -142,10 +165,10 @@ export function explainInclusion(
     dimensions,
     filterBubbleGuard:
       opts.experience === "briefing"
-        ? `Anti-filter-bubble: consequential stories stay eligible even outside [${topCats.join(", ") || "n/a"}]; Discovery reserves 1–2 outsider slots.`
+        ? `Anti-filter-bubble: consequential stories stay eligible even outside [${topCats.join(", ") || "n/a"}]; Discovery reserves 1–2 outsider slots; publisher soft-caps reduce single-feed monopoly.`
         : undefined,
     precisionNote:
-      "Scores are ordinal aids for ranking, not precise measurements of importance or truth.",
+      "Scores are ordinal aids for ranking, not precise measurements of importance or truth. Popularity/engagement is not a ranking input.",
   };
 }
 

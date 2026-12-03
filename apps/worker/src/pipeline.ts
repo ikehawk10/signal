@@ -125,11 +125,17 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
     .filter((f) => f.enabled)
     .map((f) => {
       const url = (f.configJson as { url?: string }).url;
-      const reg = SOURCE_REGISTRY.find((r) => r.name === f.name || r.url === url);
+      const reg = SOURCE_REGISTRY.find(
+        (r) =>
+          r.id === (f.configJson as { registryId?: string }).registryId ||
+          r.name === f.name ||
+          r.url === url,
+      );
       return {
         id: reg?.id ?? f.id,
         kind: "rss" as const,
         name: f.name,
+        publisher: reg?.publisher ?? f.name,
         url,
         topics: (f.topicsJson as string[])?.length
           ? (f.topicsJson as string[])
@@ -138,6 +144,7 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
         scheduleMinutes: f.scheduleMinutes ?? 60,
         licenseNotes: f.licenseNotes,
         enabledByDefault: true,
+        disabledReason: reg?.disabledReason,
       };
     })
     .filter((f) => Boolean(f.url));
@@ -384,12 +391,23 @@ async function analyzeClusters(
   const inScope = allClusters.filter((c) => clusterIds.includes(c.id));
   // Align shortlist with the same selection used when building the edition,
   // so personalized briefing picks are not skipped for lack of analysis.
+  const clusterLinks = await db.select().from(schema.clusterArticles);
+  const articleRows = await db.select().from(schema.rawArticles);
+  const publishersByCluster = new Map<string, string[]>();
+  for (const link of clusterLinks) {
+    const article = articleRows.find((a) => a.id === link.articleId);
+    if (!article?.publisher) continue;
+    const list = publishersByCluster.get(link.clusterId) ?? [];
+    if (!list.includes(article.publisher)) list.push(article.publisher);
+    publishersByCluster.set(link.clusterId, list);
+  }
   const rankable = inScope.map((c) => ({
     id: c.id,
     title: c.canonicalTitle,
     topics: (c.primaryTopics as string[]) ?? [],
     globalImportance: c.globalImportance,
     discoveryScore: c.discoveryScore,
+    publishers: publishersByCluster.get(c.id) ?? [],
   }));
   const horizonIds = [...rankable]
     .sort((a, b) => b.globalImportance - a.globalImportance)
@@ -521,8 +539,10 @@ async function buildEdition(
     analyses.map((a) => [a.clusterId, a.analysisJson as Record<string, unknown>]),
   );
   const links = await db.select().from(schema.clusterArticles);
+  const editionArticles = await db.select().from(schema.rawArticles);
   const sourceCountByCluster = new Map<string, number>();
   const relationKindsByCluster = new Map<string, string[]>();
+  const publishersByCluster = new Map<string, string[]>();
   for (const l of links) {
     sourceCountByCluster.set(
       l.clusterId,
@@ -531,6 +551,12 @@ async function buildEdition(
     const kinds = relationKindsByCluster.get(l.clusterId) ?? [];
     kinds.push(l.relationKind);
     relationKindsByCluster.set(l.clusterId, kinds);
+    const article = editionArticles.find((a) => a.id === l.articleId);
+    if (article?.publisher) {
+      const pubs = publishersByCluster.get(l.clusterId) ?? [];
+      if (!pubs.includes(article.publisher)) pubs.push(article.publisher);
+      publishersByCluster.set(l.clusterId, pubs);
+    }
   }
 
   const rankable = clusters.map((c) => ({
@@ -541,6 +567,7 @@ async function buildEdition(
     discoveryScore: c.discoveryScore,
     sourceCount: sourceCountByCluster.get(c.id) ?? 1,
     relationKinds: relationKindsByCluster.get(c.id) ?? [],
+    publishers: publishersByCluster.get(c.id) ?? [],
     summary: String(
       (analysisByCluster.get(c.id) as { whatHappened?: string } | undefined)
         ?.whatHappened ?? "",

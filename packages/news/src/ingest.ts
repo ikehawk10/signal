@@ -6,7 +6,11 @@ import {
   type NormalizedArticle,
 } from "@signal/domain";
 import { fetchRssFeed } from "./rss.js";
-import { SOURCE_REGISTRY, type SourceRegistryEntry } from "./registry.js";
+import {
+  SOURCE_REGISTRY,
+  enabledRssFeeds,
+  type SourceRegistryEntry,
+} from "./registry.js";
 
 export interface SourceHealth {
   name: string;
@@ -82,11 +86,10 @@ function freshnessHours(publishedAt?: string): number | undefined {
 /**
  * Concurrent bounded ingest over the curated registry (or DB-provided feed list).
  * Never fetches arbitrary user URLs — SSRF-checked allowlisted feeds only.
+ * Never invents articles when a feed fails. Fixtures are not fetched here.
  */
 export async function ingestRegistry(
-  feeds: SourceRegistryEntry[] = SOURCE_REGISTRY.filter(
-    (f) => f.kind === "rss" && f.enabledByDefault,
-  ),
+  feeds: SourceRegistryEntry[] = enabledRssFeeds(),
   bounds: IngestBounds = {},
 ): Promise<RegistryIngestResult> {
   const concurrency = bounds.concurrency ?? 3;
@@ -98,7 +101,30 @@ export async function ingestRegistry(
   const articles: NormalizedArticle[] = [];
   const seenCanonical = new Set<string>();
 
-  const rssFeeds = feeds.filter((f) => f.kind === "rss" && f.url);
+  // Hard isolation: never treat fixture registry rows as live RSS.
+  const rssFeeds = feeds.filter(
+    (f) => f.kind === "rss" && f.url && f.enabledByDefault !== false,
+  );
+  const skippedFixtures = feeds.filter((f) => f.kind === "fixture");
+  if (skippedFixtures.length) {
+    warnings.push(
+      `Skipped ${skippedFixtures.length} fixture registry entr${skippedFixtures.length === 1 ? "y" : "ies"} in live ingest (corpus isolation).`,
+    );
+  }
+  for (const disabled of feeds.filter(
+    (f) => f.kind === "rss" && f.enabledByDefault === false,
+  )) {
+    health.push({
+      name: disabled.name,
+      ok: false,
+      error: disabled.disabledReason ?? "Feed disabled in registry",
+      coverageMode: disabled.coverageMode,
+      articles: 0,
+    });
+    warnings.push(
+      `${disabled.name}: disabled — ${disabled.disabledReason ?? "not enabled"}. No articles fabricated.`,
+    );
+  }
 
   const results = await mapPool(rssFeeds, concurrency, async (feed) => {
     const url = feed.url!;
@@ -118,7 +144,10 @@ export async function ingestRegistry(
 
     const started = Date.now();
     const retried = await withRetries(
-      async () => fetchRssFeed(url, { publisherHint: feed.name }),
+      async () =>
+        fetchRssFeed(url, {
+          publisherHint: feed.publisher || feed.name,
+        }),
       { maxRetries, baseBackoffMs, label: feed.name },
     );
     const latencyMs = Date.now() - started;
@@ -138,26 +167,22 @@ export async function ingestRegistry(
     }
 
     const fetched = retried.value;
-    // fetchRssFeed does not throw on HTTP 404 — empty + warnings must count as failure.
-    // Never fabricate articles to fill gaps (Phase 3 trust contract).
-    if (!fetched.articles.length) {
-      const err =
+    // Treat feed-level warnings that left zero articles as a health failure.
+    if (fetched.articles.length === 0) {
+      const failMsg =
         fetched.warnings[0] ??
-        `${feed.name}: feed returned zero articles (possible broken endpoint)`;
-      const annotated = feed.operationalNotes
-        ? `${err} | ops: ${feed.operationalNotes}`
-        : err;
+        `RSS returned zero items for ${feed.name} (${url})`;
       return {
         health: {
           name: feed.name,
           ok: false,
           latencyMs,
-          error: annotated,
+          error: failMsg,
           coverageMode: feed.coverageMode,
           articles: 0,
         } satisfies SourceHealth,
         articles: [] as NormalizedArticle[],
-        warnings: [annotated, ...fetched.warnings.slice(1)],
+        warnings: fetched.warnings.length ? fetched.warnings : [failMsg],
       };
     }
 
@@ -176,6 +201,7 @@ export async function ingestRegistry(
       }
       mapped.push({
         ...a,
+        publisher: feed.publisher || a.publisher,
         canonicalUrl,
         topics: a.topics.length ? a.topics : feed.topics,
         coverageMode,
@@ -210,5 +236,20 @@ export async function ingestRegistry(
     articles.push(...r.articles);
   }
 
+  // Safety: live ingest must never mark fixture articles.
+  for (const a of articles) {
+    if (a.isFixture) {
+      a.isFixture = false;
+      warnings.push(
+        `Stripped isFixture from live article ${a.canonicalUrl ?? a.url} (corpus isolation).`,
+      );
+    }
+  }
+
   return { articles, health, warnings };
+}
+
+/** Registry snapshot used by docs/tests — full table including disabled Reuters. */
+export function listRegistry(): SourceRegistryEntry[] {
+  return [...SOURCE_REGISTRY];
 }

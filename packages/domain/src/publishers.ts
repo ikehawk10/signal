@@ -11,8 +11,14 @@ const ALIASES: Array<{ match: RegExp; canonical: string }> = [
   { match: /\bguardian\b/i, canonical: "The Guardian" },
   { match: /\bwall street journal\b|\bwsj\b/i, canonical: "Wall Street Journal" },
   { match: /\bwashington post\b|\bwapo\b/i, canonical: "Washington Post" },
+  { match: /\bnew york times\b|\bnytimes\b|\bnyt\b/i, canonical: "New York Times" },
+  { match: /\bfox news\b/i, canonical: "Fox News" },
+  { match: /\bsky news\b/i, canonical: "Sky News" },
   { match: /\bal ?jazeera\b/i, canonical: "Al Jazeera" },
   { match: /\bbloomberg\b/i, canonical: "Bloomberg" },
+  { match: /\bars technica\b/i, canonical: "Ars Technica" },
+  { match: /\btechcrunch\b/i, canonical: "TechCrunch" },
+  { match: /\bnasa\b/i, canonical: "NASA" },
   { match: /\bafp\b|agence france/i, canonical: "AFP" },
 ];
 
