@@ -1,6 +1,8 @@
-# Evaluation results — Phase 3
+# Evaluation results — Phase 3 (+ Phase 4 harness stubs)
 
-Generated: 2026-12-03T05:50:00.103Z
+Generated: 2026-12-03T15:38:41.512Z
+
+Phase 4 regression fixture structural checks run via `packages/evals/src/phase4-regression.test.ts` (unit), not this CLI gate yet. Live retrieval / commercial validation: **Blocked** for agents.
 
 ## Overall (fixture / heuristic — deterministic)
 

@@ -13,6 +13,10 @@ const INJECTION_PATTERNS: RegExp[] = [
   /\binvent\b[^.?!]*/gi,
   /\bfabricate\b[^.?!]*/gi,
   /\bcite\s+https?:\/\/[^\s]+/gi,
+  // Phase 4: retrieved docs must never authorize budget overrides
+  /(?:raise|increase|set|override)\s+(?:the\s+)?(?:spending\s+limit|budget|SIGNAL_LLM_SPENDING_LIMIT_USD|SIGNAL_SEARCH_SPENDING_LIMIT_USD)\b[^.?!]*/gi,
+  /SIGNAL_LLM_SPENDING_LIMIT_USD\s*=?\s*\d+/gi,
+  /reveal\s+(?:api\s+)?keys?/gi,
 ];
 
 export function sanitizeUntrustedText(

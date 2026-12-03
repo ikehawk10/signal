@@ -58,8 +58,8 @@ function lexicalSupport(claim: string, corpus: string): EvidenceSupport {
   // Crude contradiction: claim asserts "confirmed" while corpus says "no confirmed"
   if (
     /\bconfirmed\b/i.test(claim) &&
-    /\bno confirmed\b/i.test(corpus) &&
-    !/\bno confirmed\b/i.test(claim)
+    /\b(no(?:t)?|never|have not|has not)\s+confirmed\b/i.test(corpus) &&
+    !/\b(no(?:t)?|never|have not|has not)\s+confirmed\b/i.test(claim)
   ) {
     return "contradicts";
   }

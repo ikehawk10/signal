@@ -1487,7 +1487,7 @@ async function main() {
       `Edition ${edition.editionDate} v${edition.version} ready (${edition.id}). model=${modelInfo}`,
     );
     console.log(
-      "Cost bands (gpt-4o-mini estimate):",
+      "Cost bands (gpt-6.2-sol experiment list rates; Ollama ≈ $0 API):",
       JSON.stringify(estimateOperatingCosts()),
     );
     if (warnings.length) {
