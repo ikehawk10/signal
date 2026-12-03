@@ -9,7 +9,10 @@ import {
   sanitizeUntrustedText,
   wrapUntrustedContext,
 } from "@signal/domain";
-import { CHAT_REPLY_OLLAMA_FORMAT } from "./analysis-json-schema.js";
+import {
+  CHAT_REPLY_OLLAMA_FORMAT,
+  CHAT_REPLY_OPENAI_FORMAT,
+} from "./analysis-json-schema.js";
 import { CHAT_PROMPT_VERSION, getLlmConfig } from "./config.js";
 import { buildCompactChatSystem } from "./prompts.js";
 import { commitValidatedCache, completeJson } from "./provider.js";
@@ -177,8 +180,15 @@ User: ${cleanUser}
 Answer in plain spoken prose. Label interpretation when you leave sourced facts.`,
     operation: "story_chat",
     promptVersion: CHAT_PROMPT_VERSION,
-    formatSchema: CHAT_REPLY_OLLAMA_FORMAT as unknown as Record<string, unknown>,
-    numPredict: Math.min(Math.max(cfg.ollamaNumPredict, 400), 768),
+    formatSchema:
+      cfg.provider === "openai"
+        ? CHAT_REPLY_OPENAI_FORMAT
+        : (CHAT_REPLY_OLLAMA_FORMAT as unknown as Record<string, unknown>),
+    numPredict:
+      cfg.provider === "openai"
+        ? Math.min(cfg.openaiMaxOutputTokens, 768)
+        : Math.min(Math.max(cfg.ollamaNumPredict, 400), 768),
+    schemaName: "signal_chat_reply",
     acceptCached: (content) => {
       try {
         const p = JSON.parse(content) as { text?: unknown };

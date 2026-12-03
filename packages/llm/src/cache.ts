@@ -32,6 +32,7 @@ export function buildCacheFingerprint(parts: {
     LLM_CACHE_SCHEMA_VERSION,
     cfg.provider,
     cfg.provider === "ollama" ? cfg.ollamaModel : cfg.openaiModel,
+    cfg.provider === "openai" ? cfg.openaiReasoningEffort : "",
     String(cfg.ollamaNumCtx),
     String(cfg.ollamaNumPredict),
     parts.promptVersion,

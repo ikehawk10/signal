@@ -9,11 +9,24 @@ import {
 import {
   ANALYZE_PROMPT_VERSION,
   LLM_CACHE_SCHEMA_VERSION,
+  OPENAI_EXPERIMENT_DEFAULTS,
   getLlmConfig,
   type LlmProviderId,
 } from "./config.js";
 import { checkOllamaHealth, ollamaChatJson } from "./ollama.js";
-import { estimateCostUsd, estimateTokens } from "./tokens.js";
+import { checkOpenAiAuthorization, openaiResponsesJson } from "./openai.js";
+import {
+  estimateCacheSavingsUsd,
+  estimateCostUsd,
+  estimateReservedCostUsd,
+  estimateTokens,
+} from "./tokens.js";
+import {
+  clearUsageStoreForTests,
+  readUsageStore,
+  writeUsageStore,
+  type UsageStoreSnapshot,
+} from "./usage-store.js";
 
 export type ProviderName = LlmProviderId | "cache";
 
@@ -26,6 +39,9 @@ export type LlmFailureClass =
   | "empty"
   | "validation"
   | "spending_limit"
+  | "rate_limit"
+  | "refusal"
+  | "incomplete"
   | "provider_error";
 
 export interface LlmCallResult {
@@ -35,7 +51,10 @@ export interface LlmCallResult {
   latencyMs: number;
   inputTokensEst: number;
   outputTokensEst: number;
+  cachedInputTokens?: number;
+  reasoningTokens?: number;
   estimatedCostUsd: number;
+  cacheSavingsUsd?: number;
   degraded: boolean;
   cacheHit?: boolean;
   error?: string;
@@ -47,6 +66,7 @@ export interface LlmCallResult {
   truncated?: boolean;
   evalCount?: number;
   failureClass?: LlmFailureClass;
+  refusal?: string;
 }
 
 export interface CostLedgerEntry {
@@ -55,46 +75,85 @@ export interface CostLedgerEntry {
   operation: string;
   inputTokensEst: number;
   outputTokensEst: number;
+  cachedInputTokens?: number;
+  reasoningTokens?: number;
   latencyMs: number;
   estimatedCostUsd: number;
+  cacheSavingsUsd?: number;
   cacheHit: boolean;
   at: string;
   doneReason?: string;
   truncated?: boolean;
   evalCount?: number;
   failureClass?: LlmFailureClass;
-}
-
-export function classifyLlmFailure(error?: string, truncated?: boolean): LlmFailureClass {
-  if (truncated) return "truncated";
-  if (!error) return "none";
-  const e = error.toLowerCase();
-  if (/spending limit/.test(e)) return "spending_limit";
-  if (/not authorized|api key|401|403/.test(e)) return "auth";
-  if (/timeout|aborted|abort/.test(e)) return "timeout";
-  if (/truncated|done_reason=length/.test(e)) return "truncated";
-  if (/econn|enotfound|unavailable|not found|http 5/.test(e)) return "unavailable";
-  if (/empty/.test(e)) return "empty";
-  if (/zod|validation|json/.test(e)) return "validation";
-  return "provider_error";
+  reservedUsd?: number;
 }
 
 const memoryCache = new Map<string, { content: string; at: number }>();
 const ledger: CostLedgerEntry[] = [];
 let spentUsd = 0;
+let reservedUsd = 0;
 let validationFailures = 0;
+let sessionInputTokens = 0;
+let sessionCachedInputTokens = 0;
+let sessionOutputTokens = 0;
+let sessionReasoningTokens = 0;
+let sessionCacheSavingsUsd = 0;
+let hydrated = false;
 
 export { estimateTokens, estimateCostUsd, clearPersistentCacheForTests };
 
+function hydrateFromDisk(): void {
+  if (hydrated) return;
+  hydrated = true;
+  const snap = readUsageStore();
+  spentUsd = snap.spentUsd;
+  reservedUsd = 0; // reservations do not survive process death
+  validationFailures = Math.max(validationFailures, snap.validationFailures);
+  sessionInputTokens = snap.inputTokens;
+  sessionCachedInputTokens = snap.cachedInputTokens;
+  sessionOutputTokens = snap.outputTokens;
+  sessionReasoningTokens = snap.reasoningTokens;
+  sessionCacheSavingsUsd = snap.cacheSavingsUsd;
+}
+
+function persistUsage(): void {
+  hydrateFromDisk();
+  const snap: UsageStoreSnapshot = {
+    spentUsd,
+    reservedUsd,
+    inputTokens: sessionInputTokens,
+    cachedInputTokens: sessionCachedInputTokens,
+    outputTokens: sessionOutputTokens,
+    reasoningTokens: sessionReasoningTokens,
+    calls: ledger.filter((e) => !e.cacheHit && e.provider !== "cache").length,
+    validationFailures,
+    cacheSavingsUsd: sessionCacheSavingsUsd,
+    updatedAt: new Date().toISOString(),
+  };
+  writeUsageStore(snap);
+}
+
 export function getSpendingLimitUsd(): number {
   const raw = process.env.SIGNAL_LLM_SPENDING_LIMIT_USD;
-  if (!raw) return 5;
+  if (!raw) return OPENAI_EXPERIMENT_DEFAULTS.spendingLimitUsd;
   const n = Number(raw);
-  return Number.isFinite(n) ? n : 5;
+  return Number.isFinite(n) ? n : OPENAI_EXPERIMENT_DEFAULTS.spendingLimitUsd;
 }
 
 export function getSpentUsd(): number {
+  hydrateFromDisk();
   return spentUsd;
+}
+
+export function getReservedUsd(): number {
+  hydrateFromDisk();
+  return reservedUsd;
+}
+
+export function getRemainingBudgetUsd(): number {
+  hydrateFromDisk();
+  return Math.max(0, getSpendingLimitUsd() - spentUsd - reservedUsd);
 }
 
 export function getCostLedger(): CostLedgerEntry[] {
@@ -105,21 +164,107 @@ export function getValidationFailureCount(): number {
   return validationFailures;
 }
 
+export function getUsageTotals(): {
+  spentUsd: number;
+  reservedUsd: number;
+  remainingUsd: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  cacheSavingsUsd: number;
+  validationFailures: number;
+  limitUsd: number;
+} {
+  hydrateFromDisk();
+  return {
+    spentUsd,
+    reservedUsd,
+    remainingUsd: getRemainingBudgetUsd(),
+    inputTokens: sessionInputTokens,
+    cachedInputTokens: sessionCachedInputTokens,
+    outputTokens: sessionOutputTokens,
+    reasoningTokens: sessionReasoningTokens,
+    cacheSavingsUsd: sessionCacheSavingsUsd,
+    validationFailures,
+    limitUsd: getSpendingLimitUsd(),
+  };
+}
+
 export function recordValidationFailure(): void {
   validationFailures += 1;
+  persistUsage();
 }
 
 export function resetCostLedgerForTests(): void {
   spentUsd = 0;
+  reservedUsd = 0;
   ledger.length = 0;
   memoryCache.clear();
   validationFailures = 0;
+  sessionInputTokens = 0;
+  sessionCachedInputTokens = 0;
+  sessionOutputTokens = 0;
+  sessionReasoningTokens = 0;
+  sessionCacheSavingsUsd = 0;
+  hydrated = true;
+  clearUsageStoreForTests();
   clearPersistentCacheForTests();
 }
 
 function record(entry: CostLedgerEntry) {
+  hydrateFromDisk();
   ledger.push(entry);
-  if (!entry.cacheHit) spentUsd += entry.estimatedCostUsd;
+  if (!entry.cacheHit) {
+    spentUsd += entry.estimatedCostUsd;
+    sessionInputTokens += entry.inputTokensEst;
+    sessionCachedInputTokens += entry.cachedInputTokens ?? 0;
+    sessionOutputTokens += entry.outputTokensEst;
+    sessionReasoningTokens += entry.reasoningTokens ?? 0;
+    sessionCacheSavingsUsd += entry.cacheSavingsUsd ?? 0;
+  }
+  persistUsage();
+}
+
+/**
+ * Reserve estimated max cost before a paid dispatch. Returns false if budget
+ * would be exceeded — caller must not call the paid API.
+ */
+export function reserveBudgetUsd(amount: number): boolean {
+  hydrateFromDisk();
+  if (amount <= 0) return true;
+  if (spentUsd + reservedUsd + amount > getSpendingLimitUsd() + 1e-9) {
+    return false;
+  }
+  reservedUsd += amount;
+  persistUsage();
+  return true;
+}
+
+export function releaseReservation(amount: number): void {
+  hydrateFromDisk();
+  reservedUsd = Math.max(0, reservedUsd - Math.max(0, amount));
+  persistUsage();
+}
+
+export function classifyLlmFailure(
+  error?: string,
+  truncated?: boolean,
+): LlmFailureClass {
+  if (truncated) return "truncated";
+  if (!error) return "none";
+  const e = error.toLowerCase();
+  if (/spending limit|budget/.test(e)) return "spending_limit";
+  if (/refusal|model refusal/.test(e)) return "refusal";
+  if (/incomplete/.test(e)) return "incomplete";
+  if (/rate.?limit|http 429/.test(e)) return "rate_limit";
+  if (/not authorized|api key|401|403/.test(e)) return "auth";
+  if (/timeout|aborted|abort/.test(e)) return "timeout";
+  if (/truncated|done_reason=length|max_output_tokens/.test(e)) return "truncated";
+  if (/econn|enotfound|unavailable|not found|http 5/.test(e)) return "unavailable";
+  if (/empty/.test(e)) return "empty";
+  if (/zod|validation|json/.test(e)) return "validation";
+  return "provider_error";
 }
 
 export function cacheKey(parts: string[]): string {
@@ -158,9 +303,31 @@ async function completeOpenAi(input: {
   system: string;
   user: string;
   operation: string;
+  formatSchema?: Record<string, unknown>;
+  numPredict?: number;
+  schemaName?: string;
 }): Promise<LlmCallResult> {
   const cfg = getLlmConfig();
-  if (!cfg.openaiAuthorized) {
+  const auth = checkOpenAiAuthorization(cfg);
+  if (!auth.ok || !cfg.openaiAuthorized) {
+    const error =
+      auth.error ??
+      "OpenAI not authorized. Set SIGNAL_LLM_PROVIDER=openai and OPENAI_API_KEY explicitly. No paid calls otherwise.";
+    return {
+      content: null,
+      provider: "openai",
+      model: cfg.openaiModel,
+      latencyMs: 0,
+      inputTokensEst: 0,
+      outputTokensEst: 0,
+      estimatedCostUsd: 0,
+      degraded: true,
+      error,
+      failureClass: "auth",
+    };
+  }
+
+  if (!input.formatSchema) {
     return {
       content: null,
       provider: "openai",
@@ -171,95 +338,124 @@ async function completeOpenAi(input: {
       estimatedCostUsd: 0,
       degraded: true,
       error:
-        "OpenAI not authorized. Set SIGNAL_LLM_PROVIDER=openai and OPENAI_API_KEY explicitly. No paid calls otherwise.",
+        "OpenAI Responses path requires a strict JSON Schema (formatSchema). Refusing unstructured paid call.",
+      failureClass: "validation",
     };
   }
-  if (spentUsd >= getSpendingLimitUsd()) {
+
+  const model = cfg.openaiModel;
+  const inputTokensEst = estimateTokens(input.system + input.user);
+  const maxOut = input.numPredict ?? cfg.openaiMaxOutputTokens;
+  const reserved = estimateReservedCostUsd(model, inputTokensEst, maxOut);
+
+  if (!reserveBudgetUsd(reserved)) {
     return {
       content: null,
       provider: "openai",
       model: "spending-limit",
       latencyMs: 0,
-      inputTokensEst: 0,
+      inputTokensEst,
       outputTokensEst: 0,
       estimatedCostUsd: 0,
       degraded: true,
-      error: `LLM spending limit reached ($${getSpendingLimitUsd()}).`,
+      error: `LLM spending limit: remaining $${getRemainingBudgetUsd().toFixed(4)} insufficient for reserved $${reserved.toFixed(4)} (limit $${getSpendingLimitUsd()}). No paid dispatch.`,
+      failureClass: "spending_limit",
     };
   }
-  const model = cfg.openaiModel;
-  const started = Date.now();
+
   try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.2,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: input.system },
-          { role: "user", content: input.user },
-        ],
-      }),
+    const result = await openaiResponsesJson({
+      system: input.system,
+      user: input.user,
+      formatSchema: input.formatSchema,
+      schemaName: input.schemaName ?? input.operation.replace(/[^a-z0-9_]/gi, "_").slice(0, 64),
+      cfg,
+      maxOutputTokens: maxOut,
     });
-    const latencyMs = Date.now() - started;
-    if (!res.ok) {
+
+    const usage = result.usage;
+    const inTok = usage.inputTokens || inputTokensEst;
+    const outTok = usage.outputTokens;
+    const cachedTok = usage.cachedInputTokens;
+    const reasoningTok = usage.reasoningTokens;
+    const estimatedCostUsd = estimateCostUsd(model, inTok, outTok, cachedTok);
+    const cacheSavingsUsd = estimateCacheSavingsUsd(model, inTok, cachedTok);
+
+    if (!result.content) {
+      const error = result.error ?? "Empty OpenAI response";
+      const failureClass = classifyLlmFailure(error, result.truncated);
+      // Failed paid attempts still consume tokens when usage was reported.
+      if (inTok > 0 || outTok > 0) {
+        record({
+          provider: "openai",
+          model,
+          operation: input.operation,
+          inputTokensEst: inTok,
+          outputTokensEst: outTok,
+          cachedInputTokens: cachedTok,
+          reasoningTokens: reasoningTok,
+          latencyMs: result.latencyMs,
+          estimatedCostUsd,
+          cacheSavingsUsd,
+          cacheHit: false,
+          at: new Date().toISOString(),
+          truncated: result.truncated,
+          failureClass,
+          reservedUsd: reserved,
+        });
+      }
       return {
         content: null,
         provider: "openai",
         model,
-        latencyMs,
-        inputTokensEst: estimateTokens(input.system + input.user),
-        outputTokensEst: 0,
-        estimatedCostUsd: 0,
+        latencyMs: result.latencyMs,
+        inputTokensEst: inTok,
+        outputTokensEst: outTok,
+        cachedInputTokens: cachedTok,
+        reasoningTokens: reasoningTok,
+        estimatedCostUsd,
+        cacheSavingsUsd,
         degraded: true,
-        error: `OpenAI HTTP ${res.status}`,
+        error,
+        truncated: result.truncated,
+        failureClass,
+        refusal: result.refusal,
       };
     }
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const content = data.choices?.[0]?.message?.content ?? null;
-    const inputTokensEst = estimateTokens(input.system + input.user);
-    const outputTokensEst = estimateTokens(content ?? "");
-    const estimatedCostUsd = estimateCostUsd(model, inputTokensEst, outputTokensEst);
+
     record({
       provider: "openai",
       model,
       operation: input.operation,
-      inputTokensEst,
-      outputTokensEst,
-      latencyMs,
+      inputTokensEst: inTok,
+      outputTokensEst: outTok,
+      cachedInputTokens: cachedTok,
+      reasoningTokens: reasoningTok,
+      latencyMs: result.latencyMs,
       estimatedCostUsd,
+      cacheSavingsUsd,
       cacheHit: false,
       at: new Date().toISOString(),
+      failureClass: "none",
+      reservedUsd: reserved,
     });
+
     return {
-      content,
+      content: result.content,
       provider: "openai",
       model,
-      latencyMs,
-      inputTokensEst,
-      outputTokensEst,
+      latencyMs: result.latencyMs,
+      inputTokensEst: inTok,
+      outputTokensEst: outTok,
+      cachedInputTokens: cachedTok,
+      reasoningTokens: reasoningTok,
       estimatedCostUsd,
+      cacheSavingsUsd,
       degraded: false,
+      failureClass: "none",
     };
-  } catch (err) {
-    return {
-      content: null,
-      provider: "openai",
-      model,
-      latencyMs: Date.now() - started,
-      inputTokensEst: 0,
-      outputTokensEst: 0,
-      estimatedCostUsd: 0,
-      degraded: true,
-      error: err instanceof Error ? err.message : String(err),
-    };
+  } finally {
+    releaseReservation(reserved);
   }
 }
 
@@ -362,6 +558,7 @@ export async function completeJson(input: {
   promptVersion?: string;
   formatSchema?: Record<string, unknown>;
   numPredict?: number;
+  schemaName?: string;
   /** Return false to treat a cache hit as a miss and delete it. */
   acceptCached?: (content: string) => boolean;
 }): Promise<LlmCallResult> {
@@ -477,7 +674,7 @@ export function estimateOperatingCosts(): {
   const days = 30;
   const tokensIn = 2000;
   const tokensOut = 1000;
-  const perStory = estimateCostUsd("gpt-4o-mini", tokensIn, tokensOut);
+  const perStory = estimateCostUsd("gpt-6.2-sol", tokensIn, tokensOut);
   return [1, 100, 1000].map((dau) => {
     const base = dau * perUserStories * days * perStory;
     return {
@@ -485,9 +682,9 @@ export function estimateOperatingCosts(): {
       monthlyUsdLow: Number((base * 0.6).toFixed(2)),
       monthlyUsdHigh: Number((base * 1.8).toFixed(2)),
       notes:
-        "Ollama local ≈ $0 API. OpenAI bands assume gpt-4o-mini; cache reduces spend. Heuristic ≈ $0.",
+        "Ollama local ≈ $0 API. OpenAI bands assume gpt-6.2-sol list prices ($2/$10/MTok; cached input $0.10/MTok). Heuristic ≈ $0.",
     };
   });
 }
 
-export { checkOllamaHealth, getLlmConfig };
+export { checkOllamaHealth, checkOpenAiAuthorization, getLlmConfig };

@@ -190,6 +190,43 @@ export const CHAT_REPLY_OLLAMA_FORMAT = {
   },
 } as const;
 
+/**
+ * OpenAI Structured Outputs (strict:true) requires every `properties` key
+ * to appear in `required`, and `additionalProperties: false` on all objects.
+ * Optional Signal fields become required empty strings/arrays instead of omitted.
+ */
+export function toOpenAiStrictSchema(
+  schema: Record<string, unknown>,
+): Record<string, unknown> {
+  return strictify(structuredClone(schema)) as Record<string, unknown>;
+}
+
+function strictify(node: unknown): unknown {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return node;
+  const obj = node as Record<string, unknown>;
+  if (obj.type === "object" && obj.properties && typeof obj.properties === "object") {
+    const props = obj.properties as Record<string, unknown>;
+    for (const key of Object.keys(props)) {
+      props[key] = strictify(props[key]);
+    }
+    obj.additionalProperties = false;
+    obj.required = Object.keys(props);
+  }
+  if (obj.type === "array" && obj.items) {
+    obj.items = strictify(obj.items);
+  }
+  return obj;
+}
+
+/** Strict schema for Responses API story analysis. */
+export const STORY_ANALYSIS_OPENAI_FORMAT = toOpenAiStrictSchema(
+  STORY_ANALYSIS_OLLAMA_FORMAT as unknown as Record<string, unknown>,
+);
+
+export const CHAT_REPLY_OPENAI_FORMAT = toOpenAiStrictSchema(
+  CHAT_REPLY_OLLAMA_FORMAT as unknown as Record<string, unknown>,
+);
+
 /** Join string-or-string[] into one string (Qwen3 often returns arrays). */
 export function joinStringField(value: unknown): string | undefined {
   if (typeof value === "string") {

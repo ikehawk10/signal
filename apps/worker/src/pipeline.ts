@@ -43,6 +43,7 @@ import {
   estimateOperatingCosts,
   getCostLedger,
   getLlmConfig,
+  getUsageTotals,
   getValidationFailureCount,
   loadRootEnv,
   shortlistClusterIds,
@@ -1374,10 +1375,19 @@ async function main() {
         latencyMs: entry.latencyMs,
         estimatedCostUsd: entry.estimatedCostUsd,
         cacheHit: entry.cacheHit,
-        metaJson: {},
+        metaJson: {
+          cachedInputTokens: entry.cachedInputTokens ?? 0,
+          reasoningTokens: entry.reasoningTokens ?? 0,
+          cacheSavingsUsd: entry.cacheSavingsUsd ?? 0,
+          failureClass: entry.failureClass ?? "none",
+          truncated: entry.truncated ?? false,
+          doneReason: entry.doneReason,
+          reservedUsd: entry.reservedUsd,
+        },
       });
     }
 
+    const usageTotals = getUsageTotals();
     const llmMetrics = {
       provider: llmCfg.provider,
       model: llmCfg.provider === "ollama" ? llmCfg.ollamaModel : llmCfg.openaiModel,
@@ -1389,6 +1399,17 @@ async function main() {
         llmCfg.provider === "heuristic" ||
         modelInfos.some((m) => /heuristic|failed|unavailable|AI_INFERENCE/i.test(m)),
       validationFailures: getValidationFailureCount(),
+      reasoningEffort:
+        llmCfg.provider === "openai" ? llmCfg.openaiReasoningEffort : undefined,
+      inputTokens: ledger.reduce((s, l) => s + l.inputTokensEst, 0),
+      cachedInputTokens: ledger.reduce((s, l) => s + (l.cachedInputTokens ?? 0), 0),
+      outputTokens: ledger.reduce((s, l) => s + l.outputTokensEst, 0),
+      reasoningTokens: ledger.reduce((s, l) => s + (l.reasoningTokens ?? 0), 0),
+      cacheSavingsUsd: Number(
+        ledger.reduce((s, l) => s + (l.cacheSavingsUsd ?? 0), 0).toFixed(6),
+      ),
+      spendingLimitUsd: usageTotals.limitUsd,
+      remainingBudgetUsd: usageTotals.remainingUsd,
     };
 
     writeProgress({

@@ -67,7 +67,7 @@ export function DevPanel({
                     </>
                   ) : null}{" "}
                   · calls <code>{metrics.llm.calls}</code> · cache{" "}
-                  <code>{metrics.llm.cacheHits}</code> · ~$
+                  <code>{metrics.llm.cacheHits}</code>                   · ~$
                   <code>{metrics.llm.estimatedCostUsd.toFixed(4)}</code> ·{" "}
                   <code>{metrics.llm.totalLatencyMs}ms</code>
                   {typeof metrics.llm.validationFailures === "number" ? (
@@ -75,6 +75,40 @@ export function DevPanel({
                       {" "}
                       · validation fails{" "}
                       <code>{metrics.llm.validationFailures}</code>
+                    </>
+                  ) : null}
+                  {typeof metrics.llm.cacheSavingsUsd === "number" &&
+                  metrics.llm.cacheSavingsUsd > 0 ? (
+                    <>
+                      {" "}
+                      · cache save ~$
+                      <code>{metrics.llm.cacheSavingsUsd.toFixed(4)}</code>
+                    </>
+                  ) : null}
+                  {typeof metrics.llm.inputTokens === "number" ? (
+                    <>
+                      {" "}
+                      · tok in/out/reason{" "}
+                      <code>
+                        {metrics.llm.inputTokens}/
+                        {metrics.llm.outputTokens ?? "—"}/
+                        {metrics.llm.reasoningTokens ?? "—"}
+                      </code>
+                      {typeof metrics.llm.cachedInputTokens === "number" &&
+                      metrics.llm.cachedInputTokens > 0 ? (
+                        <>
+                          {" "}
+                          · cached in{" "}
+                          <code>{metrics.llm.cachedInputTokens}</code>
+                        </>
+                      ) : null}
+                    </>
+                  ) : null}
+                  {typeof metrics.llm.remainingBudgetUsd === "number" ? (
+                    <>
+                      {" "}
+                      · budget left ~$
+                      <code>{metrics.llm.remainingBudgetUsd.toFixed(4)}</code>
                     </>
                   ) : null}
                   {metrics.llm.degraded ? " · DEGRADED" : ""}

@@ -1,34 +1,49 @@
-# Cost & latency — Phase 2
+# Cost & latency
 
-## Measured this run (fixture / heuristic)
+## Measured in CI / agent runs
 
 | Metric | Value |
 | --- | --- |
-| LLM spend | **$0** (no API key) |
-| Pipeline mode | fixture + heuristic-v2-staged |
-| Clusters analyzed | 10 |
-| Eval live suite | skipped |
+| LLM spend | **$0** (mocked / no live commercial key) |
+| Pipeline mode | fixture + heuristic or mocked providers |
+| Live Ollama / OpenAI | **not run** from agent VMs |
 
-## Estimated LLM monthly bands (gpt-4o-mini list prices)
+## Phase 3.1 commercial experiment (gpt-6.2-sol list prices)
 
-Assumptions: 8 staged stories/user/day ≈ 2k in + 1k out tokens/story, 30 days. Cache and spending limits reduce real spend.
+| Class | USD / MTok |
+| --- | ---: |
+| Input | $2.00 |
+| Cached input | $0.10 |
+| Output | $10.00 |
+
+Controls:
+
+- `SIGNAL_LLM_SPENDING_LIMIT_USD` (default **10**)
+- Pre-dispatch reservation of estimated max cost
+- Persistent usage file under `.data/signal/llm-usage.json`
+- Edition metrics: actual usage, estimated cost, cache savings, latency, validation failures
+
+## Estimated monthly bands (gpt-6.2-sol)
+
+Assumptions: 8 staged stories/user/day ≈ 2k in + 1k out tokens/story, 30 days, **zero** prompt-cache credit (worst case). Cache and spending limits reduce real spend.
 
 | DAU | Low | High |
 | --- | ---: | ---: |
-| 1 | $0.13 | $0.39 |
-| 100 | $12.96 | $38.88 |
-| 1000 | $129.60 | $388.80 |
+| 1 | ~$2.02 | ~$6.05 |
+| 100 | ~$201.60 | ~$604.80 |
+| 1000 | ~$2,016 | ~$6,048 |
 
-Heuristic-only path remains **~$0** LLM.
+Heuristic / Ollama local ≈ **$0** API.
 
 ## Latency posture
 
 - RSS: 12s timeout/feed; concurrency 3; retry backoff  
 - Heuristic analysis: sub-second per cluster locally  
-- OpenAI path: tracked per call in `llm_usage` + DevPanel  
+- Ollama: founder-machine dependent (see PHASE_2_1)  
+- OpenAI Responses: tracked per call in `llm_usage` + DevPanel; timeouts/retries configurable  
 
-## Controls
+## Developer diagnostics
 
-- `SIGNAL_LLM_SPENDING_LIMIT_USD` (default 5)  
-- Fingerprint cache in `packages/llm/src/provider.ts`  
-- DevPanel surfaces estimated cost / calls / cache hits  
+- `pnpm llm:doctor` — provider, auth, budget remaining  
+- DevPanel / `/api/progress` — spend, cache savings, token breakdown  
+- Compare harness reports wall-ms + cost per provider row  

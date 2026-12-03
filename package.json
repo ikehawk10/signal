@@ -18,9 +18,13 @@
     "pipeline:live": "SIGNAL_ALLOW_LIVE_RSS=true SIGNAL_DATA_MODE=live pnpm --filter @signal/worker pipeline",
     "llm:doctor": "pnpm --filter @signal/llm run doctor",
     "llm:smoke": "pnpm --filter @signal/llm run smoke",
+    "llm:smoke:openai": "SIGNAL_LLM_PROVIDER=openai SIGNAL_ALLOW_HEURISTIC_FALLBACK=false pnpm --filter @signal/llm run smoke",
     "llm:benchmark": "pnpm --filter @signal/llm run benchmark",
     "llm:compare": "pnpm --filter @signal/llm run compare",
+    "llm:compare:commercial": "SIGNAL_COMPARE_OLLAMA=true SIGNAL_COMPARE_OPENAI=true SIGNAL_COMPARE_HAVANA=true SIGNAL_ALLOW_HEURISTIC_FALLBACK=false pnpm --filter @signal/llm run compare",
+    "pipeline:live:openai": "SIGNAL_LLM_PROVIDER=openai SIGNAL_ALLOW_HEURISTIC_FALLBACK=false SIGNAL_ALLOW_LIVE_RSS=true SIGNAL_DATA_MODE=live pnpm --filter @signal/worker pipeline",
     "eval:ollama": "SIGNAL_LLM_PROVIDER=ollama SIGNAL_EVAL_OLLAMA=true pnpm --filter @signal/evals eval",
+    "eval:openai": "SIGNAL_LLM_PROVIDER=openai SIGNAL_EVAL_LIVE=true SIGNAL_ALLOW_HEURISTIC_FALLBACK=false pnpm --filter @signal/evals eval",
     "validate:founder": "bash scripts/founder-phase3-validate.sh",
     "setup": "pnpm install && pnpm db:migrate && pnpm db:seed && pnpm pipeline:fixture",
     "setup:ollama": "pnpm install && pnpm db:migrate && pnpm db:seed && pnpm llm:doctor && SIGNAL_LLM_PROVIDER=ollama SIGNAL_ALLOW_LIVE_RSS=true pnpm pipeline"

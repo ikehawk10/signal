@@ -2,11 +2,19 @@ import { analyzeStory } from "./analyze.js";
 import { ANALYZE_PROMPT_VERSION, getLlmConfig } from "./config.js";
 import { loadRootEnv } from "./load-env.js";
 import { checkOllamaHealth } from "./ollama.js";
+import { checkOpenAiAuthorization } from "./openai.js";
+import { getCostLedger, getUsageTotals } from "./provider.js";
 
 async function main() {
   loadRootEnv();
   const cfg = getLlmConfig();
-  console.log(`Smoke: provider=${cfg.provider} model=${cfg.ollamaModel}`);
+  const modelLabel =
+    cfg.provider === "ollama"
+      ? cfg.ollamaModel
+      : cfg.provider === "openai"
+        ? `${cfg.openaiModel} (effort=${cfg.openaiReasoningEffort})`
+        : "heuristic";
+  console.log(`Smoke: provider=${cfg.provider} model=${modelLabel}`);
 
   if (cfg.provider === "ollama") {
     const health = await checkOllamaHealth(cfg);
@@ -15,6 +23,18 @@ async function main() {
       console.error(health);
       process.exit(1);
     }
+  }
+
+  if (cfg.provider === "openai") {
+    const auth = checkOpenAiAuthorization(cfg);
+    if (!auth.ok) {
+      console.error("OpenAI not authorized — aborting smoke (no paid call attempted).");
+      console.error(auth);
+      process.exit(1);
+    }
+    console.warn(
+      "WARNING: This smoke will initiate a paid OpenAI Responses API request. Abort if unintended.",
+    );
   }
 
   const started = Date.now();
@@ -42,6 +62,8 @@ async function main() {
     ],
   });
   const wallMs = Date.now() - started;
+  const usage = getUsageTotals();
+  const ledger = getCostLedger();
 
   const failed = result.analysis.warnings.some((w) =>
     w.startsWith("AI_INFERENCE_FAILED"),
@@ -60,6 +82,12 @@ async function main() {
         wallMs,
         warnings: result.analysis.warnings,
         failed,
+        usage,
+        lastLedger: ledger.slice(-3),
+        note:
+          cfg.provider === "openai"
+            ? "Commercial smoke — founder machine only; agents must not run this with a real key."
+            : undefined,
       },
       null,
       2,

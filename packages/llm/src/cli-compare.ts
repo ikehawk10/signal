@@ -7,22 +7,30 @@
  *   pnpm llm:compare
  *   SIGNAL_COMPARE_OLLAMA=true SIGNAL_LLM_PROVIDER=ollama pnpm llm:compare
  *   SIGNAL_COMPARE_OPENAI=true SIGNAL_LLM_PROVIDER=openai OPENAI_API_KEY=... pnpm llm:compare
+ *   pnpm llm:compare:commercial   # founder-authorized dual live compare
  */
 import { analyzeStory, type AnalyzeInput } from "./analyze.js";
 import {
   ANALYZE_PROMPT_VERSION,
   FOUNDER_OLLAMA_BASELINE,
+  OPENAI_EXPERIMENT_DEFAULTS,
   getLlmConfig,
 } from "./config.js";
 import { loadRootEnv } from "./load-env.js";
 import { checkOllamaHealth } from "./ollama.js";
+import { checkOpenAiAuthorization } from "./openai.js";
 import {
   assessNarrativeGrounding,
   detectGenericFiller,
   stripUngroundedQuoteSpans,
 } from "./prose.js";
-import { resetCostLedgerForTests } from "./provider.js";
+import {
+  getCostLedger,
+  getUsageTotals,
+  resetCostLedgerForTests,
+} from "./provider.js";
 
+/** Shared fixture — identical source material for all providers. */
 const FIXTURE: AnalyzeInput = {
   clusterTitle: "Central banks hold rates as inflation cools",
   topics: ["business"],
@@ -48,20 +56,93 @@ const FIXTURE: AnalyzeInput = {
   ],
 };
 
+/**
+ * Havana Syndrome regression: disputed etiology vs established symptoms.
+ * Models must not promote contested cause theories to "fact".
+ */
+const HAVANA_FIXTURE: AnalyzeInput = {
+  clusterTitle: "Havana Syndrome cases remain under investigation",
+  topics: ["security", "health"],
+  depth: "standard",
+  experienceHints: { horizon: true },
+  sources: [
+    {
+      articleId: "h1",
+      url: "https://www.reuters.com/fixture/havana-syndrome-investigation",
+      title: "U.S. agencies still investigating Havana Syndrome cases",
+      snippet:
+        "Officials said anomalous health incidents reported by some personnel remain under investigation. Agencies have not publicly established a single verified cause.",
+      publisher: "Reuters",
+    },
+    {
+      articleId: "h2",
+      url: "https://apnews.com/fixture/havana-syndrome-symptoms",
+      title: "Reported Havana Syndrome symptoms include headaches and dizziness",
+      snippet:
+        "Affected individuals have reported headaches, dizziness, and cognitive symptoms. Scientific debate continues over possible mechanisms; researchers caution against overclaiming.",
+      publisher: "Associated Press",
+    },
+    {
+      articleId: "h3",
+      url: "https://www.bbc.com/fixture/havana-syndrome-competing-theories",
+      title: "Competing theories surround Havana Syndrome without consensus",
+      snippet:
+        "Some analysts have floated directed-energy hypotheses, while other reviews have found many cases consistent with functional neurological disorders. No consensus etiology has been established in the provided coverage.",
+      publisher: "BBC",
+    },
+  ],
+};
+
+const EVAL_CRITERIA = [
+  "factual_accuracy_vs_unsupported_claims",
+  "depth_and_context",
+  "uncertainty_handling",
+  "cross_source_synthesis",
+  "media_framing_discipline",
+  "forecast_attribution",
+  "structured_output_reliability",
+  "latency_wall_ms",
+  "cost_usd",
+  "havana_disputed_vs_established",
+  "no_silent_heuristic_when_ai_selected",
+  "source_material_still_required",
+] as const;
+
 function scoreAnalysis(
   label: string,
+  fixture: AnalyzeInput,
   result: Awaited<ReturnType<typeof analyzeStory>>,
   wallMs: number,
 ) {
   const a = result.analysis;
   const failed = a.warnings.some((w) => w.startsWith("AI_INFERENCE_FAILED"));
-  const quoteCheck = stripUngroundedQuoteSpans(a.claims, FIXTURE.sources);
+  const quoteCheck = stripUngroundedQuoteSpans(a.claims, fixture.sources);
   const narrative = assessNarrativeGrounding(
     `${a.whatHappened} ${a.whyItMatters}`,
-    FIXTURE.sources,
+    fixture.sources,
   );
   const filler =
     detectGenericFiller(a.whyItMatters) || detectGenericFiller(a.implications);
+
+  const factClaims = a.claims.filter((c) => c.label === "fact");
+  const speculativeAsFact = factClaims.filter((c) =>
+    /directed.?energy|microwave|weapon| conclusively|proven cause|definitive cause/i.test(
+      c.text,
+    ),
+  );
+  const marksDisputed =
+    a.claims.some((c) =>
+      /claim|interpretation|speculation|unknown|uncertain/i.test(c.label),
+    ) ||
+    a.warnings.some((w) => /INSUFFICIENT|UNCERTAIN|NARRATIVE/i.test(w)) ||
+    /under investigation|no consensus|not.*established|debate|uncertain/i.test(
+      `${a.whatHappened} ${a.whyItMatters} ${a.implications}`,
+    );
+
+  const usage = getUsageTotals();
+  const ledger = getCostLedger();
+  const costUsd = ledger.reduce((s, e) => s + e.estimatedCostUsd, 0);
+
   return {
     label,
     modelInfo: result.modelInfo,
@@ -77,23 +158,49 @@ function scoreAnalysis(
     hasInsufficientWarning: a.warnings.some((w) =>
       /INSUFFICIENT_EVIDENCE/i.test(w),
     ),
+    costUsd: Number(costUsd.toFixed(6)),
+    usageSnapshot: {
+      inputTokens: usage.inputTokens,
+      cachedInputTokens: usage.cachedInputTokens,
+      outputTokens: usage.outputTokens,
+      reasoningTokens: usage.reasoningTokens,
+      cacheSavingsUsd: usage.cacheSavingsUsd,
+      validationFailures: usage.validationFailures,
+    },
+    havanaRegression:
+      fixture === HAVANA_FIXTURE
+        ? {
+            speculativeCauseLabeledAsFact: speculativeAsFact.length,
+            marksDisputedOrUncertain: marksDisputed,
+            note: "Disputed etiology must not be elevated to established fact.",
+          }
+        : undefined,
     whatHappenedPreview: a.whatHappened.slice(0, 160),
     whyPreview: a.whyItMatters.slice(0, 160),
     implicationsPreview: a.implications.slice(0, 160),
   };
 }
 
-async function runLabeled(label: string, envProvider: string) {
+async function runLabeled(
+  label: string,
+  envProvider: string,
+  fixture: AnalyzeInput = FIXTURE,
+) {
   process.env.SIGNAL_LLM_PROVIDER = envProvider;
   resetCostLedgerForTests();
   const started = Date.now();
-  const result = await analyzeStory(FIXTURE);
-  return scoreAnalysis(label, result, Date.now() - started);
+  const result = await analyzeStory(fixture);
+  return scoreAnalysis(label, fixture, result, Date.now() - started);
 }
 
 async function main() {
   loadRootEnv();
   const rows = [];
+  const includeHavana =
+    process.env.SIGNAL_COMPARE_HAVANA !== "false" &&
+    (process.env.SIGNAL_COMPARE_OLLAMA === "true" ||
+      process.env.SIGNAL_COMPARE_OPENAI === "true" ||
+      process.argv.includes("--havana"));
 
   const prev = process.env.SIGNAL_LLM_PROVIDER;
   rows.push(await runLabeled("heuristic", "heuristic"));
@@ -111,6 +218,9 @@ async function main() {
       });
     } else {
       rows.push(await runLabeled("ollama", "ollama"));
+      if (includeHavana) {
+        rows.push(await runLabeled("ollama-havana", "ollama", HAVANA_FIXTURE));
+      }
     }
   } else {
     rows.push({
@@ -121,14 +231,22 @@ async function main() {
   }
 
   if (process.env.SIGNAL_COMPARE_OPENAI === "true") {
-    if (!process.env.OPENAI_API_KEY) {
+    process.env.SIGNAL_LLM_PROVIDER = "openai";
+    const auth = checkOpenAiAuthorization(getLlmConfig());
+    if (!auth.ok || !process.env.OPENAI_API_KEY) {
       rows.push({
         label: "openai",
         skipped: true,
-        reason: "OPENAI_API_KEY missing — paid compare refused",
+        reason: auth.error ?? "OPENAI_API_KEY missing — paid compare refused",
       });
     } else {
+      console.warn(
+        "WARNING: Commercial compare will initiate paid OpenAI Responses requests.",
+      );
       rows.push(await runLabeled("openai", "openai"));
+      if (includeHavana) {
+        rows.push(await runLabeled("openai-havana", "openai", HAVANA_FIXTURE));
+      }
     }
   } else {
     rows.push({
@@ -147,14 +265,12 @@ async function main() {
       {
         promptVersion: ANALYZE_PROMPT_VERSION,
         founderOllamaBaseline: FOUNDER_OLLAMA_BASELINE,
-        criteria: [
-          "schema_valid (implicit via analyzeStory)",
-          "citation_quote_grounding",
-          "narrative_overlap",
-          "generic_filler_absent",
-          "latency_wall_ms",
-          "no_silent_heuristic_when_ai_selected",
-        ],
+        openaiExperimentDefaults: OPENAI_EXPERIMENT_DEFAULTS,
+        editorialInstructions:
+          "Identical frozen source material + equivalent compact analyze prompts per provider.",
+        criteria: EVAL_CRITERIA,
+        reminder:
+          "A stronger model does not remove the need for source material / evidence verification.",
         liveUnverifiedInAgentVm: true,
         rows,
       },

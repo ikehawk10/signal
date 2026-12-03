@@ -6,6 +6,7 @@ interface LlmStatusPayload {
   provider: string;
   model: string;
   openaiAuthorized: boolean;
+  openaiReasoningEffort?: string;
   allowHeuristicFallback: boolean;
   connectivity: {
     ok: boolean;
@@ -27,6 +28,17 @@ interface LlmStatusPayload {
     lastError?: string;
     updatedAt: string;
   } | null;
+  usage?: {
+    spentUsd: number;
+    remainingUsd: number;
+    limitUsd: number;
+    inputTokens: number;
+    cachedInputTokens: number;
+    outputTokens: number;
+    reasoningTokens: number;
+    cacheSavingsUsd: number;
+    validationFailures: number;
+  };
 }
 
 export function LlmStatus() {
@@ -86,11 +98,25 @@ export function LlmStatus() {
                 : data.connectivity.error ?? "unavailable"
               : data.provider === "openai"
                 ? data.openaiAuthorized
-                  ? "authorized"
+                  ? `authorized${data.openaiReasoningEffort ? ` · effort=${data.openaiReasoningEffort}` : ""}`
                   : "not authorized"
                 : "heuristic (no model)"}
           </code>
         </li>
+        {data.usage && data.provider === "openai" ? (
+          <li>
+            Spend ~$<code>{data.usage.spentUsd.toFixed(4)}</code> · remaining ~$
+            <code>{data.usage.remainingUsd.toFixed(4)}</code> / $
+            <code>{data.usage.limitUsd}</code>
+            {data.usage.cacheSavingsUsd > 0 ? (
+              <>
+                {" "}
+                · cache save ~$
+                <code>{data.usage.cacheSavingsUsd.toFixed(4)}</code>
+              </>
+            ) : null}
+          </li>
+        ) : null}
         {p ? (
           <>
             <li>

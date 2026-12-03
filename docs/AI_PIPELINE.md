@@ -36,7 +36,7 @@ Reader-facing `whatHappened` / `whyItMatters` / `implications` are scrubbed for 
 | Provider | When | Label |
 | --- | --- | --- |
 | Ollama (default local) | `SIGNAL_LLM_PROVIDER=ollama` | `ollama:<model>` + schema format; live MacBook runs **unverified** in agent VMs |
-| OpenAI JSON chat | explicit `SIGNAL_LLM_PROVIDER=openai` + key | `openai:<model>` + single-pass note |
+| OpenAI Responses API | explicit `SIGNAL_LLM_PROVIDER=openai` + key | `openai:gpt-6.2-sol` + strict `json_schema` + `reasoning.effort`; founder-paid only |
 | Heuristic | `heuristic` provider (or explicit fallback flag after AI failure) | `heuristic-v2-single-pass` + **DEGRADED** — never silent when AI selected |
 
 ## Prompt / model versioning
