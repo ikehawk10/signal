@@ -89,7 +89,7 @@ describe("editorial ranking", () => {
     expect(pubs.has("The Guardian")).toBe(true);
   });
 
-  it("emits inspectable why-included with top dimension signals", () => {
+  it("emits inspectable why-included with expanded dimension signals", () => {
     const story = {
       id: "war",
       title: "Security council meets over escalating border conflict",
@@ -98,6 +98,7 @@ describe("editorial ranking", () => {
       publishers: ["BBC", "Reuters"],
       sourceCount: 2,
       relationKinds: ["corroboration"],
+      informationCompleteness: 0.7,
     };
     const explanation = explainInclusion(story, prefs, {
       experience: "briefing",
@@ -106,8 +107,16 @@ describe("editorial ranking", () => {
     expect(explanation.whyIncluded).toMatch(/Top signals:/);
     expect(explanation.whyIncluded).toMatch(/global_consequence=/);
     expect(explanation.whyIncluded).toMatch(/Publishers:/);
-    expect(explanation.whyIncluded).toMatch(/not buried by preference or popularity|popularity/i);
-    expect(explanation.dimensions.length).toBeGreaterThanOrEqual(5);
+    expect(explanation.dimensions.map((d) => d.key)).toEqual(
+      expect.arrayContaining([
+        "human_impact",
+        "economic_consequence",
+        "long_term_relevance",
+        "evidence_quality",
+        "information_completeness",
+        "prior_knowledge",
+      ]),
+    );
     expect(explanation.precisionNote).toMatch(/Popularity/);
     const dims = scoreSignificance(story, prefs);
     expect(dims.find((d) => d.key === "global_consequence")?.score).toBeGreaterThan(0.7);

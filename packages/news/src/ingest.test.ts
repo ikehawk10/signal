@@ -33,9 +33,11 @@ describe("ingestRegistry corpus isolation + failures", () => {
         publisher: "Probe",
         url: "https://example.com/missing.xml",
         topics: ["world"],
+        categories: ["global"],
         coverageMode: "excerpt",
         scheduleMinutes: 60,
         licenseNotes: "test",
+        coverageLimitations: "test",
         enabledByDefault: true,
       };
       const result = await ingestRegistry([feed], { maxRetries: 0 });
@@ -47,10 +49,11 @@ describe("ingestRegistry corpus isolation + failures", () => {
     }
   });
 
-  it("uses registry publisher labels on successful items", async () => {
+  it("uses registry publisher labels and rejects thin items", async () => {
     const xml = `<?xml version="1.0"?>
       <rss version="2.0"><channel><title>Channel</title>
-        <item><title>Hello</title><link>https://example.com/a</link><description>Snippet</description></item>
+        <item><title>Update</title><link>https://example.com/thin</link><description>x</description></item>
+        <item><title>Central banks hold rates amid cooling inflation across major economies</title><link>https://example.com/a</link><description>Officials kept policy rates unchanged as consumer prices slowed for a third month, according to the release.</description></item>
       </channel></rss>`;
     const original = globalThis.fetch;
     globalThis.fetch = vi.fn(async () => new Response(xml, { status: 200 })) as typeof fetch;
@@ -62,15 +65,71 @@ describe("ingestRegistry corpus isolation + failures", () => {
         publisher: "NPR",
         url: "https://example.com/ok.xml",
         topics: ["world"],
+        categories: ["us", "global"],
         coverageMode: "excerpt",
         scheduleMinutes: 60,
         licenseNotes: "test",
+        coverageLimitations: "test",
         enabledByDefault: true,
       };
       const result = await ingestRegistry([feed], { maxRetries: 0 });
       expect(result.health[0]?.ok).toBe(true);
       expect(result.articles[0]?.publisher).toBe("NPR");
       expect(result.articles[0]?.isFixture).toBe(false);
+      expect(result.articles[0]?.completeness?.level).toBe("excerpt");
+      expect(result.stats.rejected).toBeGreaterThanOrEqual(1);
+      expect(result.rejected.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("continues when one feed fails and another succeeds", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("bad")) return new Response("nope", { status: 503 });
+      const xml = `<?xml version="1.0"?><rss version="2.0"><channel><title>Ok</title>
+        <item><title>Researchers release open climate adaptation toolkit for coastal cities</title><link>https://example.com/good</link><description>The toolkit documents funding corridors and community-led restoration practices across three regions.</description></item>
+      </channel></rss>`;
+      return new Response(xml, { status: 200 });
+    }) as typeof fetch;
+    try {
+      const feeds: SourceRegistryEntry[] = [
+        {
+          id: "bad",
+          kind: "rss",
+          name: "Bad Feed",
+          publisher: "Bad",
+          url: "https://example.com/bad.xml",
+          topics: ["world"],
+          categories: ["global"],
+          coverageMode: "excerpt",
+          scheduleMinutes: 60,
+          licenseNotes: "test",
+          coverageLimitations: "test",
+          enabledByDefault: true,
+        },
+        {
+          id: "good",
+          kind: "rss",
+          name: "Good Feed",
+          publisher: "Good",
+          url: "https://example.com/good.xml",
+          topics: ["climate"],
+          categories: ["constructive"],
+          coverageMode: "excerpt",
+          scheduleMinutes: 60,
+          licenseNotes: "test",
+          coverageLimitations: "test",
+          enabledByDefault: true,
+        },
+      ];
+      const result = await ingestRegistry(feeds, { maxRetries: 0, concurrency: 2 });
+      expect(result.articles.length).toBe(1);
+      expect(result.health.some((h) => !h.ok)).toBe(true);
+      expect(result.health.some((h) => h.ok)).toBe(true);
+      expect(result.warnings.some((w) => /continuing edition/i.test(w))).toBe(true);
     } finally {
       globalThis.fetch = original;
     }

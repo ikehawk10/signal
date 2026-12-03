@@ -227,7 +227,6 @@ export function rankForBriefing(
     .map((s) => {
       const relevance = personalRelevance(s, prefs);
       const consequential = s.globalImportance >= floor;
-      // Consequential stories get a hard priority band above ordinary personal matches.
       // popularityScore is deliberately unused — editorial significance ≠ virality.
       const blended = consequential
         ? 1.0 + 0.5 * s.globalImportance + 0.2 * relevance
@@ -246,8 +245,7 @@ function storyPublishers(story: RankableStory): string[] {
 }
 
 /**
- * Greedy briefing selection: take editorial rank order, then enforce
- * topic outsider + publisher diversity so one feed cannot monopolize the edition.
+ * Greedy briefing selection: editorial rank order + publisher/topic diversity.
  */
 export function selectBriefing(
   stories: RankableStory[],
@@ -258,8 +256,6 @@ export function selectBriefing(
   const selected: Array<RankableStory & { relevance: number; blended: number }> =
     [];
   const publisherCounts = new Map<string, number>();
-  // Soft cap: prefer not to take more than ~half the briefing from one publisher
-  // when alternatives exist.
   const maxPerPublisher = Math.max(2, Math.ceil(n / 2));
 
   for (const story of ranked) {
@@ -268,17 +264,13 @@ export function selectBriefing(
     const wouldExceed =
       pubs.length > 0 &&
       pubs.every((p) => (publisherCounts.get(p) ?? 0) >= maxPerPublisher);
-    if (wouldExceed) {
-      // Skip for now; may fill later if we run short.
-      continue;
-    }
+    if (wouldExceed) continue;
     selected.push(story);
     for (const p of pubs) {
       publisherCounts.set(p, (publisherCounts.get(p) ?? 0) + 1);
     }
   }
 
-  // Backfill if diversity caps left us short.
   if (selected.length < n) {
     const have = new Set(selected.map((s) => s.id));
     for (const story of ranked) {
@@ -289,7 +281,6 @@ export function selectBriefing(
     }
   }
 
-  // Diversity: ensure at least one story outside top personal categories when available
   const topCats = new Set(
     [...prefs.categories]
       .sort((a, b) => b.weight - a.weight)
@@ -311,8 +302,6 @@ export function selectBriefing(
     }
   }
 
-  // Publisher diversity: if the whole briefing is a single publisher and alternatives
-  // exist, swap the lowest-ranked slot for a different publisher.
   const selectedPubs = selected.flatMap(storyPublishers);
   const uniquePubs = new Set(selectedPubs);
   if (uniquePubs.size === 1 && selected.length > 1) {
@@ -358,6 +347,10 @@ export function selectBriefing(
   return selected.sort((a, b) => b.blended - a.blended);
 }
 
+/**
+ * Legacy Discovery helper — prefer `selectDiscoveryStories` in selection.ts
+ * for constructive/overlooked policy. Kept for Agent 4 compatibility.
+ */
 export function selectDiscovery(
   stories: RankableStory[],
   prefs: Preferences,
@@ -366,8 +359,6 @@ export function selectDiscovery(
   if (prefs.discovery?.enabled === false) return [];
   const n = prefs.discovery?.maxItems ?? count;
   const briefingIds = new Set(selectBriefing(stories, prefs).map((s) => s.id));
-  // Keep room for discovery even on tiny corpora: reserve outside the briefing set,
-  // but if the corpus is smaller than briefingLength, drop only the top personal matches.
   const ranked = rankForBriefing(stories, prefs);
   const exclude =
     briefingIds.size < stories.length

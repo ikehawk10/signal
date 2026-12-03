@@ -1,35 +1,31 @@
-# ADR 003 — News ingest repair & editorial selection
+# ADR 003 — News ingest, clustering & editorial selection
 
-**Status:** Accepted for Phase 3 Agent 1  
+**Status:** Accepted for Phase 3 Agent 1 (expanded)  
 **Date:** 2026-12-02 (America/Chicago)  
-**Owners:** Agent 1 (news/editorial); contracts gated by Agent 5
+**Owners:** Agent 1 (news/editorial/clustering/ranking); schema additives coordinated with Agent 5
 
 ## Context
 
-- The curated `reuters-world` registry URL (`reutersagency.com` best-topics feed) **404s** after redirect. Consumer `reuters.com` RSS endpoints are **401 / bot-gated**.
-- Briefing selection blended importance + preference but could still let a single publisher dominate when live feeds are uneven.
-- Source lean lookups used exact publisher strings; live ingest labeled articles with long feed names (`NPR News RSS`), so documented leans often never matched.
-- Fixtures and live RSS must remain separate corpora.
+Signal must ingest diverse legitimate sources, cluster same-event reporting, and select stories by editorial significance — not virality — while surviving individual feed outages.
 
-## Decision
+## Decisions
 
-1. **Disable** `reuters-world` in the registry (`enabledByDefault: false`) with an explicit `disabledReason`. Keep the entry for provenance. **Do not** silently attach another publisher’s feed under the Reuters name.
-2. **Expand** the allowlisted RSS registry with first-party, license-compatible feeds across world / business / tech / science and a wider orientation mix (BBC, NPR, Guardian, NYT, WSJ, WaPo, Al Jazeera, Fox News, Sky News, Bloomberg, Ars Technica, TechCrunch, NASA). Prefer `https` feed URLs.
-3. **Editorial ranking** continues to ignore popularity/engagement. `whyIncluded` always surfaces top dimension signals (`global_consequence=…`, etc.) so inclusion is inspectable.
-4. **Publisher soft-caps** in `selectBriefing` reduce single-outlet monopoly when alternatives exist; topic outsider guard remains.
-5. **Source lean** only when documented (`documented: true`); otherwise `lean=unknown`. Al Jazeera stays unknown. Matching is alias-aware against short registry `publisher` labels.
-6. **Corpus isolation:** `ingestRegistry` skips fixture rows; failed/disabled feeds yield empty articles + health errors — never fabricated headlines.
+1. **Reuters:** Disable `reuters-world` with explicit `disabledReason`. Do not silently rename another feed as Reuters. Verified 404/gated.
+2. **Registry:** Maintain a categorized HTTPS allowlist covering global, US, economics, AI/tech, science/medicine, culture, constructive, regional, and primary (Fed, WHO, NASA, MIT, company blogs). RSS excerpt/headline only; no paywall bypass.
+3. **Quality gates:** `assessArticleQuality` rejects malformed/insufficient items; marks truncation/stale; never upgrades truncated excerpt to full. Completeness metadata travels in article provenance/raw payload.
+4. **Clustering:** Title + entity + time + light snippet overlap. Relation kinds: duplicate / syndicate / corroboration / new_development / related. Related-but-distinct guard. **Embeddings deferred** (no measured need / no vector infra).
+5. **Stable identity:** `stableKey` from title+entity fingerprint for cross-run continuity (Agent 4 narratives).
+6. **Ranking:** Expanded ordinal dimensions (see `docs/EDITORIAL_RANKING.md`). Popularity ignored. Inspectable `whyIncluded`.
+7. **Experiences:** Distinct Briefing / Horizon / Discovery / Following policies (`selection.ts`). Limited multi-experience overlap.
+8. **Resilience:** One failed source never blocks edition generation from healthy feeds.
+9. **Schema additives (Agent 5):** New ranking dimension keys; `ArticleCompleteness` on `NormalizedArticle`; funnel counters on `PipelineMetrics`.
 
 ## Consequences
 
-- Fresh `pnpm db:seed` installs the expanded registry with Reuters disabled.
-- Existing local DBs seeded earlier may still have the old enabled Reuters row until re-seeded or manually disabled — live fetch will fail closed (no invented items).
-- Live RSS quality and founder MacBook Ollama remain **unverified** in agent VMs; CI stays fixture/heuristic.
-- Agent 5 continues to own consumer banner hygiene (calm unavailable-source copy; raw errors in DevPanel).
+- Fresh seed installs expanded registry; old DBs may need re-seed for new feeds.
+- Live RSS / founder Ollama remain unverified in agent VMs.
+- Eval cases live in `packages/evals/cases/clustering-editorial.json` (coordinate with Agent 5 harness ownership).
 
 ## Non-goals
 
-- Paid news APIs / NewsAPI spend
-- Public deploy
-- Claiming live Ollama access or fabricating live pass rates
-- Redefining shared Zod schemas / DB tables / LLM provider interfaces
+- Paid news APIs, public deploy, claiming live Ollama metrics, vector DB.

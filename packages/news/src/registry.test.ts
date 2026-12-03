@@ -24,18 +24,27 @@ describe("source registry", () => {
     expect(enabledRssFeeds().some((f) => f.kind === "fixture")).toBe(false);
   });
 
-  it("improves source diversity across publishers and topics", () => {
+  it("covers required editorial categories with https feeds", () => {
     const enabled = enabledRssFeeds();
-    const publishers = new Set(enabled.map((f) => f.publisher));
-    const topics = new Set(enabled.flatMap((f) => f.topics));
-    expect(enabled.length).toBeGreaterThanOrEqual(10);
-    expect(publishers.size).toBeGreaterThanOrEqual(8);
-    expect(topics.has("world")).toBe(true);
-    expect(topics.has("technology")).toBe(true);
-    expect(topics.has("business")).toBe(true);
-    expect(topics.has("science")).toBe(true);
-    // Every live entry uses https (no insecure BBC http leftovers).
+    const cats = new Set(enabled.flatMap((f) => f.categories));
+    for (const required of [
+      "global",
+      "us",
+      "economics",
+      "ai",
+      "technology",
+      "science",
+      "medicine",
+      "culture",
+      "constructive",
+      "regional",
+      "primary",
+    ]) {
+      expect(cats.has(required as never)).toBe(true);
+    }
     expect(enabled.every((f) => f.url?.startsWith("https://"))).toBe(true);
+    expect(enabled.every((f) => f.coverageLimitations.length > 0)).toBe(true);
+    expect(new Set(enabled.map((f) => f.publisher)).size).toBeGreaterThanOrEqual(10);
   });
 
   it("never assigns a non-Reuters URL to the Reuters publisher id", () => {
