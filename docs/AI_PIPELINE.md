@@ -22,26 +22,29 @@ Each checklist row has `execution: "single_pass_checklist"` so UI/telemetry cann
 6. **implications** — concrete near/medium-term watchpoints  
 7. **narrative_continuity** — Following linkage (worker)  
 8. **summary** — what happened  
-9. **verification** — citation grounding + evidence integrity  
+9. **verification** — citation grounding + evidence integrity + semantic quoteSpan checks  
 10. **editorial_review** — anti-sensational check; mode labeling  
 
 ## Outputs
 
 Zod `StoryAnalysis` with epistemic claims, `evidenceIntegrity`, `analysisPass`, `stages` (checklist), optional `ranking` / `horizonNotes` / `discoveryAngle`.
 
+Reader-facing `whatHappened` / `whyItMatters` / `implications` are scrubbed for truncation artifacts (no leaking `…` from RSS caps). `quoteSpan` must appear in provided snippets; allowlisted URLs alone do not prove claim text.
+
 ## Providers
 
 | Provider | When | Label |
 | --- | --- | --- |
-| OpenAI JSON chat | `OPENAI_API_KEY` set | `openai:<model>` + single-pass note |
-| Anthropic | key present but adapter reserved | degraded message |
-| Heuristic | default / fallback | `heuristic-v2-single-pass` + **DEGRADED** on consumer UI |
+| Ollama (default local) | `SIGNAL_LLM_PROVIDER=ollama` | `ollama:<model>` + schema format; live MacBook runs **unverified** in agent VMs |
+| OpenAI JSON chat | explicit `SIGNAL_LLM_PROVIDER=openai` + key | `openai:<model>` + single-pass note |
+| Heuristic | `heuristic` provider (or explicit fallback flag after AI failure) | `heuristic-v2-single-pass` + **DEGRADED** — never silent when AI selected |
 
 ## Prompt / model versioning
 
-- Prompt text in `packages/llm/src/analyze.ts` and `chat.ts`  
-- Model via `OPENAI_MODEL` (default `gpt-4o-mini`)  
+- Prompt text in `packages/llm/src/prompts.ts` (`ANALYZE_PROMPT_VERSION`)  
+- Model via `OLLAMA_MODEL` / `OPENAI_MODEL`  
 - `modelInfo` persisted on analyses and editions  
+- Persistent cache only after Zod validation (`commitValidatedCache`) 
 
 ## Chat
 
