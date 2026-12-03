@@ -1,6 +1,19 @@
+import type { PGlite } from "@electric-sql/pglite";
+import { pathToFileURL } from "node:url";
 import { getPGlite, closeDb } from "./client.js";
 
-const SQL = `
+/**
+ * Phase 2 migration steps, ordered so additive columns exist before any
+ * indexes/constraints that reference them. Safe for:
+ * - fresh databases (CREATE TABLE includes full Phase 2 shape)
+ * - existing Phase 1 databases (CREATE TABLE is a no-op; ADD COLUMN fills gaps)
+ *
+ * Each step is idempotent (IF NOT EXISTS / IF EXISTS) so a failed mid-run
+ * can be retried without a reset.
+ */
+
+/** Create all tables at the current (Phase 2) shape. Skipped when already present. */
+const CREATE_TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   email text NOT NULL UNIQUE,
@@ -46,7 +59,6 @@ CREATE TABLE IF NOT EXISTS raw_articles (
   is_fixture boolean NOT NULL DEFAULT false,
   ingested_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS raw_articles_url_uidx ON raw_articles(url);
 
 CREATE TABLE IF NOT EXISTS story_clusters (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -63,7 +75,6 @@ CREATE TABLE IF NOT EXISTS story_clusters (
   discovery_score double precision NOT NULL DEFAULT 0.3,
   narrative_id uuid
 );
-CREATE INDEX IF NOT EXISTS story_clusters_stable_key_idx ON story_clusters(stable_key);
 
 CREATE TABLE IF NOT EXISTS cluster_articles (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -73,7 +84,6 @@ CREATE TABLE IF NOT EXISTS cluster_articles (
   relation_kind text NOT NULL DEFAULT 'corroboration',
   is_representative boolean NOT NULL DEFAULT false
 );
-CREATE UNIQUE INDEX IF NOT EXISTS cluster_articles_uidx ON cluster_articles(cluster_id, article_id);
 
 CREATE TABLE IF NOT EXISTS narratives (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -116,7 +126,6 @@ CREATE TABLE IF NOT EXISTS editions (
   is_fixture boolean NOT NULL DEFAULT false,
   metrics_json jsonb NOT NULL DEFAULT '{}'::jsonb
 );
-CREATE UNIQUE INDEX IF NOT EXISTS editions_user_date_version_uidx ON editions(user_id, edition_date, version);
 
 CREATE TABLE IF NOT EXISTS edition_items (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -168,7 +177,6 @@ CREATE TABLE IF NOT EXISTS jobs (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS jobs_job_key_uidx ON jobs(job_key);
 
 CREATE TABLE IF NOT EXISTS llm_usage (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -215,8 +223,14 @@ CREATE TABLE IF NOT EXISTS forecasts (
   revisited_at timestamptz,
   revisit_note text
 );
+`;
 
--- Phase 2 additive columns for databases that already ran Phase 1 SQL
+/**
+ * Additive columns for databases that already ran Phase 1 SQL.
+ * CREATE TABLE IF NOT EXISTS does not add missing columns on existing tables,
+ * so these must run before any index that references them.
+ */
+const ADD_COLUMNS_SQL = `
 ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS topics_json jsonb NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS coverage_mode text NOT NULL DEFAULT 'excerpt';
 ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS schedule_minutes integer NOT NULL DEFAULT 60;
@@ -243,22 +257,62 @@ ALTER TABLE editions ADD COLUMN IF NOT EXISTS is_current boolean NOT NULL DEFAUL
 ALTER TABLE editions ADD COLUMN IF NOT EXISTS metrics_json jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 ALTER TABLE edition_items ADD COLUMN IF NOT EXISTS ranking_json jsonb NOT NULL DEFAULT '{}'::jsonb;
+`;
 
+/** Constraint relaxations that depend on the table already existing. */
+const ALTER_CONSTRAINTS_SQL = `
 -- Allow archived edition_items to detach from rebuilt cluster graph while keeping analysis snapshots
 ALTER TABLE edition_items ALTER COLUMN cluster_id DROP NOT NULL;
+`;
 
--- Drop Phase 1 unique(user, date) if present so versioned editions can coexist
+/**
+ * Indexes created only after additive columns exist.
+ * Previously `story_clusters_stable_key_idx` and `editions_user_date_version_uidx`
+ * ran immediately after CREATE TABLE IF NOT EXISTS, which is a no-op on Phase 1
+ * DBs — PostgreSQL 42703 (column does not exist) aborted the migration before
+ * ADD COLUMN ran.
+ */
+const CREATE_INDEXES_SQL = `
+CREATE UNIQUE INDEX IF NOT EXISTS raw_articles_url_uidx ON raw_articles(url);
+CREATE INDEX IF NOT EXISTS story_clusters_stable_key_idx ON story_clusters(stable_key);
+CREATE UNIQUE INDEX IF NOT EXISTS cluster_articles_uidx ON cluster_articles(cluster_id, article_id);
+CREATE UNIQUE INDEX IF NOT EXISTS editions_user_date_version_uidx ON editions(user_id, edition_date, version);
+CREATE UNIQUE INDEX IF NOT EXISTS jobs_job_key_uidx ON jobs(job_key);
+`;
+
+/** Drop Phase 1 unique(user, date) if present so versioned editions can coexist. */
+const DROP_LEGACY_INDEXES_SQL = `
 DROP INDEX IF EXISTS editions_user_date_uidx;
 `;
 
+export const MIGRATION_STEPS = [
+  { name: "create_tables", sql: CREATE_TABLES_SQL },
+  { name: "add_columns", sql: ADD_COLUMNS_SQL },
+  { name: "alter_constraints", sql: ALTER_CONSTRAINTS_SQL },
+  { name: "create_indexes", sql: CREATE_INDEXES_SQL },
+  { name: "drop_legacy_indexes", sql: DROP_LEGACY_INDEXES_SQL },
+] as const;
+
+type ExecClient = Pick<PGlite, "exec">;
+
+/** Apply Phase 2 schema migrations in dependency-safe order. */
+export async function applyMigrations(client: ExecClient): Promise<void> {
+  for (const step of MIGRATION_STEPS) {
+    await client.exec(step.sql);
+  }
+}
+
 async function main() {
   const client = await getPGlite();
-  await client.exec(SQL);
+  await applyMigrations(client);
   console.log("Migrations applied (PGlite, Phase 2).");
   await closeDb();
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// Only auto-run when executed as the migrate script (tsx src/migrate.ts).
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
