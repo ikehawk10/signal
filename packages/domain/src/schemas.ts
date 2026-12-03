@@ -156,6 +156,82 @@ export const AnalysisStageResultSchema = z.object({
 });
 export type AnalysisStageResult = z.infer<typeof AnalysisStageResultSchema>;
 
+/** Credible reasons a development belongs on Horizon (not Briefing urgency). */
+export const HorizonEligibilityKindSchema = z.enum([
+  "structural_change",
+  "technological_development",
+  "economic_shift",
+  "geopolitical_realignment",
+  "scientific_breakthrough",
+  "expert_forecast",
+  "policy_change",
+  "persistent_pattern",
+  "ineligible_isolated_event",
+]);
+export type HorizonEligibilityKind = z.infer<typeof HorizonEligibilityKindSchema>;
+
+/**
+ * Forecast / scenario contract — expert lines require source attribution.
+ * Avoid arbitrary numeric probabilities; use qualitative confidence only.
+ */
+export const AttributedForecastSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  kind: z
+    .enum(["expert", "signal_scenario", "observed_trend"])
+    .default("signal_scenario"),
+  attribution: z
+    .enum(["expert", "signal_analysis", "unattributed"])
+    .default("unattributed"),
+  /** Expert/org name only when present in provided sources — never invented. */
+  attributedTo: z.string().optional(),
+  sourceUrl: z.string().url().optional(),
+  publisher: z.string().optional(),
+  timeHorizon: z.string().default("unspecified"),
+  assumptions: z.array(z.string()).default([]),
+  evidenceFor: z.array(z.string()).default([]),
+  evidenceAgainst: z.array(z.string()).default([]),
+  confidence: z.enum(["low", "medium", "high", "unknown"]).default("unknown"),
+  monitoringIndicators: z.array(z.string()).default([]),
+  invalidationConditions: z.array(z.string()).default([]),
+  status: z
+    .enum(["open", "revisited", "confirmed", "falsified", "expired"])
+    .default("open"),
+  horizon: z.string().default("near-term"),
+});
+export type AttributedForecast = z.infer<typeof AttributedForecastSchema>;
+
+export const HorizonLifecycleSchema = z.enum([
+  "emerging",
+  "strengthening",
+  "weakening",
+  "revised",
+  "stable",
+]);
+export type HorizonLifecycle = z.infer<typeof HorizonLifecycleSchema>;
+
+/** Consumer-facing Horizon trend entry (3–5 per edition target). */
+export const HorizonEntrySchema = z.object({
+  trendKey: z.string().min(1),
+  title: z.string().min(1),
+  emergingDevelopment: z.string().min(1),
+  whyItMattersOverTime: z.string().min(1),
+  recentChange: z.string().default(""),
+  supportingEvidence: z.array(z.string()).default([]),
+  disagreements: z.array(z.string()).default([]),
+  plausibleFutures: z.array(z.string()).default([]),
+  watchNext: z.array(z.string()).default([]),
+  eligibilityKinds: z.array(HorizonEligibilityKindSchema).default([]),
+  personalRelevanceNote: z.string().optional(),
+  lifecycle: HorizonLifecycleSchema.default("emerging"),
+  clusterIds: z.array(z.string()).default([]),
+  facts: z.array(z.string()).default([]),
+  forecasts: z.array(AttributedForecastSchema).default([]),
+  /** Optional link to Agent 4 narratives when topics/title align. */
+  suggestedNarrativeId: z.string().optional(),
+});
+export type HorizonEntry = z.infer<typeof HorizonEntrySchema>;
+
 export const StoryAnalysisSchema = z.object({
   whatHappened: z.string().min(1),
   whyItMatters: z.string().min(1),
@@ -185,23 +261,11 @@ export const StoryAnalysisSchema = z.object({
       structuralChanges: z.array(z.string()).default([]),
       competingScenarios: z.array(z.string()).default([]),
       monitoringSignals: z.array(z.string()).default([]),
-      forecasts: z
-        .array(
-          z.object({
-            id: z.string(),
-            text: z.string(),
-            horizon: z.string().default("near-term"),
-            status: z
-              .enum(["open", "revisited", "confirmed", "falsified", "expired"])
-              .default("open"),
-            attribution: z
-              .enum(["expert", "signal_analysis", "unattributed"])
-              .default("unattributed"),
-          }),
-        )
-        .default([]),
+      forecasts: z.array(AttributedForecastSchema).default([]),
     })
     .optional(),
+  /** Optional projected Horizon entry snapshot (trend-level, not Briefing recycled). */
+  horizonEntry: HorizonEntrySchema.optional(),
   discoveryAngle: z
     .object({
       whyOverlooked: z.string(),

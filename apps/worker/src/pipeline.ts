@@ -9,18 +9,25 @@ import {
 import {
   PreferencesSchema,
   PipelineMetricsSchema,
+  buildHorizonEntry,
   buildPushIntent,
   classifyRelation,
   clusterArticles,
   contentHash,
   explainInclusion,
+  HORIZON_ENTRY_MAX,
+  inferLifecycleFromEvidence,
   projectHorizonNotes,
   revisitForecastRegister,
   selectBriefing,
   selectDiscovery,
   selectHorizon,
+  stableTrendKey,
+  suggestNarrativeLink,
+  type HorizonEntry,
   type Preferences,
   type RankingExplanation,
+  type StoryAnalysis,
 } from "@signal/domain";
 import {
   analyzeStory,
@@ -394,7 +401,7 @@ async function analyzeClusters(
   }));
   const briefingSelected = selectBriefing(rankable, prefs);
   const horizonSelected = selectHorizon(rankable, prefs, {
-    count: 6,
+    count: HORIZON_ENTRY_MAX,
     briefingIds: briefingSelected.map((b) => b.id),
     maxBriefingOverlap: 1,
   });
@@ -483,12 +490,30 @@ async function analyzeClusters(
       },
     });
     modelInfos.add(result.modelInfo);
-    const analysis = result.analysis.horizonNotes
-      ? {
-          ...result.analysis,
-          horizonNotes: projectHorizonNotes(result.analysis),
-        }
+    const projectedNotes = result.analysis.horizonNotes
+      ? projectHorizonNotes(result.analysis)
+      : undefined;
+    let analysis: StoryAnalysis = projectedNotes
+      ? { ...result.analysis, horizonNotes: projectedNotes }
       : result.analysis;
+
+    if (horizonTargetIds.has(clusterId)) {
+      const entry = buildHorizonEntry(
+        {
+          id: clusterId,
+          title: cluster.canonicalTitle,
+          topics: (cluster.primaryTopics as string[]) ?? [],
+          globalImportance: cluster.globalImportance,
+          discoveryScore: cluster.discoveryScore,
+          summary: analysis.whatHappened,
+          sourceCount: articles.length,
+        },
+        analysis,
+        prefs,
+      );
+      if (entry) analysis = { ...analysis, horizonEntry: entry };
+    }
+
     await db.insert(schema.storyAnalyses).values({
       clusterId,
       analysisJson: analysis,
@@ -496,12 +521,16 @@ async function analyzeClusters(
       stagesJson: result.stages,
     });
 
+    const trendKey = stableTrendKey({
+      title: cluster.canonicalTitle,
+      topics: (cluster.primaryTopics as string[]) ?? [],
+    });
     for (const f of analysis.horizonNotes?.forecasts ?? []) {
       await db.insert(schema.forecasts).values({
         clusterId,
         userId,
         text: f.text,
-        horizon: f.horizon,
+        horizon: f.timeHorizon || f.horizon,
         status: f.status,
         source:
           f.attribution === "expert"
@@ -509,6 +538,20 @@ async function analyzeClusters(
             : f.attribution === "signal_analysis"
               ? "signal_analysis"
               : "unattributed",
+        trendKey,
+        metaJson: {
+          kind: f.kind,
+          attribution: f.attribution,
+          attributedTo: f.attributedTo,
+          sourceUrl: f.sourceUrl,
+          publisher: f.publisher,
+          assumptions: f.assumptions,
+          evidenceFor: f.evidenceFor,
+          evidenceAgainst: f.evidenceAgainst,
+          confidence: f.confidence,
+          monitoringIndicators: f.monitoringIndicators,
+          invalidationConditions: f.invalidationConditions,
+        },
       });
     }
   }
@@ -520,6 +563,122 @@ async function analyzeClusters(
     analyzedCount: toAnalyze.length,
     editionTargets,
   };
+}
+
+/** Upsert durable Horizon trends + lifecycle events; never delete historical forecasts. */
+async function persistHorizonTrends(args: {
+  db: Awaited<ReturnType<typeof getDb>>;
+  userId: string;
+  editionId: string;
+  prefs: Preferences;
+  editionTargets: EditionTargets;
+  analysisByCluster: Map<string, StoryAnalysis | Record<string, unknown>>;
+  rankable: Array<{
+    id: string;
+    title: string;
+    topics: string[];
+    globalImportance: number;
+    discoveryScore?: number;
+    sourceCount?: number;
+    summary?: string;
+  }>;
+  narratives: Array<{ id: string; title: string; topics: string[] }>;
+}) {
+  const {
+    db,
+    userId,
+    editionId,
+    prefs,
+    editionTargets,
+    analysisByCluster,
+    rankable,
+    narratives,
+  } = args;
+
+  const existingTrends = await db
+    .select()
+    .from(schema.horizonTrends)
+    .where(eq(schema.horizonTrends.userId, userId));
+  const byKey = new Map(existingTrends.map((t) => [t.stableKey, t]));
+
+  for (const target of editionTargets.horizon) {
+    const story = rankable.find((r) => r.id === target.id);
+    const raw = analysisByCluster.get(target.id);
+    if (!story || !raw) continue;
+    const analysis = raw as StoryAnalysis;
+    const prior = byKey.get(
+      stableTrendKey({ title: story.title, topics: story.topics }),
+    );
+    const lifecycle = inferLifecycleFromEvidence(
+      prior ? String((prior.entryJson as HorizonEntry)?.recentChange ?? "") : undefined,
+      [
+        analysis.whatHappened,
+        analysis.whyItMatters,
+        analysis.implications,
+        ...(analysis.horizonNotes?.facts ?? []),
+      ],
+    );
+    const entry =
+      analysis.horizonEntry ??
+      buildHorizonEntry(story, analysis, prefs, {
+        lifecycle,
+        narratives,
+      });
+    if (!entry) continue;
+
+    const narrativeId =
+      entry.suggestedNarrativeId ??
+      suggestNarrativeLink(
+        { title: entry.title, topics: story.topics },
+        narratives,
+      );
+    const now = new Date();
+
+    if (prior) {
+      await db
+        .update(schema.horizonTrends)
+        .set({
+          title: entry.title,
+          topicsJson: story.topics,
+          status: entry.lifecycle,
+          entryJson: entry,
+          narrativeId: narrativeId ?? prior.narrativeId,
+          lastSeenAt: now,
+        })
+        .where(eq(schema.horizonTrends.id, prior.id));
+      await db.insert(schema.horizonTrendEvents).values({
+        trendId: prior.id,
+        editionId,
+        kind: entry.lifecycle,
+        summary: `${entry.lifecycle}: ${entry.emergingDevelopment.slice(0, 180)}`,
+        evidenceJson: entry.supportingEvidence.slice(0, 6),
+      });
+    } else {
+      const [created] = await db
+        .insert(schema.horizonTrends)
+        .values({
+          userId,
+          stableKey: entry.trendKey,
+          title: entry.title,
+          topicsJson: story.topics,
+          status: entry.lifecycle,
+          entryJson: entry,
+          narrativeId: narrativeId ?? null,
+          firstSeenAt: now,
+          lastSeenAt: now,
+        })
+        .returning();
+      if (created) {
+        await db.insert(schema.horizonTrendEvents).values({
+          trendId: created.id,
+          editionId,
+          kind: "emerging",
+          summary: `Newly tracked: ${entry.emergingDevelopment.slice(0, 180)}`,
+          evidenceJson: entry.supportingEvidence.slice(0, 6),
+        });
+      }
+    }
+  }
 }
 
 /** Match detached/open forecasts against new edition evidence; never invent outcomes. */
@@ -725,6 +884,21 @@ async function buildEdition(
     .select()
     .from(schema.narratives)
     .where(eq(schema.narratives.userId, userId));
+
+  await persistHorizonTrends({
+    db,
+    userId,
+    editionId: edition!.id,
+    prefs,
+    editionTargets,
+    analysisByCluster: analysisByCluster as Map<string, StoryAnalysis>,
+    rankable,
+    narratives: narratives.map((n) => ({
+      id: n.id,
+      title: n.title,
+      topics: (n.topics as string[]) ?? [],
+    })),
+  });
 
   await db.delete(schema.notifications).where(eq(schema.notifications.userId, userId));
 

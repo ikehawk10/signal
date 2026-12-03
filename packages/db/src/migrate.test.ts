@@ -36,6 +36,8 @@ const PHASE2_NEW_TABLES = [
   "story_chats",
   "chat_messages",
   "forecasts",
+  "horizon_trends",
+  "horizon_trend_events",
 ];
 
 const PHASE2_INDEXES = [
@@ -44,6 +46,7 @@ const PHASE2_INDEXES = [
   "cluster_articles_uidx",
   "editions_user_date_version_uidx",
   "jobs_job_key_uidx",
+  "horizon_trends_user_stable_uidx",
 ];
 
 let client: PGlite | null = null;

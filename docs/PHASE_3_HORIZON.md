@@ -1,37 +1,56 @@
-# Phase 3 — Horizon forecasting distinctness (ADR)
+# Phase 3 — Horizon forecasting intelligence (ADR / D18)
 
-**Status:** Accepted for Agent 3 implementation (2026-12-02, America/Chicago)  
+**Status:** Accepted for Agent 3 (2026-12-02, America/Chicago)  
 **Branch:** `cursor/phase-3-agent3-horizon`  
-**Related contracts:** `docs/PHASE_3_CONTRACTS.md` / store `internal/phase-3/contracts.md`
+**PR:** https://github.com/ikehawk10/signal/pull/11  
+**Contracts:** store `internal/phase-3/contracts.md` (+ repo mirror when Agent 5 syncs)
 
 ## Context
 
-Horizon previously selected the top clusters by `globalImportance` and rendered them like a second Briefing with collapsed layer details. That made Briefing and Horizon feel overlapping. Phase 3 requires a distinct longer-view product: emerging trends, structural changes, expert forecasts, competing scenarios, and monitoring signals — with facts, attributed forecasts, and Signal analysis kept visibly apart.
+Horizon must not republish Briefing stories with generic implications. It is Signal’s forward-looking surface: emerging developments, structural shifts, competing scenarios, and meaningful monitoring signals — with epistemic honesty.
 
 ## Decision
 
-1. **Selection (`selectHorizon` in `@signal/domain`)**  
-   Score structural / forecast / continuity fit; penalize breaking urgency; cap Briefing overlap (default ≤1 shared story). Do **not** reuse Briefing’s importance top-N.
+### 1. Eligibility (quality over quantity)
 
-2. **Analysis usage**  
-   Request `horizonNotes` only for Horizon-targeted clusters. Persist projected additive layers (`emergingTrends`, `structuralChanges`, `competingScenarios`, `monitoringSignals`) and forecast `attribution` (`expert` | `signal_analysis` | `unattributed`). Projection fills gaps from existing notes without inventing expert quotes.
+A cluster belongs on Horizon only with credible evidence of structural change, sustained tech development, economic shift, geopolitical realignment, scientific breakthrough, attributed expert forecast, consequential policy change, or a persistent multi-event pattern.
 
-3. **Forecast register revisit**  
-   On rebuild, detach cluster FKs but do not blindly expire. After analysis, `revisitForecastRegister` matches open forecasts to new evidence (confirm / falsify / revisit) using conservative overlap — never fabricate outcomes. Live Ollama quality remains **founder-side / unverified** for agents.
+- Isolated breaking / trivial headlines are **excluded**.
+- Prefer **3–5** strong entries; publish fewer when evidence is thin (`HORIZON_QUALITY_FLOOR`).
 
-4. **UX (`/horizon`)**  
-   Editorial sections for trends/structure, competing scenarios, expert vs Signal forecasts, monitoring signals, and a status-split forecast register. Epistemic legend on-page. Diagnostics stay in DevPanel (Agent 5 banner policy respected).
+### 2. Trend-level identity
+
+`stableTrendKey` + `horizon_trends` / `horizon_trend_events` persist theme identities across editions. Multiple clusters can associate to one trend. Optional `narrative_id` coordinates with Agent 4 Following narratives via `suggestNarrativeLink` (no invented IDs).
+
+### 3. Forecast / scenario contracts
+
+Distinguish facts, observed trends, **attributed expert forecasts**, Signal scenarios, disagreements, and unknowns.
+
+- Expert forecasts require grounding (source overlap / publisher / URL) — **never invent experts**.
+- Signal scenarios are labeled as analysis, not consensus.
+- Support time horizon, assumptions, evidence for/against, qualitative confidence, monitoring indicators, invalidation conditions.
+- **No arbitrary numeric probabilities.**
+
+### 4. Lifecycle & history
+
+Forecasts and trend events are **retained** across regenerations. Status may move open → revisited / confirmed / falsified / expired; rows are not deleted merely because a new edition runs. Timeline UI shows how understanding evolved.
+
+### 5. Personal relevance
+
+Blend structural score with **configured** preference weights (`personalRelevance`). Founder AI/employment interests are preference data, not hardcoded product logic.
+
+### 6. Inference coordination
+
+Agent 2 owns LLM prompts/schemas. Agent 3 projects/consumes `horizonNotes` / `horizonEntry` additively and may fill gaps without inventing experts. Agent 5 reviews cross-cutting schema/migrations.
+
+## Verification
+
+- Domain unit tests: eligibility, selection vs Briefing, attribution, entries
+- Eval suite `horizon-intelligence` (`packages/evals/cases/horizon.json`)
+- Live Ollama / founder MacBook quality: **unverified for agents — never claimed**
 
 ## Consequences
 
-- Horizon composition can diverge from Briefing even on the same corpus.  
-- Additive Zod fields are backward-compatible (defaults). Agent 2 may later emit the new fields natively.  
-- Agents must **not** claim founder MacBook Ollama access or fabricate live pass rates.
-
-## Alternatives considered
-
-| Option | Why rejected |
-| --- | --- |
-| Keep importance top-N + richer copy only | Still recycles Briefing leads |
-| Hard-exclude all Briefing IDs | Too harsh on tiny corpora; allow one overlap |
-| Require LLM schema rewrite first | Blocks Agent 3; projection keeps UI honest meanwhile |
+- Horizon composition diverges from Briefing by construction.
+- Additive DB tables require migration on existing installs.
+- Agent 4 may later deepen narrative↔trend linking; Agent 2 may emit richer forecast fields natively.

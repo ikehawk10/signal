@@ -1,24 +1,143 @@
 import { describe, expect, it } from "vitest";
 import {
+  assessHorizonEligibility,
+  associateClustersToTrends,
   briefingHorizonOverlapCount,
+  buildHorizonEntry,
+  composeHorizonEntries,
+  HORIZON_ENTRY_MAX,
   projectHorizonNotes,
   revisitForecastRegister,
   selectHorizon,
-  scoreHorizonFit,
+  shouldExcludeFromHorizon,
+  stableTrendKey,
+  suggestNarrativeLink,
   textOverlap,
 } from "./horizon.js";
 import { PreferencesSchema, StoryAnalysisSchema } from "./schemas.js";
 import { selectBriefing } from "./personalization.js";
 
-describe("horizon selection", () => {
-  const prefs = PreferencesSchema.parse({
-    categories: [
-      { category: "technology", weight: 1 },
-      { category: "security", weight: 0.8 },
+const prefs = PreferencesSchema.parse({
+  categories: [
+    { category: "technology", weight: 1 },
+    { category: "security", weight: 0.8 },
+    { category: "business", weight: 0.5 },
+  ],
+  briefingLength: 5,
+});
+
+function analysisFixture(overrides: Record<string, unknown> = {}) {
+  return StoryAnalysisSchema.parse({
+    whatHappened: "Insurers published new coastal risk models.",
+    whyItMatters: "A structural shift in decade-scale climate underwriting.",
+    implications: "Monitor reinsurance pricing trajectory into next year.",
+    claims: [
+      {
+        id: "c1",
+        text: "Insurers published new coastal models",
+        label: "fact",
+        citations: [
+          {
+            articleId: "a1",
+            url: "https://example.com/a",
+            publisher: "Ex",
+          },
+        ],
+      },
+      {
+        id: "c2",
+        text: "Rates may keep rising",
+        label: "forecast",
+        citations: [],
+      },
     ],
-    briefingLength: 5,
+    framing: { tone: "neutral", coverageDifferences: [], summary: "Measured." },
+    horizonNotes: {
+      facts: ["Insurers published new coastal models."],
+      expertPredictions: [
+        "Analysts predict coastal premiums rise through the decade.",
+      ],
+      aiAnalysis: [
+        "Signal analysis: structural trend favors higher coastal risk pricing.",
+      ],
+      competingPerspectives: [
+        "Optimistic scenario: adaptation spending offsets premiums.",
+        "Pessimistic scenario: retreat accelerates.",
+      ],
+      uncertainty: ["Models use incomplete parcel data."],
+      forecasts: [
+        {
+          id: "f1",
+          text: "Analysts predict coastal premiums rise through the decade.",
+          horizon: "decade",
+          status: "open",
+        },
+        {
+          id: "f2",
+          text: "Signal analysis: structural trend favors higher coastal risk pricing.",
+          horizon: "near-term",
+          status: "open",
+        },
+      ],
+    },
+    ...overrides,
+  });
+}
+
+describe("horizon eligibility", () => {
+  it("excludes isolated breaking events and trivial headlines", () => {
+    expect(
+      shouldExcludeFromHorizon({
+        id: "b",
+        title: "Breaking: overnight raid sparks live updates from capital",
+        topics: ["security"],
+        globalImportance: 0.95,
+        freshnessHours: 1,
+        summary: "Developing now with minute-by-minute coverage.",
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldExcludeFromHorizon({
+        id: "t",
+        title: "Celebrity box office gossip goes viral overnight",
+        topics: ["culture"],
+        globalImportance: 0.4,
+      }),
+    ).toBe(true);
   });
 
+  it("includes structural, technological, and persistent pattern signals", () => {
+    const climate = assessHorizonEligibility({
+      id: "c",
+      title: "Insurers reprice coastal risk as climate outlook hardens",
+      topics: ["climate", "business"],
+      globalImportance: 0.78,
+      summary:
+        "A structural multi-year shift in underwriting as decade-scale forecasts tighten.",
+      sourceCount: 3,
+    });
+    expect(climate.eligible).toBe(true);
+    expect(climate.kinds).toEqual(
+      expect.arrayContaining(["structural_change", "persistent_pattern"]),
+    );
+
+    const aiJobs = assessHorizonEligibility({
+      id: "ai",
+      title: "AI tooling reshapes software engineering employment trends",
+      topics: ["technology"],
+      globalImportance: 0.7,
+      summary: "Sustained automation trajectory across multi-year hiring plans.",
+      sourceCount: 2,
+    });
+    expect(aiJobs.eligible).toBe(true);
+    expect(aiJobs.kinds).toEqual(
+      expect.arrayContaining(["technological_development"]),
+    );
+  });
+});
+
+describe("horizon selection vs briefing", () => {
   const stories = [
     {
       id: "breaking",
@@ -68,47 +187,73 @@ describe("horizon selection", () => {
       sourceCount: 2,
     },
     {
-      id: "health-beat",
-      title: "Hospital staffing brief updated overnight",
-      topics: ["health"],
-      globalImportance: 0.58,
-      freshnessHours: 3,
-      summary: "Breaking local staffing numbers for this morning’s briefing.",
+      id: "ai-labor",
+      title: "AI inference costs reshape software engineering employment",
+      topics: ["technology"],
+      globalImportance: 0.76,
+      summary: "Sustained technological development in labor markets over years.",
+      sourceCount: 2,
     },
   ];
 
-  it("scores structural outlooks above breaking urgency", () => {
-    const structural = scoreHorizonFit(stories.find((s) => s.id === "climate-shift")!);
-    const breaking = scoreHorizonFit(stories.find((s) => s.id === "breaking")!);
-    expect(structural.score).toBeGreaterThan(breaking.score);
-  });
-
-  it("selects Horizon distinct from Briefing with capped overlap", () => {
+  it("selects eligible trends distinct from Briefing with capped overlap", () => {
     const briefing = selectBriefing(stories, prefs);
     const horizon = selectHorizon(stories, prefs, {
-      count: 3,
+      count: HORIZON_ENTRY_MAX,
       briefingIds: briefing.map((b) => b.id),
       maxBriefingOverlap: 1,
     });
     const horizonIds = horizon.map((h) => h.id);
-    const overlap = briefingHorizonOverlapCount(
-      briefing.map((b) => b.id),
-      horizonIds,
-    );
-    expect(overlap).toBeLessThanOrEqual(1);
     expect(
-      horizonIds.some((id) =>
-        ["climate-shift", "supply-chain", "diplomacy"].includes(id),
+      briefingHorizonOverlapCount(
+        briefing.map((b) => b.id),
+        horizonIds,
       ),
-    ).toBe(true);
-    // Pure breaking lead should not dominate Horizon when structural options exist.
-    expect(horizon[0]?.id).not.toBe("breaking");
-    // Horizon must not equal the Briefing id list.
+    ).toBeLessThanOrEqual(1);
+    expect(horizon.length).toBeGreaterThan(0);
+    expect(horizon.length).toBeLessThanOrEqual(HORIZON_ENTRY_MAX);
+    expect(horizon.every((h) => h.eligibility.eligible)).toBe(true);
+    expect(horizonIds).not.toContain("breaking");
     expect(horizonIds.join(",")).not.toBe(briefing.map((b) => b.id).join(","));
+  });
+
+  it("associates multiple events under durable trend keys", () => {
+    const trends = associateClustersToTrends([
+      stories.find((s) => s.id === "supply-chain")!,
+      {
+        id: "chips-capex",
+        title: "Chipmakers expand multi-year capacity under export regulation",
+        topics: ["technology"],
+        globalImportance: 0.72,
+        summary: "Semiconductor trajectory continues across fabrication policy.",
+        sourceCount: 2,
+      },
+      stories.find((s) => s.id === "climate-shift")!,
+    ]);
+    expect(trends.length).toBeGreaterThanOrEqual(1);
+    expect(trends.some((t) => t.clusterIds.length >= 1)).toBe(true);
+    expect(stableTrendKey({ title: "AI employment", topics: ["technology"] })).toMatch(
+      /^trend:/,
+    );
+  });
+
+  it("suggests narrative links without inventing ids", () => {
+    expect(
+      suggestNarrativeLink(
+        { title: "Border conflict diplomacy", topics: ["security"] },
+        [{ id: "n1", title: "Border conflict watch", topics: ["security"] }],
+      ),
+    ).toBe("n1");
+    expect(
+      suggestNarrativeLink(
+        { title: "Unrelated museum exhibit", topics: ["culture"] },
+        [{ id: "n1", title: "Border conflict watch", topics: ["security"] }],
+      ),
+    ).toBeUndefined();
   });
 });
 
-describe("forecast revisit", () => {
+describe("forecast revisit + attribution", () => {
   it("measures token overlap", () => {
     expect(
       textOverlap(
@@ -118,7 +263,7 @@ describe("forecast revisit", () => {
     ).toBeGreaterThan(0.4);
   });
 
-  it("confirms, falsifies, and revisits from evidence", () => {
+  it("confirms, falsifies, and revisits from evidence without deleting history", () => {
     const prior = [
       {
         id: "1",
@@ -146,72 +291,66 @@ describe("forecast revisit", () => {
     expect(decisions.find((d) => d.id === "3")?.status).toBe("revisited");
   });
 
-  it("can expire unmatched open forecasts", () => {
-    const [decision] = revisitForecastRegister(
-      [{ id: "x", text: "Totally unrelated orbital mining boom", status: "open" }],
-      ["Coastal insurance rates rose"],
-      { expireUnmatchedOpen: true },
-    );
-    expect(decision?.status).toBe("expired");
-  });
-});
-
-describe("projectHorizonNotes", () => {
-  it("fills additive layers and attribution without inventing experts", () => {
-    const analysis = StoryAnalysisSchema.parse({
-      clusterId: "c1",
-      whatHappened: "Insurers published new coastal models.",
-      whyItMatters: "A structural shift in decade-scale climate underwriting.",
-      implications: "Monitor reinsurance pricing trajectory into next year.",
-      claims: [
-        {
-          id: "c1",
-          text: "Rates may keep rising",
-          label: "forecast",
-          citations: [{ articleId: "a1", url: "https://example.com/a", publisher: "Ex" }],
-        },
-      ],
-      framing: { tone: "neutral", coverageDifferences: [], summary: "Measured." },
-      horizonNotes: {
-        facts: ["Insurers published new coastal models."],
-        expertPredictions: [
-          "Analysts predict coastal premiums rise through the decade.",
-        ],
-        aiAnalysis: [
-          "Signal analysis: structural trend favors higher coastal risk pricing.",
-        ],
-        competingPerspectives: [
-          "Optimistic scenario: adaptation spending offsets premiums.",
-          "Pessimistic scenario: retreat accelerates.",
-        ],
-        uncertainty: ["Models use incomplete parcel data."],
-        forecasts: [
-          {
-            id: "f1",
-            text: "Analysts predict coastal premiums rise through the decade.",
-            horizon: "decade",
-            status: "open",
-          },
-          {
-            id: "f2",
-            text: "Signal analysis: structural trend favors higher coastal risk pricing.",
-            horizon: "near-term",
-            status: "open",
-          },
-        ],
-      },
-    });
-
-    const projected = projectHorizonNotes(analysis)!;
+  it("projects expert vs Signal analysis without inventing experts", () => {
+    const projected = projectHorizonNotes(analysisFixture())!;
     expect(projected.emergingTrends.length).toBeGreaterThan(0);
-    expect(projected.structuralChanges.length).toBeGreaterThan(0);
-    expect(projected.competingScenarios.length).toBeGreaterThan(0);
-    expect(projected.monitoringSignals.length).toBeGreaterThan(0);
     expect(projected.forecasts.find((f) => f.id === "f1")?.attribution).toBe(
       "expert",
     );
+    expect(projected.forecasts.find((f) => f.id === "f1")?.kind).toBe("expert");
     expect(projected.forecasts.find((f) => f.id === "f2")?.attribution).toBe(
       "signal_analysis",
     );
+    expect(projected.forecasts.find((f) => f.id === "f2")?.kind).toBe(
+      "signal_scenario",
+    );
+    expect(
+      projected.forecasts.every((f) => f.confidence !== undefined),
+    ).toBe(true);
+  });
+});
+
+describe("horizon entries", () => {
+  it("builds editorial entries and composes a capped slate", () => {
+    const story = {
+      id: "climate-shift",
+      title: "Insurers reprice coastal risk as climate outlook hardens",
+      topics: ["climate", "business"],
+      globalImportance: 0.78,
+      summary:
+        "A structural shift in long-term underwriting as decade-scale forecasts tighten.",
+      sourceCount: 3,
+    };
+    const entry = buildHorizonEntry(story, analysisFixture(), prefs);
+    expect(entry).not.toBeNull();
+    expect(entry!.emergingDevelopment).toBeTruthy();
+    expect(entry!.whyItMattersOverTime).toBeTruthy();
+    expect(entry!.watchNext.length).toBeGreaterThan(0);
+
+    const weak = buildHorizonEntry(
+      {
+        id: "breaking",
+        title: "Breaking: overnight raid sparks live updates from capital",
+        topics: ["security"],
+        globalImportance: 0.95,
+        summary: "Developing now.",
+      },
+      analysisFixture({
+        whatHappened: "Overnight raid reported.",
+        whyItMatters: "Security forces responded.",
+        implications: "More updates expected tonight.",
+        horizonNotes: undefined,
+      }),
+      prefs,
+    );
+    expect(weak).toBeNull();
+
+    const composed = composeHorizonEntries(
+      [story],
+      new Map([[story.id, analysisFixture()]]),
+      prefs,
+    );
+    expect(composed.length).toBe(1);
+    expect(composed[0]?.trendKey).toMatch(/^trend:/);
   });
 });

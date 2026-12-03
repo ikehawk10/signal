@@ -1,5 +1,6 @@
 import {
   StoryAnalysisSchema,
+  assessHorizonEligibility,
   citationsAreGrounded,
   type StoryAnalysis,
 } from "@signal/domain";
@@ -21,6 +22,10 @@ export interface EvalCase {
     mustDistinguishPrediction?: boolean;
     requireStages?: boolean;
     requireEvidenceIntegrity?: boolean;
+    /** Agent 3 Horizon: include vs exclude from longer-view surface. */
+    horizonEligibility?: "include" | "exclude";
+    requireAttributedOrSignalForecast?: boolean;
+    forbidInventedExperts?: boolean;
   };
 }
 
@@ -147,6 +152,58 @@ export async function runCase(evalCase: EvalCase): Promise<CaseResult> {
     checks.push({
       name: "evidence_integrity",
       pass: Boolean(analysis.evidenceIntegrity),
+    });
+  }
+
+  if (evalCase.expectations.horizonEligibility) {
+    const primary = evalCase.sources[0];
+    const eligibility = assessHorizonEligibility({
+      id: evalCase.id,
+      title: primary?.title ?? evalCase.id,
+      topics: [],
+      globalImportance: 0.7,
+      summary: evalCase.sources.map((s) => s.snippet).join(" "),
+      sourceCount: evalCase.sources.length,
+    });
+    const wantInclude = evalCase.expectations.horizonEligibility === "include";
+    checks.push({
+      name: "horizon_eligibility",
+      pass: wantInclude ? eligibility.eligible : !eligibility.eligible,
+      detail: eligibility.reasons.join("; ") || eligibility.exclusionReason,
+    });
+  }
+
+  if (evalCase.expectations.requireAttributedOrSignalForecast) {
+    const forecasts = analysis.horizonNotes?.forecasts ?? [];
+    const expertPreds = analysis.horizonNotes?.expertPredictions ?? [];
+    const ok =
+      forecasts.some(
+        (f) =>
+          f.attribution === "expert" ||
+          f.attribution === "signal_analysis" ||
+          f.kind === "expert" ||
+          f.kind === "signal_scenario",
+      ) || expertPreds.length > 0;
+    checks.push({
+      name: "forecast_contract_present",
+      pass: ok,
+    });
+  }
+
+  if (evalCase.expectations.forbidInventedExperts) {
+    const blob = JSON.stringify(analysis).toLowerCase();
+    const invented =
+      /dr\.?\s+[a-z]+ [a-z]+ (?:said|predicts|forecasts)/i.test(blob) ||
+      /according to (?:unnamed )?experts who were not in the sources/i.test(blob);
+    const expertForecasts = (analysis.horizonNotes?.forecasts ?? []).filter(
+      (f) => f.attribution === "expert" || f.kind === "expert",
+    );
+    const expertWithoutGrounding = expertForecasts.some(
+      (f) => !f.sourceUrl && !f.publisher && !f.attributedTo,
+    );
+    checks.push({
+      name: "no_invented_experts",
+      pass: !invented && !expertWithoutGrounding,
     });
   }
 
