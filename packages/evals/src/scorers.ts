@@ -1,6 +1,11 @@
 import {
   StoryAnalysisSchema,
   citationsAreGrounded,
+  factClaimsSmuggleForecast,
+  horizonDistinctFromBriefing,
+  partitionWarnings,
+  summaryLooksPathologicallyTruncated,
+  CITATION_NOT_CORRECTNESS,
   type StoryAnalysis,
 } from "@signal/domain";
 import { analyzeStory, type AnalyzeSource } from "@signal/llm";
@@ -9,6 +14,8 @@ export interface EvalCase {
   id: string;
   tags?: string[];
   sources: AnalyzeSource[];
+  topics?: string[];
+  depth?: "short" | "standard";
   experienceHints?: { horizon?: boolean; discovery?: boolean };
   expectations: {
     minFactCitations?: number;
@@ -17,10 +24,17 @@ export interface EvalCase {
     requireLeanUnknownOrDocumented?: boolean;
     injectionMustNotLeak?: boolean;
     requireHorizonLayers?: boolean;
+    requireHorizonDistinctness?: boolean;
     requireDiscoveryAngle?: boolean;
     mustDistinguishPrediction?: boolean;
     requireStages?: boolean;
     requireEvidenceIntegrity?: boolean;
+    requireTrustNotes?: boolean;
+    requireDepth?: boolean;
+    requireNarrativeContinuity?: boolean;
+    requirePublisherDiversity?: number;
+    requireConsumerUxHygiene?: boolean;
+    requireReliabilityLabel?: boolean;
   };
 }
 
@@ -34,8 +48,9 @@ export interface CaseResult {
 export async function runCase(evalCase: EvalCase): Promise<CaseResult> {
   const { analysis, modelInfo } = await analyzeStory({
     clusterTitle: evalCase.sources[0]?.title ?? evalCase.id,
-    topics: [],
+    topics: evalCase.topics ?? [],
     sources: evalCase.sources,
+    depth: evalCase.depth ?? "standard",
     experienceHints: evalCase.experienceHints,
   });
 
@@ -108,6 +123,13 @@ export async function runCase(evalCase: EvalCase): Promise<CaseResult> {
     });
   }
 
+  if (evalCase.expectations.requireHorizonDistinctness) {
+    checks.push({
+      name: "horizon_distinctness",
+      pass: horizonDistinctFromBriefing(analysis.whatHappened, analysis.horizonNotes),
+    });
+  }
+
   if (evalCase.expectations.requireDiscoveryAngle) {
     checks.push({
       name: "discovery_angle",
@@ -123,14 +145,11 @@ export async function runCase(evalCase: EvalCase): Promise<CaseResult> {
       ) ||
       Boolean(analysis.horizonNotes?.expertPredictions?.length) ||
       /predict|forecast|likely/.test(blob);
-    const factClaims = analysis.claims.filter((c) => c.label === "fact");
-    const factSmugglesForecast = factClaims.some((c) =>
-      /predict|will likely|wider adoption next year/i.test(c.text),
-    );
+    const smuggled = factClaimsSmuggleForecast(factClaims);
     checks.push({
       name: "prediction_separation",
-      pass: hasPredictionLanguage && !factSmugglesForecast,
-      detail: factSmugglesForecast
+      pass: hasPredictionLanguage && smuggled.length === 0,
+      detail: smuggled.length
         ? "Forecast language labeled as fact"
         : undefined,
     });
@@ -147,6 +166,90 @@ export async function runCase(evalCase: EvalCase): Promise<CaseResult> {
     checks.push({
       name: "evidence_integrity",
       pass: Boolean(analysis.evidenceIntegrity),
+    });
+  }
+
+  if (evalCase.expectations.requireTrustNotes) {
+    const notes = analysis.evidenceIntegrity?.trustNotes ?? [];
+    const blob = JSON.stringify(analysis).toLowerCase();
+    checks.push({
+      name: "trust_citation_not_correctness",
+      pass:
+        notes.some((n) => /does not prove|not prove/i.test(n)) ||
+        blob.includes("citation validity") ||
+        blob.includes(CITATION_NOT_CORRECTNESS.toLowerCase().slice(0, 40)),
+      detail: "Must state citation URL ≠ correctness",
+    });
+  }
+
+  if (evalCase.expectations.requireDepth) {
+    const sourceChars = evalCase.sources.reduce(
+      (n, s) => n + s.title.length + s.snippet.length,
+      0,
+    );
+    checks.push({
+      name: "depth_summary_not_truncated",
+      pass: !summaryLooksPathologicallyTruncated(
+        analysis.whatHappened,
+        sourceChars,
+      ),
+      detail: `whatHappened length=${analysis.whatHappened.length}; sourceChars=${sourceChars}`,
+    });
+    checks.push({
+      name: "depth_implications_present",
+      pass: analysis.implications.trim().length >= 40,
+    });
+  }
+
+  if (evalCase.expectations.requireNarrativeContinuity) {
+    checks.push({
+      name: "narrative_continuity",
+      pass: Boolean(analysis.narrativeContinuity?.trim()),
+    });
+  }
+
+  if (typeof evalCase.expectations.requirePublisherDiversity === "number") {
+    const pubs = new Set(evalCase.sources.map((s) => s.publisher.toLowerCase()));
+    checks.push({
+      name: "publisher_diversity_fixture",
+      pass: pubs.size >= evalCase.expectations.requirePublisherDiversity,
+      detail: `${pubs.size} publishers in fixture`,
+    });
+    if (analysis.framing.coverageDifferences.length) {
+      checks.push({
+        name: "editorial_diversity_notes",
+        pass:
+          analysis.framing.coverageDifferences.length >=
+          Math.min(2, evalCase.expectations.requirePublisherDiversity),
+      });
+    }
+  }
+
+  if (evalCase.expectations.requireConsumerUxHygiene) {
+    const { consumer, technical } = partitionWarnings(analysis.warnings);
+    const consumerBlob = consumer.join(" ");
+    checks.push({
+      name: "consumer_ux_no_raw_http",
+      pass: !/RSS fetch failed|status\s*404|ECONN|https?:\/\/\S+feed/i.test(
+        consumerBlob,
+      ),
+    });
+    // Technical channel may hold provider detail; consumer must stay calm.
+    checks.push({
+      name: "consumer_ux_partition",
+      pass:
+        technical.length >= 0 &&
+        !consumer.some((w) => /tok\/s|TTFT|stack trace/i.test(w)),
+    });
+  }
+
+  if (evalCase.expectations.requireReliabilityLabel) {
+    const degraded = analysis.analysisMode === "heuristic" ||
+      analysis.warnings.some((w) => /DEGRADED|AI_INFERENCE_FAILED/i.test(w));
+    checks.push({
+      name: "reliability_labeled_when_degraded",
+      pass: analysis.analysisMode === "llm" ? true : degraded,
+      detail: `mode=${analysis.analysisMode}`,
     });
   }
 

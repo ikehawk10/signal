@@ -123,9 +123,16 @@ async function hydrateItems(
       ...item,
       cluster: cluster ?? {
         id: item.clusterId ?? item.id,
-        canonicalTitle:
-          (analysis as { whatHappened?: string })?.whatHappened?.slice(0, 120) ||
-          "Archived story",
+        canonicalTitle: (() => {
+          const raw =
+            (analysis as { whatHappened?: string })?.whatHappened?.trim() ||
+            "Archived story";
+          // Prefer word-boundary truncation over a hard mid-sentence cut.
+          if (raw.length <= 180) return raw;
+          const slice = raw.slice(0, 180);
+          const sp = slice.lastIndexOf(" ");
+          return `${(sp > 100 ? slice.slice(0, sp) : slice).trim()}…`;
+        })(),
         primaryTopics: [] as string[],
         stableKey: "",
         globalImportance: 0.5,

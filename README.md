@@ -5,6 +5,8 @@
 Personalized AI news intelligence — a calm modern newspaper that maximizes informedness while minimizing time, sensationalism, anxiety, and media manipulation.
 
 > **Phase 2.1 status:** Local AI via **Ollama + Qwen3 4B** is first-class (`SIGNAL_LLM_PROVIDER=ollama`). OpenAI preserved (explicit opt-in). Fixture/heuristic path still works. Live Ollama briefing must be validated on the founder machine — the remote agent cannot reach localhost Ollama and does **not** fabricate inference metrics.
+>
+> **Phase 3:** Shared agent contracts in [`docs/PHASE_3_CONTRACTS.md`](docs/PHASE_3_CONTRACTS.md). Trust notes (citation≠correctness), consumer/DevPanel warning split, expanded `phase3` eval suite, broken-feed health failures (Reuters URL replacement owned by ingest/editorial workstream). See [`docs/PHASE_3.md`](docs/PHASE_3.md).
 
 ## Experiences
 

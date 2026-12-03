@@ -10,6 +10,11 @@ export interface SourceRegistryEntry {
   scheduleMinutes: number;
   licenseNotes: string;
   enabledByDefault: boolean;
+  /**
+   * Operational notes for integrators (not shown in consumer UI).
+   * Agent 1 owns URL replacement when a feed is known-broken.
+   */
+  operationalNotes?: string;
 }
 
 /**
@@ -39,7 +44,10 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     scheduleMinutes: 60,
     licenseNotes:
       "RSS metadata for personal non-substitutive use; link out; do not republish full text. No paywall bypass.",
+    // Keep enabled so health reports the failure; Agent 1 owns replacement URL.
     enabledByDefault: true,
+    operationalNotes:
+      "VERIFIED BROKEN 2026-12-02: agency feed returns HTTP 404 after redirect. Direct reuters.com RSS often 401/bot-gated. Agent 1 must replace or disable with a license-compatible source — do not fabricate articles. Failures surface in DevPanel/source health only.",
   },
   {
     id: "npr-news",

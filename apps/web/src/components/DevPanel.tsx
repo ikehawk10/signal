@@ -1,4 +1,4 @@
-import type { PipelineMetrics } from "@signal/domain";
+import { partitionWarnings, type PipelineMetrics } from "@signal/domain";
 import { LlmStatus } from "./LlmStatus";
 
 export function DevPanel({
@@ -19,6 +19,9 @@ export function DevPanel({
   extra?: React.ReactNode;
 }) {
   const modes = [...new Set(analysisModes.filter(Boolean))];
+  const { technical } = partitionWarnings(warnings);
+  // Full original warning list belongs here — banner already filtered for consumers.
+  const panelWarnings = warnings;
 
   return (
     <details className="dev-panel">
@@ -90,11 +93,11 @@ export function DevPanel({
             </ul>
           </div>
         ) : null}
-        {warnings.length ? (
+        {panelWarnings.length ? (
           <div>
-            Pipeline warnings:
+            Pipeline warnings (full — including feed/HTTP/provider detail withheld from the banner):
             <ul style={{ margin: "0.35rem 0 0", paddingLeft: "1.1rem" }}>
-              {warnings.map((w) => (
+              {panelWarnings.map((w) => (
                 <li key={w}>
                   <code>{w}</code>
                 </li>
@@ -106,10 +109,17 @@ export function DevPanel({
             Pipeline warnings: <code>none</code>
           </div>
         )}
+        {technical.length ? (
+          <div style={{ marginTop: "0.45rem" }}>
+            Technical diagnostics routed out of consumer UI:{" "}
+            <code>{technical.length}</code>
+          </div>
+        ) : null}
         {extra}
         <p style={{ margin: "0.35rem 0 0", fontSize: "0.84rem" }}>
           Engineering diagnostics live here so the reading surface stays calm. Demo and
-          fixture disclosures remain visible on stories and editions.
+          fixture disclosures remain visible on stories and editions. Citation URLs prove
+          grounding, not correctness.
         </p>
       </div>
     </details>

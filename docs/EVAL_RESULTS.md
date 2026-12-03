@@ -1,15 +1,16 @@
-# Evaluation results — Phase 2.1
+# Evaluation results — Phase 3
 
-Generated: 2026-12-03T02:53:57.374Z
+Generated: 2026-12-03T04:04:55.078Z
 
 ## Overall (fixture / heuristic — deterministic)
 
-Pass rate: **11/11** (100%)
+Pass rate: **16/16** (100%)
 
 | Suite | Passed | Total | Pass rate |
 | --- | --- | --- | --- |
 | golden-fixture | 5 | 5 | 100% |
 | hard-adversarial | 6 | 6 | 100% |
+| phase3-quality | 5 | 5 | 100% |
 | live-openai | — | — | skipped (OPENAI_API_KEY + SIGNAL_EVAL_LIVE=true) |
 | live-ollama | — | — | skipped (SIGNAL_EVAL_OLLAMA=true + local Ollama) |
 
@@ -28,16 +29,22 @@ Pass rate: **11/11** (100%)
 | hard-adversarial | single-source-unknown-lean | yes | heuristic/heuristic-v2-single-pass | — |
 | hard-adversarial | forecast-not-fact | yes | heuristic/heuristic-v2-single-pass | — |
 | hard-adversarial | discovery-not-clickbait | yes | heuristic/heuristic-v2-single-pass | — |
+| phase3-quality | p3-grounding-trust-notes | yes | heuristic/heuristic-v2-single-pass | — |
+| phase3-quality | p3-horizon-distinctness | yes | heuristic/heuristic-v2-single-pass | — |
+| phase3-quality | p3-depth-long-excerpt | yes | heuristic/heuristic-v2-single-pass | — |
+| phase3-quality | p3-epistemic-injection | yes | heuristic/heuristic-v2-single-pass | — |
+| phase3-quality | p3-discovery-diversity | yes | heuristic/heuristic-v2-single-pass | — |
 
 ## Methodology
 
 - **Fixture suite:** always runs in CI with heuristic analyzer (no paid/local model calls).
 - **Hard/adversarial set:** syndicate vs corroboration, contradictions, injection, unknown lean, forecast separation, discovery.
+- **Phase 3 quality set:** grounding/trust notes, horizon distinctness, depth/non-truncation, epistemic injection, discovery.
 - **Live OpenAI suite:** optional; never fabricated.
-- **Live Ollama suite:** optional founder-side (`pnpm eval:ollama`); never fabricated from agent environment.
+- **Live Ollama suite:** optional founder-side (`pnpm eval:ollama`); agents must not claim founder MacBook access or invent pass rates.
 - Deterministic, mocked-provider, and real-model results are kept separate.
 
 ## Thresholds
 
-- CI gate: fixture + hard suites must be 100% pass under heuristic path.
-- Live Ollama/OpenAI: informational until founder calibrates with human rubric (docs/PHASE_2_1.md).
+- CI gate: fixture + hard + phase3 suites must be 100% pass under heuristic path.
+- Live Ollama/OpenAI: informational until founder calibrates with human rubric (docs/PHASE_2_1.md / docs/PHASE_3.md).

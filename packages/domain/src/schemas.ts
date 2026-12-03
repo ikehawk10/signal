@@ -141,6 +141,8 @@ export const EvidenceIntegritySchema = z.object({
   independenceNotes: z.array(z.string()).default([]),
   coverageMode: CoverageModeSchema.default("excerpt"),
   unverifiedPassages: z.array(z.string()).default([]),
+  /** Additive Phase 3 trust copy — citation≠correctness, untrusted content, coverage honesty. */
+  trustNotes: z.array(z.string()).default([]),
 });
 export type EvidenceIntegrity = z.infer<typeof EvidenceIntegritySchema>;
 

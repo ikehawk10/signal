@@ -82,9 +82,12 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
   );
   const sourceLeans = input.sources.map((s) => lookupSourceLean(s.publisher));
 
+  // Standard depth keeps full title+snippet for consumer readability.
+  // Short depth may compress; never pathologically truncate usable excerpt text.
+  const short = input.depth === "short";
   const what = sanitizeUntrustedText(
     `${primary.title}. ${primary.snippet}`.trim(),
-    500,
+    short ? 320 : 2_000,
     allowedUrls,
   );
   const claims = validateClaimCitations(
@@ -125,7 +128,6 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
   );
 
   const topicHint = input.topics[0] ?? "public affairs";
-  const short = input.depth === "short";
   const whyItMatters = whyItMattersFor(primary.title, input.topics, primary.snippet);
   const implications = short
     ? `Watch corroboration of the core claim; avoid extrapolating beyond snippets.`
@@ -183,6 +185,7 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
   });
 
   const analysis = StoryAnalysisSchema.parse({
+    // Preserve usable excerpt text in standard depth (consumer UX).
     whatHappened: short ? what.slice(0, 280) : what,
     whyItMatters: short ? whyItMatters.split(".")[0] + "." : whyItMatters,
     implications,

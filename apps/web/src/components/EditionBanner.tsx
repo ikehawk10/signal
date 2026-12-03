@@ -1,9 +1,11 @@
+import { partitionWarnings } from "@signal/domain";
+
 function isDegraded(modelInfo?: string, warnings: string[] = []): boolean {
   const blob = `${modelInfo ?? ""} ${warnings.join(" ")}`.toLowerCase();
   return (
     blob.includes("degraded") ||
     blob.includes("heuristic") ||
-    (!!modelInfo && !/openai|anthropic|llm/i.test(modelInfo) && /heuristic/i.test(modelInfo))
+    (!!modelInfo && !/openai|anthropic|llm|ollama/i.test(modelInfo) && /heuristic/i.test(modelInfo))
   );
 }
 
@@ -30,11 +32,11 @@ export function EditionBanner({
     | "preferences";
 }) {
   const degraded = isDegraded(modelInfo, warnings);
-  const consumerWarnings = warnings.filter(
-    (w) =>
-      /degraded|heuristic|fixture|live rss skipped|mixed|no llm/i.test(w) ||
-      w.length < 160,
-  ).slice(0, 4);
+  const { consumer } = partitionWarnings(warnings);
+  // Consumer surface: calm trust notes only — never raw RSS/HTTP/provider dumps.
+  const consumerNotes = consumer
+    .filter((w) => !TECH_LEAK.test(w))
+    .slice(0, 3);
 
   return (
     <section className="edition-banner animate-rise" data-experience={experience}>
@@ -55,35 +57,25 @@ export function EditionBanner({
         {isFixture ? <span className="badge fixture">Fixture / demo corpus</span> : null}
         {!isFixture ? <span className="badge">Live or mixed corpus</span> : null}
         {degraded ? (
-          <span className="badge degraded" title={modelInfo}>
+          <span className="badge degraded">
             DEGRADED · heuristic analysis
-          </span>
-        ) : modelInfo ? (
-          <span className="badge" title={modelInfo}>
-            Model · {modelInfo}
           </span>
         ) : null}
       </div>
-      {degraded || consumerWarnings.length ? (
+      {degraded || consumerNotes.length ? (
         <div className="edition-trust-note" role="status">
           {degraded ? (
             <p style={{ margin: 0 }}>
-              Analysis ran without a live LLM API key (or fell back). Treat summaries as
-              grounded heuristics over titles/snippets — not model-grade intelligence.
-              {modelInfo ? (
-                <>
-                  {" "}
-                  <code>{modelInfo}</code>
-                </>
-              ) : null}
+              Analysis ran without a live model (or in an explicitly labeled degraded
+              mode). Treat summaries as grounded heuristics over titles and snippets —
+              not model-grade intelligence. Technical provider details stay in the
+              Developer panel.
             </p>
           ) : null}
-          {consumerWarnings.length ? (
+          {consumerNotes.length ? (
             <ul style={{ margin: degraded ? "0.45rem 0 0" : 0, paddingLeft: "1.1rem" }}>
-              {consumerWarnings.map((w) => (
-                <li key={w}>
-                  <code style={{ fontSize: "0.86rem" }}>{w}</code>
-                </li>
+              {consumerNotes.map((w) => (
+                <li key={w}>{w}</li>
               ))}
             </ul>
           ) : null}
@@ -92,3 +84,5 @@ export function EditionBanner({
     </section>
   );
 }
+
+const TECH_LEAK = /\b(https?:\/\/|RSS fetch|status\s*\d{3}|ECONN|Ollama|tok\/s|TTFT)\b/i;

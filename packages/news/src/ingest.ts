@@ -138,6 +138,29 @@ export async function ingestRegistry(
     }
 
     const fetched = retried.value;
+    // fetchRssFeed does not throw on HTTP 404 — empty + warnings must count as failure.
+    // Never fabricate articles to fill gaps (Phase 3 trust contract).
+    if (!fetched.articles.length) {
+      const err =
+        fetched.warnings[0] ??
+        `${feed.name}: feed returned zero articles (possible broken endpoint)`;
+      const annotated = feed.operationalNotes
+        ? `${err} | ops: ${feed.operationalNotes}`
+        : err;
+      return {
+        health: {
+          name: feed.name,
+          ok: false,
+          latencyMs,
+          error: annotated,
+          coverageMode: feed.coverageMode,
+          articles: 0,
+        } satisfies SourceHealth,
+        articles: [] as NormalizedArticle[],
+        warnings: [annotated, ...fetched.warnings.slice(1)],
+      };
+    }
+
     const mapped: NormalizedArticle[] = [];
     for (const a of fetched.articles.slice(0, maxArticlesPerFeed)) {
       const canonicalUrl = canonicalizeUrl(a.url);

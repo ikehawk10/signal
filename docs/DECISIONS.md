@@ -157,6 +157,42 @@ Format inspired by lightweight ADRs without the ceremony.
 | D12 | 2026-12-02 | Fixture vs live ingest never silently mixed in one pipeline run | Phase 2 lead (review should-fix) |
 | D9 | 2026-12-02 | **Coverage modes** headline/excerpt only from RSS; refuse full/paywall bypass | Phase 2 lead |
 | D10 | 2026-12-02 | Story chat grounded + voice-ready schema; **no realtime voice** | Phase 2 lead |
+| D13 | 2026-12-02 | **Consumer vs DevPanel split** — raw RSS/HTTP/provider diagnostics never in edition banner; calm paraphrases only | Phase 3 Agent 5 |
+| D14 | 2026-12-02 | **Citation ≠ correctness** — `EvidenceIntegrity.trustNotes` required; grounding proves allowlisted provenance only | Phase 3 Agent 5 |
+| D15 | 2026-12-02 | **Empty RSS = health failure** — never fabricate articles to fill broken feeds (Reuters 404 verified) | Phase 3 Agent 5 (+ Agent 1 owns URL fix) |
+| D16 | 2026-12-02 | **Eval layers separated** — fixture/heuristic CI gate; live Ollama founder-only; agents must not claim MacBook Ollama | Phase 3 Agent 5 |
+
+### D13 — Consumer diagnostics boundary
+
+| | |
+| --- | --- |
+| **Context** | Pipeline warnings included raw `RSS fetch failed 404…` strings in the edition banner. |
+| **Decision** | `partitionWarnings` routes technical diagnostics to DevPanel; banner keeps DEGRADED/fixture/source-unavailable paraphrases. |
+| **Status** | Accepted (Phase 3) |
+
+### D14 — Citation provenance vs truth
+
+| | |
+| --- | --- |
+| **Context** | Users may treat a blue link as proof the claim is true. |
+| **Decision** | Explicit trust note on every evidence integrity block: citation URL ≠ correctness. |
+| **Status** | Accepted (Phase 3) |
+
+### D15 — Broken feed handling
+
+| | |
+| --- | --- |
+| **Context** | Reuters agency feed 404s; `fetchRssFeed` returns empty without throwing. |
+| **Decision** | Ingest marks zero-article responses as `ok: false`; Agent 1 owns replacement URL; no fabricated fill. |
+| **Status** | Accepted (Phase 3) |
+
+### D16 — Live Ollama claims
+
+| | |
+| --- | --- |
+| **Context** | Remote agents cannot reach founder localhost:11434. |
+| **Decision** | Never fabricate live Ollama metrics or pass rates; document unverified; founder runs `pnpm eval:ollama`. |
+| **Status** | Accepted (Phase 3) |
 
 ---
 

@@ -8,6 +8,7 @@ import {
   citationsAreGrounded,
   filterGroundedCitations,
 } from "./security.js";
+import { CITATION_NOT_CORRECTNESS, UNTRUSTED_CONTENT_POLICY } from "./trust.js";
 
 export function validateClaimCitations(
   claims: EpistemicClaim[],
@@ -94,13 +95,21 @@ export function buildEvidenceIntegrity(input: {
       unverifiedPassages.push(claim.text);
     }
   }
+  const coverageMode = input.coverageMode ?? "excerpt";
   return {
     groundedClaimCount: grounded,
     unsupportedClaimCount: unsupported,
     contradictionNotes: detectContradictions(input.sources),
     independenceNotes: independenceNotes(input.sources.map((s) => s.publisher)),
-    coverageMode: input.coverageMode ?? "excerpt",
+    coverageMode,
     unverifiedPassages,
+    trustNotes: [
+      CITATION_NOT_CORRECTNESS,
+      UNTRUSTED_CONTENT_POLICY,
+      coverageMode === "full"
+        ? "Full-text coverage claimed only when the feed legally provided body text."
+        : "Coverage is excerpt/headline-level; do not infer unread full-article details.",
+    ],
   };
 }
 
