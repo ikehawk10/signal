@@ -1,5 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import {
+  projectStoryLayers,
+  STORY_EXPLORATION_PROMPTS,
+} from "@signal/domain";
 import { clearChatHistoryAction } from "@/app/preferences/feedback-actions";
 import { DevPanel } from "@/components/DevPanel";
 import { MediaIndicators } from "@/components/MediaIndicators";
@@ -27,6 +31,9 @@ export default async function StoryPage({
   const { cluster, articles, analysis, modelInfo, links, stages } = story;
   const topics = cluster.primaryTopics as string[];
   const isFixture = articles.some((a) => a.isFixture);
+  const layers = analysis
+    ? analysis.layers ?? projectStoryLayers(analysis)
+    : null;
 
   return (
     <main className="experience-shell" data-experience="story">
@@ -81,19 +88,97 @@ export default async function StoryPage({
         {analysis ? (
           <>
             <section className="story-section animate-rise">
-              <h2 className="kicker">What happened</h2>
+              <h2 className="kicker">The development</h2>
               <p style={{ margin: 0, maxWidth: "42rem", fontSize: "1.05rem" }}>
-                {analysis.whatHappened}
+                {layers?.development ?? analysis.whatHappened}
               </p>
             </section>
             <section className="story-section">
-              <h2 className="kicker">Why it matters</h2>
-              <p style={{ margin: 0, maxWidth: "42rem" }}>{analysis.whyItMatters}</p>
+              <h2 className="kicker">The significance</h2>
+              <p style={{ margin: 0, maxWidth: "42rem" }}>
+                {layers?.significance ?? analysis.whyItMatters}
+              </p>
             </section>
             <section className="story-section">
-              <h2 className="kicker">Implications</h2>
-              <p style={{ margin: 0, maxWidth: "42rem" }}>{analysis.implications}</p>
+              <h2 className="kicker">The implications</h2>
+              <p style={{ margin: 0, maxWidth: "42rem" }}>
+                {layers?.implications ?? analysis.implications}
+              </p>
             </section>
+
+            <details className="expandable story-section">
+              <summary style={{ fontFamily: "var(--sans)" }}>
+                Deeper intelligence (context · evidence · disagreement · watch)
+              </summary>
+              <div style={{ maxWidth: "42rem" }}>
+                <h3 className="kicker" style={{ marginTop: "1rem" }}>
+                  The context
+                </h3>
+                {(layers?.context?.length ?? 0) > 0 ? (
+                  <ul style={{ paddingLeft: "1.1rem" }}>
+                    {layers!.context.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted">
+                    No additional historical context in the evidence packet yet.
+                  </p>
+                )}
+
+                <h3 className="kicker">The evidence</h3>
+                {(layers?.evidence?.length ?? 0) > 0 ? (
+                  <ul style={{ paddingLeft: "1.1rem" }}>
+                    {layers!.evidence.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted">
+                    Evidence limited to sourced claims below — packet may be discovery-only.
+                  </p>
+                )}
+                {layers?.evidenceSufficiency ? (
+                  <p className="muted" style={{ fontSize: "0.9rem" }}>
+                    Sufficiency: {layers.evidenceSufficiency}
+                    {layers.packetId ? ` · packet ${layers.packetId}` : ""}
+                  </p>
+                ) : null}
+
+                <h3 className="kicker">The disagreement</h3>
+                {(layers?.disagreement?.length ?? 0) > 0 ? (
+                  <ul style={{ paddingLeft: "1.1rem" }}>
+                    {layers!.disagreement.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted">No meaningful dispute lines recorded.</p>
+                )}
+
+                <h3 className="kicker">What to watch</h3>
+                {(layers?.watch?.length ?? 0) > 0 ? (
+                  <ul style={{ paddingLeft: "1.1rem" }}>
+                    {layers!.watch.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted">No concrete watchpoints beyond implications.</p>
+                )}
+
+                {layers?.personalRelevance ? (
+                  <>
+                    <h3 className="kicker">Personal relevance</h3>
+                    <p>{layers.personalRelevance}</p>
+                  </>
+                ) : null}
+
+                <p className="muted" style={{ fontSize: "0.88rem", marginTop: "1rem" }}>
+                  Ask in chat: {STORY_EXPLORATION_PROMPTS.slice(0, 3).join(" · ")}
+                </p>
+              </div>
+            </details>
 
             {analysis.evidenceIntegrity ? (
               <details className="expandable story-section">

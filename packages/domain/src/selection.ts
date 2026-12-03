@@ -12,6 +12,7 @@ import {
   type RankableStory,
 } from "./personalization.js";
 import { selectHorizon as selectHorizonEligible } from "./horizon.js";
+import { scoreDiscoveryWorldview } from "./packet-synthesis.js";
 
 export type ExperienceKind = "briefing" | "horizon" | "discovery" | "following";
 
@@ -81,14 +82,23 @@ export function selectDiscoveryStories(
       const overlooked = (1 - personal) * 0.45;
       const constructive = constructiveHint(s) ? 0.25 : 0;
       const novelty = s.previouslyReported ? 0.05 : 0.2;
+      const worldview = scoreDiscoveryWorldview({
+        title: s.title,
+        summary: s.summary,
+        topics: s.topics,
+      });
+      // Prefer worldview expansion; suppress alarming clickbait (§21).
       const discoveryScore =
         overlooked +
         constructive +
         novelty +
-        (s.discoveryScore ?? 0.4) * 0.35 +
-        s.globalImportance * 0.1;
+        (s.discoveryScore ?? 0.4) * 0.25 +
+        s.globalImportance * 0.1 +
+        worldview.score * 0.35 -
+        (worldview.alarming ? 0.25 : 0);
       return { ...s, discoveryScore };
     })
+    .filter((s) => (s.discoveryScore ?? 0) > 0.15)
     .sort((a, b) => (b.discoveryScore ?? 0) - (a.discoveryScore ?? 0))
     .slice(0, count);
 }

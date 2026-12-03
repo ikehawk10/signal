@@ -274,6 +274,26 @@ export const StoryAnalysisSchema = z.object({
     .optional(),
   /** Optional projected Horizon entry snapshot (trend-level, not Briefing recycled). */
   horizonEntry: HorizonEntrySchema.optional(),
+  /**
+   * Phase 4 layered story intelligence (§18) — progressive disclosure beyond Briefing.
+   * Prefer `projectStoryLayers` when analyzers have not yet filled this block.
+   */
+  layers: z
+    .object({
+      development: z.string().min(1),
+      significance: z.string().min(1),
+      context: z.array(z.string()).default([]),
+      evidence: z.array(z.string()).default([]),
+      disagreement: z.array(z.string()).default([]),
+      implications: z.string().min(1),
+      watch: z.array(z.string()).default([]),
+      personalRelevance: z.string().optional(),
+      packetId: z.string().optional(),
+      evidenceSufficiency: z
+        .enum(["sufficient", "partial", "insufficient", "degraded"])
+        .optional(),
+    })
+    .optional(),
   discoveryAngle: z
     .object({
       whyOverlooked: z.string(),
@@ -286,6 +306,7 @@ export const StoryAnalysisSchema = z.object({
   warnings: z.array(z.string()).default([]),
 });
 export type StoryAnalysis = z.infer<typeof StoryAnalysisSchema>;
+export type StoryLayers = NonNullable<StoryAnalysis["layers"]>;
 
 export const InterestCategorySchema = z.enum([
   "world",
