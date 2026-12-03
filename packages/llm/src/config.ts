@@ -1,5 +1,14 @@
 export type LlmProviderId = "ollama" | "openai" | "heuristic";
 
+export type OpenAiReasoningEffort =
+  | "none"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max";
+
 /** Bump when prompt text or expected output shape changes (invalidates cache). */
 export const ANALYZE_PROMPT_VERSION = "signal-analyze-v6-adaptive-depth";
 export const CHAT_PROMPT_VERSION = "signal-chat-v4-epistemic";
@@ -8,7 +17,7 @@ export const CHAT_PROMPT_VERSION = "signal-chat-v4-epistemic";
  * Cache schema version — bump when validation/normalization rules change so
  * previously cached invalid JSON cannot poison later attempts.
  */
-export const LLM_CACHE_SCHEMA_VERSION = "cache-schema-v4-adaptive-reasoning";
+export const LLM_CACHE_SCHEMA_VERSION = "cache-schema-v5-openai-responses";
 
 /**
  * One observed founder MacBook success (smoke ~147s, one repair).
@@ -21,9 +30,25 @@ export const FOUNDER_OLLAMA_BASELINE = {
   note: "Single observed successful local smoke; not a representative latency claim.",
 } as const;
 
+/** Phase 3.1 commercial experiment defaults (gpt-6.2-sol). */
+export const OPENAI_EXPERIMENT_DEFAULTS = {
+  model: "gpt-6.2-sol",
+  reasoningEffort: "medium" as OpenAiReasoningEffort,
+  spendingLimitUsd: 10,
+  timeoutMs: 180_000,
+  maxRetries: 2,
+  /** Conservative max completion tokens used for pre-dispatch budget reservation. */
+  maxOutputTokensReserve: 4_096,
+  note: "Founder-authorized commercial intelligence experiment; agents must not initiate paid calls.",
+} as const;
+
 export interface LlmRuntimeConfig {
   provider: LlmProviderId;
   openaiModel: string;
+  openaiReasoningEffort: OpenAiReasoningEffort;
+  openaiTimeoutMs: number;
+  openaiMaxRetries: number;
+  openaiMaxOutputTokens: number;
   ollamaBaseUrl: string;
   ollamaModel: string;
   ollamaConcurrency: number;
@@ -33,6 +58,24 @@ export interface LlmRuntimeConfig {
   ollamaNumPredict: number;
   allowHeuristicFallback: boolean;
   openaiAuthorized: boolean;
+}
+
+const REASONING_EFFORTS: OpenAiReasoningEffort[] = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
+export function resolveReasoningEffort(
+  raw: string | undefined,
+): OpenAiReasoningEffort {
+  const v = (raw ?? "").trim().toLowerCase() as OpenAiReasoningEffort;
+  if (REASONING_EFFORTS.includes(v)) return v;
+  return OPENAI_EXPERIMENT_DEFAULTS.reasoningEffort;
 }
 
 export function resolveProvider(): LlmProviderId {
@@ -45,8 +88,13 @@ export function resolveProvider(): LlmProviderId {
     );
     return "heuristic";
   }
-  // Back-compat only when unset: OpenAI key → openai.
-  if (process.env.OPENAI_API_KEY) return "openai";
+  // Never select a paid provider merely because OPENAI_API_KEY exists.
+  // Explicit SIGNAL_LLM_PROVIDER=openai is required for commercial inference.
+  if (process.env.OPENAI_API_KEY) {
+    console.warn(
+      "[signal-llm] OPENAI_API_KEY is set but SIGNAL_LLM_PROVIDER is unset — using heuristic. Set SIGNAL_LLM_PROVIDER=openai explicitly for paid inference.",
+    );
+  }
   return "heuristic";
 }
 
@@ -54,7 +102,27 @@ export function getLlmConfig(): LlmRuntimeConfig {
   const provider = resolveProvider();
   return {
     provider,
-    openaiModel: process.env.OPENAI_MODEL ?? "gpt-4o-mini",
+    openaiModel: process.env.OPENAI_MODEL ?? OPENAI_EXPERIMENT_DEFAULTS.model,
+    openaiReasoningEffort: resolveReasoningEffort(
+      process.env.OPENAI_REASONING_EFFORT,
+    ),
+    openaiTimeoutMs: Math.max(
+      5_000,
+      Number(process.env.OPENAI_TIMEOUT_MS ?? OPENAI_EXPERIMENT_DEFAULTS.timeoutMs) ||
+        OPENAI_EXPERIMENT_DEFAULTS.timeoutMs,
+    ),
+    openaiMaxRetries: Math.max(
+      0,
+      Number(process.env.OPENAI_MAX_RETRIES ?? OPENAI_EXPERIMENT_DEFAULTS.maxRetries) ||
+        OPENAI_EXPERIMENT_DEFAULTS.maxRetries,
+    ),
+    openaiMaxOutputTokens: Math.max(
+      256,
+      Number(
+        process.env.OPENAI_MAX_OUTPUT_TOKENS ??
+          OPENAI_EXPERIMENT_DEFAULTS.maxOutputTokensReserve,
+      ) || OPENAI_EXPERIMENT_DEFAULTS.maxOutputTokensReserve,
+    ),
     ollamaBaseUrl: (process.env.OLLAMA_BASE_URL ?? "http://localhost:11434").replace(
       /\/$/,
       "",
@@ -82,7 +150,7 @@ export function getLlmConfig(): LlmRuntimeConfig {
     allowHeuristicFallback:
       process.env.SIGNAL_ALLOW_HEURISTIC_FALLBACK === "true" ||
       provider === "heuristic",
-    // Paid OpenAI only when explicitly selected (or legacy key+unset provider).
+    // Paid OpenAI only when explicitly selected AND key present.
     openaiAuthorized:
       provider === "openai" && Boolean(process.env.OPENAI_API_KEY),
   };

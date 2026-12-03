@@ -12,6 +12,7 @@ import {
 } from "@signal/domain";
 import {
   STORY_ANALYSIS_OLLAMA_FORMAT,
+  STORY_ANALYSIS_OPENAI_FORMAT,
   asStringArray,
   joinStringField,
 } from "./analysis-json-schema.js";
@@ -575,12 +576,15 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
     depth,
   });
 
-  const formatSchema = STORY_ANALYSIS_OLLAMA_FORMAT as unknown as Record<
-    string,
-    unknown
-  >;
+  const formatSchema =
+    cfg.provider === "openai"
+      ? STORY_ANALYSIS_OPENAI_FORMAT
+      : (STORY_ANALYSIS_OLLAMA_FORMAT as unknown as Record<string, unknown>);
   // Adaptive predict budget — do not starve schema completion for speed.
-  const numPredict = predictBudgetForDepth(depth, cfg.ollamaNumPredict);
+  const numPredict =
+    cfg.provider === "openai"
+      ? Math.min(cfg.openaiMaxOutputTokens, predictBudgetForDepth(depth, 4096))
+      : predictBudgetForDepth(depth, cfg.ollamaNumPredict);
 
   const completion = await completeJson({
     system,
@@ -589,6 +593,7 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
     promptVersion: ANALYZE_PROMPT_VERSION,
     formatSchema,
     numPredict,
+    schemaName: "signal_story_analysis",
     cacheParts: [
       input.clusterTitle,
       ...input.sources.map((s) => `${s.url}|${s.title}|${s.snippet}`),
@@ -611,7 +616,12 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
   let repaired = false;
 
   // Bounded schema repair: one corrective call only (no inventing facts).
-  if (!parsed.ok && !completion.cacheHit && cfg.provider === "ollama") {
+  // Applies to Ollama and authorized OpenAI — never silently swaps providers.
+  if (
+    !parsed.ok &&
+    !completion.cacheHit &&
+    (cfg.provider === "ollama" || cfg.provider === "openai")
+  ) {
     recordValidationFailure();
     if (completion.fingerprint) {
       invalidateCacheEntry(completion.fingerprint);
@@ -627,6 +637,7 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
       promptVersion: `${ANALYZE_PROMPT_VERSION}:repair`,
       formatSchema,
       numPredict: Math.max(768, Math.min(numPredict, 1536)),
+      schemaName: "signal_story_analysis_repair",
       cacheParts: [
         input.clusterTitle,
         "repair",

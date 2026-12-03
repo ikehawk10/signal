@@ -164,6 +164,7 @@ Format inspired by lightweight ADRs without the ceremony.
 | D17 | 2026-12-02 | **AI reasoning depth (Agent 2):** truncation hygiene; story-specific why/implications; semantic quoteSpan⊆snippet + narrative overlap checks; adaptive single-pass depth; founder Ollama budget baselines; compare harness; live Ollama unverified in agents | Phase 3 Agent 2 |
 | D18 | 2026-12-02 | **Horizon ≠ Briefing** — eligibility-gated trends (not recycled headlines); durable `horizon_trends`; attributed forecasts + lifecycle; 3–5 entry UX. See `docs/PHASE_3_HORIZON.md` | Phase 3 Agent 3 |
 | D19 | 2026-12-02 | **Durable personalization** — explicit vs inferred prefs, feedback→inspectable updates, durable narrative IDs, material-change taxonomy, bounded chat tied to narrative/stable keys, in-app notification dedupe, local-by-default privacy. See [adr/P3-04-personalization-narrative-memory.md](adr/P3-04-personalization-narrative-memory.md) + [PRIVACY_PERSONALIZATION.md](PRIVACY_PERSONALIZATION.md) | Phase 3 Agent 4 (renumbered from claimed D13) |
+| D20 | 2026-12-02 | **Commercial intelligence (Phase 3.1):** GPT-6.2 Sol via OpenAI Responses API + strict structured outputs + configurable reasoning effort (default medium); Ollama retained; $10 experiment budget with pre-dispatch reservation; no silent heuristic/paid fallback; agents never initiate paid calls. See [PHASE_3_1.md](PHASE_3_1.md) | Phase 3.1 |
 
 ### D13 — Consumer diagnostics boundary
 
@@ -222,6 +223,15 @@ Format inspired by lightweight ADRs without the ceremony.
 | **Context** | Preferences and narratives must survive rebuilds without filter bubbles or opaque ranking. |
 | **Decision** | Explicit vs inferred prefs; feedback→inspectable updates; durable narrative IDs; material-change taxonomy; bounded chat memory; in-app notification dedupe; local-by-default privacy (ADR P3-04). |
 | **Status** | Accepted (Phase 3) — integrated as D19 (Agent 4 originally claimed D13) |
+
+### D20 — Commercial intelligence engine (Phase 3.1)
+
+| | |
+| --- | --- |
+| **Context** | Local Qwen3 4B is useful but limited; need a controlled commercial-model quality experiment without widening product scope. |
+| **Decision** | (1) Primary commercial path = OpenAI Responses API + `gpt-6.2-sol` + strict JSON Schema structured outputs. (2) Reasoning effort configurable, default `medium`. (3) Ollama remains first-class local alternative. (4) Paid calls require explicit `SIGNAL_LLM_PROVIDER=openai` + API key — key alone never selects paid. (5) Never silently fall back to heuristics or another paid model. (6) Enforce cumulative $10 experiment budget with pre-dispatch reservation and persistent usage accounting; production CLIs must not reset the ledger; corrupt ledger fails closed. (7) Agents/CI must not initiate paid requests; founder runs live smoke/compare/edition locally. |
+| **Status** | Accepted for Phase 3.1 implementation |
+| **Live verification** | **Unverified** — requires founder `OPENAI_API_KEY` |
 
 ---
 
