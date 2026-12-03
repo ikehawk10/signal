@@ -1,80 +1,153 @@
-import type { EditorialLean, FramingAnalysis, SourceLeanIndicator } from "./schemas.js";
+import type {
+  EditorialLean,
+  FramingAnalysis,
+  SourceLeanIndicator,
+} from "./schemas.js";
+import {
+  canonicalPublisherName,
+  publisherLookupKeys,
+} from "./publishers.js";
 
 /**
- * Documented publisher lean table for Phase 1 demo.
- * Only includes lean when we have an explicit documented note; otherwise unknown.
- * Political lean ≠ factual reliability.
+ * Documented publisher orientation registry.
+ * Political orientation ≠ factual reliability.
+ * Only apply lean when methodology + provenance are recorded; otherwise unknown.
  */
-const DOCUMENTED_LEANS: Record<
-  string,
-  { lean: EditorialLean; evidence: string[] }
-> = {
+export interface DocumentedOrientation {
+  lean: EditorialLean;
+  /** Short human-readable provenance (charts, public editor statements, etc.). */
+  evidence: string[];
+  methodology: string;
+  uncertainty: string;
+  /** Separate from lean — never infer reliability from orientation. */
+  factualReliabilityNote: string;
+}
+
+const DOCUMENTED_ORIENTATIONS: Record<string, DocumentedOrientation> = {
   reuters: {
     lean: "center",
-    evidence: ["Wire service; commonly rated center / least biased in media charts."],
+    evidence: [
+      "Wire-service newsroom norms; commonly rated center / least-biased in public media-bias charts (AllSides/MBFC-style summaries).",
+    ],
+    methodology:
+      "Secondary synthesis of widely cited media-bias chart placements + wire-service editorial norms. Not a Signal-original content audit.",
+    uncertainty:
+      "Chart methodologies differ; story-level framing can diverge from outlet averages.",
+    factualReliabilityNote:
+      "Orientation is not a reliability score. Wire corroboration still requires independent checking.",
   },
   "associated press": {
     lean: "center",
-    evidence: ["Wire service; commonly rated center in media bias charts."],
+    evidence: [
+      "AP wire; commonly rated center in public media-bias chart summaries.",
+    ],
+    methodology:
+      "Secondary synthesis of public media-bias chart placements + wire norms.",
+    uncertainty: "Individual AP stories may carry sourced partisan quotes.",
+    factualReliabilityNote:
+      "Orientation is not a reliability score.",
   },
   ap: {
     lean: "center",
-    evidence: ["Associated Press wire; commonly rated center."],
+    evidence: ["Alias of Associated Press."],
+    methodology: "Alias map → Associated Press entry.",
+    uncertainty: "Same as Associated Press.",
+    factualReliabilityNote: "Orientation is not a reliability score.",
   },
-  "npr": {
+  npr: {
     lean: "center_left",
-    evidence: ["Public media; frequently rated center-left on editorial tone."],
+    evidence: [
+      "US public media; frequently rated center-left on editorial/tone charts.",
+    ],
+    methodology: "Secondary synthesis of public media-bias chart placements.",
+    uncertainty: "Local member stations vary; news vs opinion differs.",
+    factualReliabilityNote: "Orientation is not a reliability score.",
   },
   "bbc news": {
     lean: "center",
-    evidence: ["Public broadcaster; often rated center with mild UK institutional lean."],
+    evidence: [
+      "UK public broadcaster; often rated center with mild institutional lean in charts.",
+    ],
+    methodology: "Secondary synthesis of public media-bias chart placements.",
+    uncertainty: "UK vs international desks can differ in emphasis.",
+    factualReliabilityNote: "Orientation is not a reliability score.",
   },
   bbc: {
     lean: "center",
-    evidence: ["Public broadcaster; often rated center."],
+    evidence: ["Alias of BBC News."],
+    methodology: "Alias map → BBC News entry.",
+    uncertainty: "Same as BBC News.",
+    factualReliabilityNote: "Orientation is not a reliability score.",
   },
   "the guardian": {
     lean: "center_left",
-    evidence: ["Guardian editorial pages historically center-left / progressive."],
+    evidence: [
+      "Guardian editorial pages historically center-left / progressive in public ratings.",
+    ],
+    methodology: "Secondary synthesis of public media-bias chart placements.",
+    uncertainty: "News reporting vs opinion pages differ.",
+    factualReliabilityNote: "Orientation is not a reliability score.",
   },
   guardian: {
     lean: "center_left",
-    evidence: ["Guardian editorial pages historically center-left / progressive."],
+    evidence: ["Alias of The Guardian."],
+    methodology: "Alias map → The Guardian entry.",
+    uncertainty: "Same as The Guardian.",
+    factualReliabilityNote: "Orientation is not a reliability score.",
   },
   "washington post": {
     lean: "center_left",
-    evidence: ["Often rated center-left in US media bias surveys."],
+    evidence: ["Often rated center-left in US media-bias survey summaries."],
+    methodology: "Secondary synthesis of public media-bias chart placements.",
+    uncertainty: "Newsroom vs opinion separation matters.",
+    factualReliabilityNote: "Orientation is not a reliability score.",
   },
   "wall street journal": {
     lean: "center_right",
-    evidence: ["Newsroom center-ish; opinion pages historically center-right."],
+    evidence: [
+      "Newsroom often rated center-ish; opinion pages historically center-right.",
+    ],
+    methodology:
+      "Secondary synthesis noting news/opinion split in public commentary.",
+    uncertainty: "Collapsing news+opinion into one lean is imprecise.",
+    factualReliabilityNote: "Orientation is not a reliability score.",
   },
   wsj: {
     lean: "center_right",
-    evidence: ["WSJ opinion historically center-right; news separate."],
+    evidence: ["Alias of Wall Street Journal."],
+    methodology: "Alias map → Wall Street Journal entry.",
+    uncertainty: "Same as Wall Street Journal.",
+    factualReliabilityNote: "Orientation is not a reliability score.",
   },
-  // Al Jazeera intentionally omitted: evidence is insufficient for a confident
-  // documented lean — lookupSourceLean returns explicit unknown.
 };
 
+export function lookupDocumentedOrientation(
+  publisher: string,
+): DocumentedOrientation | null {
+  for (const key of publisherLookupKeys(publisher)) {
+    const hit = DOCUMENTED_ORIENTATIONS[key];
+    if (hit) return hit;
+  }
+  return null;
+}
+
 export function lookupSourceLean(publisher: string): SourceLeanIndicator {
-  const key = publisher.trim().toLowerCase();
-  const hit = DOCUMENTED_LEANS[key];
+  const display = canonicalPublisherName(publisher);
+  const hit = lookupDocumentedOrientation(publisher);
   if (!hit) {
     return {
-      publisher,
+      publisher: display,
       lean: "unknown",
       reliabilityNote:
-        "Political lean is not a proxy for factual reliability. No documented classification applied.",
+        "Political lean is not a proxy for factual reliability. No documented classification applied — using unknown.",
       evidence: [],
       documented: false,
     };
   }
   return {
-    publisher,
+    publisher: display,
     lean: hit.lean,
-    reliabilityNote:
-      "Political lean is not a proxy for factual reliability. Classification is approximate and contestable.",
+    reliabilityNote: `${hit.factualReliabilityNote} Methodology: ${hit.methodology} Uncertainty: ${hit.uncertainty}`,
     evidence: hit.evidence,
     documented: true,
   };
@@ -95,6 +168,10 @@ const EMOTIONAL = [
   "war on",
 ];
 
+/**
+ * Article-level framing from observable title/snippet evidence only.
+ * Does not infer author intent. Does not invent omissions without comparison.
+ */
 export function heuristicFraming(
   titlesAndSnippets: Array<{ publisher: string; title: string; snippet: string }>,
 ): FramingAnalysis {
@@ -108,10 +185,17 @@ export function heuristicFraming(
     }
   }
 
-  const coverageDifferences = titlesAndSnippets.slice(0, 4).map((item) => ({
-    publisher: item.publisher,
-    emphasis: item.title,
-  }));
+  const independentPublishers = new Set(
+    titlesAndSnippets.map((t) => canonicalPublisherName(t.publisher).toLowerCase()),
+  );
+  const canCompare = independentPublishers.size >= 2;
+
+  const coverageDifferences = canCompare
+    ? titlesAndSnippets.slice(0, 4).map((item) => ({
+        publisher: canonicalPublisherName(item.publisher),
+        emphasis: item.title,
+      }))
+    : [];
 
   const tone =
     emotionalLanguage.length >= 2
@@ -120,16 +204,30 @@ export function heuristicFraming(
         ? ("adversarial" as const)
         : ("neutral" as const);
 
+  const selectiveEmphasis = emotionalLanguage.map(
+    (w) => `Observable lexicon “${w}” in headline/snippet (not proof of intent)`,
+  );
+
+  let summary: string;
+  if (!titlesAndSnippets.length) {
+    summary = "No source text available for framing analysis.";
+  } else if (!canCompare) {
+    summary =
+      "Single-publisher coverage — comparative framing unavailable. Analysis limited to observable wording in the provided headline/excerpt; omissions are not claimed.";
+  } else {
+    summary =
+      "Independent outlets emphasize different angles in headlines/excerpts; compare before treating any single frame as complete. Framing is limited to provided excerpts — not full-article reads.";
+  }
+
   return {
     tone,
     emotionalLanguage,
-    selectiveEmphasis: emotionalLanguage.map((w) => `Use of “${w}” in headline/snippet`),
+    selectiveEmphasis,
     coverageDifferences,
-    summary:
-      titlesAndSnippets.length > 1
-        ? "Sources emphasize different angles of the same developing story; compare headlines before treating any single frame as complete."
-        : "Single-source coverage — framing differences unavailable until additional outlets report.",
-    confidence: titlesAndSnippets.length > 1 ? "medium" : "low",
-    evidence: titlesAndSnippets.map((t) => `${t.publisher}: ${t.title}`),
+    summary,
+    confidence: canCompare ? "medium" : "low",
+    evidence: titlesAndSnippets.map(
+      (t) => `${canonicalPublisherName(t.publisher)}: ${t.title}`,
+    ),
   };
 }

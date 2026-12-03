@@ -2,51 +2,39 @@
 
 ## Goal
 
-Measurable improvements in editorial relevance, diversity, grounding, depth, personalization, Horizon distinctness, narrative continuity, reliability, and consumer UX — with shared contracts so Agents 1–4 can work in parallel.
+One coherent, trustworthy intelligence product — not four disconnected PRs. Agent 5 owns contracts, trust/media/evidence, evaluation platform, consumer hygiene, ops/security review, and deliberate integration.
 
-## Contracts
+## Docs index
 
-See [PHASE_3_CONTRACTS.md](./PHASE_3_CONTRACTS.md) (mirrored from Project store `internal/phase-3/contracts.md`).
+Full set under **[phase-3/](./phase-3/)** (architecture, evaluation, operations, security, quality report, agent reviews, orchestration retrospective).
 
-## What Agent 5 shipped in this PR
+Compact mirror: [PHASE_3_CONTRACTS.md](./PHASE_3_CONTRACTS.md).
 
-| Area | Change |
-| --- | --- |
-| Trust helpers | `@signal/domain` `trust.ts` — citation≠correctness, warning partition, epistemic smuggle checks, horizon distinctness, truncation helpers |
-| Evidence | `EvidenceIntegrity.trustNotes` additive field |
-| Consumer UX | Edition banner shows calm trust notes only; raw RSS/HTTP/provider strings stay in DevPanel |
-| Summaries | Heuristic standard-depth keeps full title+snippet (no 500-char pathological cut) |
-| Reuters | Registry operational note (404 verified); ingest treats empty RSS as health **failure** without fabricating articles |
-| Evals | `cases/phase3.json` + expanded scorers; CI gate includes phase3-quality |
-| ADRs | D13–D16 in [DECISIONS.md](./DECISIONS.md) |
+## What Agent 5 shipped
 
-## Verified (agent environment)
+| Area | Change | Classification |
+| --- | --- | --- |
+| Contracts + dependency matrix | `docs/phase-3/architecture-contracts.md` | Verified |
+| Trust / warning partition | `trust.ts`, EditionBanner / DevPanel | Verified |
+| Media intelligence | Publisher normalize + documented orientation provenance | Verified |
+| Evidence verification | `evidence-verify.ts` (URL / span / support / contradiction) | Implemented (not live-validated on Ollama) |
+| Durable identities | `identities.ts` helpers | Partial (helpers ready; not fully wired to persist) |
+| Evals v3 | golden + hard + phase3; 16/16 fixture | Verified |
+| Reuters empty-feed handling | health fail + ops note | Verified (URL replacement → Agent 1) |
+| Ops / security audits | `docs/phase-3/operations.md`, `security.md` | Verified review |
+| Sibling PR reviews | #9/#10/#11 in `agent-reviews.md` | Verified notes |
+| Founder validation script | `scripts/founder-phase3-validate.sh` | Implemented (founder runs) |
+| Live Ollama quality | — | **Blocked** for agents |
 
-- Reuters agency registry URL returns **HTTP 404** (2026-12-02).
-- Empty RSS responses mark `SourceHealth.ok=false`; zero fabricated headlines.
-- `partitionWarnings` routes feed/HTTP diagnostics out of consumer banner.
-- Fixture/heuristic evals including phase3 suite (see [EVAL_RESULTS.md](./EVAL_RESULTS.md) after `pnpm eval`).
-- Unit tests + typecheck for touched packages.
+## Integration stacking
 
-## Unverified / blocked for agents
-
-| Item | State |
-| --- | --- |
-| Live Ollama on founder MacBook | **Blocked** — agents must not claim access or invent metrics |
-| Live news quality after Reuters URL replacement | Unverified until Agent 1 lands a working feed |
-| Paid OpenAI / public deploy | **Blocked** without founder approval |
-| Subjective editorial quality of live briefings | Founder rubric only |
-
-## Integration
-
-Branch: `cursor/phase-3-agent5-trust-integration`.  
-Agents 1–4 should rebase onto this branch or `main` after merge. Agent 5 maintains an integration PR if stacking conflicts appear.
+See [phase-3/agent-reviews.md](./phase-3/agent-reviews.md): **#12 → #9 → #11 → #10 → Agent 1**, with ADR renumbers on sibling PRs.
 
 ## Founder checklist
 
 ```bash
+bash scripts/founder-phase3-validate.sh
+# or manually:
 pnpm install && pnpm typecheck && pnpm test && pnpm eval
-# Optional live (local only):
-pnpm llm:doctor && pnpm eval:ollama
-pnpm pipeline:live   # after Agent 1 fixes Reuters / accepts thinner coverage
+pnpm llm:doctor && pnpm eval:ollama   # local only
 ```

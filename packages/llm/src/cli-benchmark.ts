@@ -68,14 +68,17 @@ async function main() {
       latencyMs: result.latencyMs,
       promptEvalCount: result.promptEvalCount,
       evalCount: result.evalCount,
+      doneReason: result.doneReason,
+      truncated: result.truncated,
       tokensPerSecond: tps,
       /** Actual Zod schema validation after coerce — not “starts with `{`”. */
-      jsonOk: schema.ok,
+      jsonOk: schema.ok && !result.truncated,
       schemaError: schema.ok ? undefined : schema.error.slice(0, 240),
       error: result.error,
       loadDurationMs: result.loadDurationNs
         ? result.loadDurationNs / 1e6
         : undefined,
+      note: "Live numbers only valid on founder machine; agents must not fabricate.",
     });
   }
 

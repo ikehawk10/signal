@@ -161,6 +161,7 @@ Format inspired by lightweight ADRs without the ceremony.
 | D14 | 2026-12-02 | **Citation ≠ correctness** — `EvidenceIntegrity.trustNotes` required; grounding proves allowlisted provenance only | Phase 3 Agent 5 |
 | D15 | 2026-12-02 | **Empty RSS = health failure** — never fabricate articles to fill broken feeds (Reuters 404 verified) | Phase 3 Agent 5 (+ Agent 1 owns URL fix) |
 | D16 | 2026-12-02 | **Eval layers separated** — fixture/heuristic CI gate; live Ollama founder-only; agents must not claim MacBook Ollama | Phase 3 Agent 5 |
+| D17 | 2026-12-02 | **AI reasoning depth (Agent 2):** truncation hygiene; story-specific why/implications; semantic quoteSpan⊆snippet + narrative overlap checks; adaptive single-pass depth; founder Ollama budget baselines; compare harness; live Ollama unverified in agents | Phase 3 Agent 2 |
 
 ### D13 — Consumer diagnostics boundary
 
@@ -193,6 +194,16 @@ Format inspired by lightweight ADRs without the ceremony.
 | **Context** | Remote agents cannot reach founder localhost:11434. |
 | **Decision** | Never fabricate live Ollama metrics or pass rates; document unverified; founder runs `pnpm eval:ollama`. |
 | **Status** | Accepted (Phase 3) |
+
+### D17 — AI reasoning quality (Phase 3 Agent 2)
+
+| | |
+| --- | --- |
+| **Context** | Local Qwen3 4B runs, but analysis was shallow/generic; RSS truncation leaked into prose; URL allowlisting was mistaken for semantic proof. #8 already landed schema format, Zod, one repair, validate-then-cache. Agent 5 owns D13–D16 (UX/trust/evals). |
+| **Decision** | (1) Truncation hygiene without ellipsis artifacts. (2) Story-specific stakes/watchpoints; explicit uncertainty/insufficient-evidence abstention. (3) Semantic quoteSpan⊆snippet + light narrative↔source overlap checks in the LLM path (URL ≠ truth). (4) Adaptive depth (`short`/`standard`/`deep`) still **one** model call (+ optional repair) — deterministic evidence pack, not five stage calls. (5) Default Ollama budgets aligned to one observed founder success (`NUM_PREDICT=2048`, `NUM_CTX=8192`, `TIMEOUT_MS=600000`) — not a fabricated benchmark. (6) Reject truncated (`done_reason=length`) outputs as publishable analysis. (7) `pnpm llm:compare` harness for heuristic vs optional live providers. (8) Never claim founder MacBook Ollama metrics from agent VMs. |
+| **Ownership** | `packages/llm/**` (Agent 2). Domain schemas/evidence/trust remain Agent 5 — call, don’t fork. |
+| **Status** | Accepted for Phase 3 PR |
+| **Live verification** | **Unverified** on founder Ollama — agent environments cannot reach localhost:11434 |
 
 ---
 

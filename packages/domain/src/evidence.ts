@@ -9,6 +9,7 @@ import {
   filterGroundedCitations,
 } from "./security.js";
 import { CITATION_NOT_CORRECTNESS, UNTRUSTED_CONTENT_POLICY } from "./trust.js";
+import { verifyClaimsAgainstSources } from "./evidence-verify.js";
 
 export function validateClaimCitations(
   claims: EpistemicClaim[],
@@ -83,7 +84,13 @@ export function independenceNotes(
 export function buildEvidenceIntegrity(input: {
   claims: EpistemicClaim[];
   allowedUrls: string[];
-  sources: Array<{ publisher: string; title: string; snippet: string }>;
+  sources: Array<{
+    publisher: string;
+    title: string;
+    snippet: string;
+    articleId?: string;
+    url?: string;
+  }>;
   coverageMode?: CoverageMode;
 }): EvidenceIntegrity {
   const claims = validateClaimCitations(input.claims, input.allowedUrls);
@@ -96,16 +103,39 @@ export function buildEvidenceIntegrity(input: {
     }
   }
   const coverageMode = input.coverageMode ?? "excerpt";
+  const verification = verifyClaimsAgainstSources({
+    claims,
+    sources: input.sources.map((s, i) => ({
+      articleId: s.articleId ?? `src-${i}`,
+      url: s.url ?? input.allowedUrls[i] ?? input.allowedUrls[0] ?? "",
+      publisher: s.publisher,
+      title: s.title,
+      snippet: s.snippet,
+    })),
+  });
+  const contradictionNotes = [
+    ...detectContradictions(input.sources),
+    ...verification.claims
+      .filter((c) => c.semanticSupport === "contradicts")
+      .map((c) => `Verification flag on “${c.claimText.slice(0, 80)}”: contradicts excerpts.`),
+  ];
+  for (const q of verification.inventedQuoteSuspects) {
+    unverifiedPassages.push(`Possible non-verbatim quoteSpan: ${q}`);
+  }
+  for (const u of verification.materialUnsupported) {
+    if (!unverifiedPassages.includes(u)) unverifiedPassages.push(u);
+  }
   return {
     groundedClaimCount: grounded,
     unsupportedClaimCount: unsupported,
-    contradictionNotes: detectContradictions(input.sources),
+    contradictionNotes,
     independenceNotes: independenceNotes(input.sources.map((s) => s.publisher)),
     coverageMode,
     unverifiedPassages,
     trustNotes: [
       CITATION_NOT_CORRECTNESS,
       UNTRUSTED_CONTENT_POLICY,
+      verification.caveat,
       coverageMode === "full"
         ? "Full-text coverage claimed only when the feed legally provided body text."
         : "Coverage is excerpt/headline-level; do not infer unread full-article details.",

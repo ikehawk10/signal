@@ -1,88 +1,44 @@
-# Phase 3 — Shared contracts
+# Phase 3 — Shared contracts (compact)
 
-> Canonical ownership and schema rules for parallel Agents 1–5. Internal copy with provenance: Project store `internal/phase-3/contracts.md`. Keep both in sync.
+> Full detail: [phase-3/architecture-contracts.md](./phase-3/architecture-contracts.md). Store copy: Project `internal/phase-3/contracts.md`.
 
-**Status:** READY for Agents 1–4.  
-**Base:** `main`. Ollama default local; paid models need explicit auth. No silent heuristic fallback. No public deploy/paid spend without approval. Agents must **not** claim founder MacBook Ollama access.
+**Baseline PR:** [#12](https://github.com/ikehawk10/signal/pull/12) · branch `cursor/phase-3-agent5-trust-integration`
 
----
+## Ownership
 
-## File ownership
-
-| Agent | Scope | Primary paths |
+| Agent | Owns | Must not rewrite |
 | --- | --- | --- |
-| **1** News & editorial | Ingest, Reuters/feed health, diversity, Briefing selection/ranking | `packages/news/**`, `packages/domain/src/ranking.ts` |
-| **2** AI reasoning | Deeper analysis, grounding in LLM path, truncate-summary fixes, local inference | `packages/llm/**` |
-| **3** Horizon | Distinct Horizon product (trends/forecasts/scenarios) | `apps/web/.../horizon/**`, horizon usage of `horizonNotes` / forecasts |
-| **4** Personalization & narratives | Prefs, Following memory, material-change, chat memory | `packages/domain/src/personalization.ts`, Following/prefs UI |
-| **5** Trust & integration | Contracts, evals, evidence/security, consumer UX hygiene, ADRs, merge coordination | `packages/evals/**`, `packages/domain/src/evidence.ts`, `security.ts`, `EditionBanner`/`DevPanel`, docs |
+| **1** News | `packages/news/**`, Briefing ranking/selection | LLM prompts; eval harness; banner policy |
+| **2** AI | `packages/llm/**` | Registry URLs; domain trust ownership |
+| **3** Horizon | Horizon UX + `horizon.ts` additives | Briefing core; prefs schema |
+| **4** Personalization | personalization / narrative / chat-memory | StoryAnalysis breaking changes; ingest |
+| **5** Trust & integration | evals, evidence/security/trust, EditionBanner/DevPanel, contracts, merges | — |
 
-**Do not redefine:** Zod schemas in `packages/domain/src/schemas.ts`, DB schema (additive only), LLM provider auth gates, news `SOURCE_REGISTRY` entries (Agent 1), eval harness ownership (Agent 5).
+**Shared change-control:** Zod/DB additive only; Agent 5 reviews cross-cutting migrations. `docs/EVAL_RESULTS.md` = Agent 5.
 
-**Conflict rule:** Additive domain fields preferred; Agent 5 resolves multi-agent file conflicts on the integration branch.
+## Core interfaces (do not fork)
 
----
+- Articles: `NormalizedArticle` + registry ingest (no fabricated fill on feed failure)
+- Evidence: grounded citations + `evidence-verify` support classes; citation ≠ correctness
+- Identities: `durableEventId` / `durableNarrativeId` / `durableTrendId` / `durableForecastId` / `durableSourceId`
+- Analysis: `StoryAnalysis` single-pass + checklist; epistemic labels
+- Scoring: `scoreSignificance` / `selectBriefing` / `selectDiscovery`
+- Personalization: `PreferencesSchema` + Agent 4 memory modules
+- Providers: `ollama|openai|heuristic`; no silent heuristic fallback; paid needs explicit auth
+- Degraded UX: `partitionWarnings` — calm consumer vs DevPanel tech
+- Evals: fixture CI 100%; live Ollama founder-only (**never claimed by agents**)
 
-## Shared schemas / interfaces
-
-### Domain
-
-- Epistemic labels: `fact | claim | interpretation | opinion | speculation | prediction | forecast | unknown`
-- `StoryAnalysis`, `NormalizedArticle`, `Preferences`, `PipelineMetrics`, `ChatMessage`, `EvidenceIntegrity`
-- Trust helpers: `sanitizeUntrustedText`, `wrapUntrustedContext`, `citationsAreGrounded`, `validateClaimCitations`, `buildEvidenceIntegrity`
-- **Citation URL ≠ correctness.** Grounding proves allowlisted provenance, not world truth.
-
-### News
-
-- `SOURCE_REGISTRY` + `ingestRegistry` — failed feeds return health failures; never fabricate articles.
-- Fixtures always `isFixture: true`.
-
-### LLM
-
-- `SIGNAL_LLM_PROVIDER=ollama|openai|heuristic`
-- OpenAI only when `openai` + `OPENAI_API_KEY`
-- No silent heuristic substitute unless `SIGNAL_ALLOW_HEURISTIC_FALLBACK=true`
-
-### Reuters (Agent 1 owns URL fix)
-
-Current registry URL `reutersagency.com/feed/?taxonomy=best-topics&post_type=best` **returns 404** (verified). Agent 1 replaces/disables with license-compatible feed. Consumer UI must not show raw HTTP errors (Agent 5 DevPanel policy).
-
----
-
-## Integration / PR stacking
+## Dependency / stack
 
 ```
-main
- └─ Agent 5 trust/evals/UX (cursor/phase-3-agent5-trust-integration)
-      ├─ Agent 1 news/editorial
-      ├─ Agent 2 AI reasoning
-      ├─ Agent 3 Horizon
-      └─ Agent 4 personalization
-           └─ Agent 5 integration reconcile
+#12 Agent5 contracts/trust
+  → #9 Agent2 llm
+  → #11 Agent3 horizon (renumber ADR off D13)
+  → #10 Agent4 personalization (renumber ADR)
+  → Agent1 news/Reuters
+  → Agent5 integration reconcile
 ```
 
-CI gates: `pnpm typecheck`, `pnpm test`, `pnpm eval` (fixture/heuristic only). Live RSS / live Ollama are founder-side optional.
+## Reuters
 
----
-
-## Eval criteria
-
-| Suite | Environment | CI |
-| --- | --- | --- |
-| Fixture / heuristic golden + hard | Agent & CI | **Required 100%** |
-| Mocked Ollama/OpenAI unit tests | Agent & CI | Required where present |
-| Live news RSS | Founder / explicit allow | Not CI-blocking |
-| Live Ollama (`pnpm eval:ollama`) | Founder MacBook only | **Never fabricated by agents** |
-
-Phase 3 dimensions (fixture checks + founder rubric): editorial relevance, diversity, grounding, depth, personalization, Horizon distinctness, narrative continuity, reliability, consumer UX.
-
----
-
-## Trust rules
-
-1. Never fabricate sources, quotes, lean, or live success.
-2. Citation ≠ correctness.
-3. Publisher content is untrusted (injection scrub).
-4. Separate facts / claims / interpretation / speculation / prediction.
-5. Excerpt/headline coverage honesty.
-6. Lean stays `unknown` unless `documented: true`.
+Current agency feed **404 verified**. Agent 1 replaces/disables. Empty RSS ⇒ `SourceHealth.ok=false`.

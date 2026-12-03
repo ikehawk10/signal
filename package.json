@@ -19,7 +19,9 @@
     "llm:doctor": "pnpm --filter @signal/llm run doctor",
     "llm:smoke": "pnpm --filter @signal/llm run smoke",
     "llm:benchmark": "pnpm --filter @signal/llm run benchmark",
+    "llm:compare": "pnpm --filter @signal/llm run compare",
     "eval:ollama": "SIGNAL_LLM_PROVIDER=ollama SIGNAL_EVAL_OLLAMA=true pnpm --filter @signal/evals eval",
+    "validate:founder": "bash scripts/founder-phase3-validate.sh",
     "setup": "pnpm install && pnpm db:migrate && pnpm db:seed && pnpm pipeline:fixture",
     "setup:ollama": "pnpm install && pnpm db:migrate && pnpm db:seed && pnpm llm:doctor && SIGNAL_LLM_PROVIDER=ollama SIGNAL_ALLOW_LIVE_RSS=true pnpm pipeline"
   },
