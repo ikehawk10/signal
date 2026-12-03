@@ -21,15 +21,26 @@ async function main() {
   const golden = await loadCases(path.join(here, "../cases/golden.json"));
   const hard = await loadCases(path.join(here, "../cases/hard.json"));
 
-  // Fixture/heuristic suite always; live-model suite only when keyed.
+  // Deterministic fixture/heuristic suite always runs under heuristic provider.
+  const prevProvider = process.env.SIGNAL_LLM_PROVIDER;
+  process.env.SIGNAL_LLM_PROVIDER = "heuristic";
   const fixtureSuites = [
     await runSuite("golden-fixture", golden),
     await runSuite("hard-adversarial", hard),
   ];
+  if (prevProvider === undefined) delete process.env.SIGNAL_LLM_PROVIDER;
+  else process.env.SIGNAL_LLM_PROVIDER = prevProvider;
 
   let liveSuite: Awaited<ReturnType<typeof runSuite>> | null = null;
   if (process.env.OPENAI_API_KEY && process.env.SIGNAL_EVAL_LIVE === "true") {
-    liveSuite = await runSuite("live-model", [...golden, ...hard]);
+    process.env.SIGNAL_LLM_PROVIDER = "openai";
+    liveSuite = await runSuite("live-openai", [...golden, ...hard]);
+  }
+
+  let ollamaSuite: Awaited<ReturnType<typeof runSuite>> | null = null;
+  if (process.env.SIGNAL_EVAL_OLLAMA === "true") {
+    process.env.SIGNAL_LLM_PROVIDER = "ollama";
+    ollamaSuite = await runSuite("live-ollama", [...golden, ...hard]);
   }
 
   const reportDir = path.resolve(here, "../../../docs");
@@ -41,11 +52,11 @@ async function main() {
   const overallTotal = allResults.length;
 
   const lines = [
-    "# Evaluation results — Phase 2",
+    "# Evaluation results — Phase 2.1",
     "",
     `Generated: ${new Date().toISOString()}`,
     "",
-    `## Overall (fixture / heuristic)`,
+    `## Overall (fixture / heuristic — deterministic)`,
     "",
     `Pass rate: **${overallPassed}/${overallTotal}** (${overallTotal ? ((overallPassed / overallTotal) * 100).toFixed(0) : 0}%)`,
     "",
@@ -57,9 +68,12 @@ async function main() {
     ),
     liveSuite
       ? `| ${liveSuite.name} | ${liveSuite.passed} | ${liveSuite.total} | ${(liveSuite.passRate * 100).toFixed(0)}% |`
-      : `| live-model | — | — | skipped (set OPENAI_API_KEY + SIGNAL_EVAL_LIVE=true) |`,
+      : `| live-openai | — | — | skipped (OPENAI_API_KEY + SIGNAL_EVAL_LIVE=true) |`,
+    ollamaSuite
+      ? `| ${ollamaSuite.name} | ${ollamaSuite.passed} | ${ollamaSuite.total} | ${(ollamaSuite.passRate * 100).toFixed(0)}% |`
+      : `| live-ollama | — | — | skipped (SIGNAL_EVAL_OLLAMA=true + local Ollama) |`,
     "",
-    "## Case detail",
+    "## Case detail (deterministic)",
     "",
     "| Suite | Case | Pass | Mode | Failed checks |",
     "| --- | --- | --- | --- | --- |",
@@ -73,16 +87,16 @@ async function main() {
     "",
     "## Methodology",
     "",
-    "- **Fixture suite:** always runs in CI with heuristic analyzer (no paid calls).",
-    "- **Hard/adversarial set:** syndicate vs corroboration tension, contradictions, injection, unknown lean, forecast separation, discovery non-clickbait.",
-    "- **Live-model suite:** optional; never fabricated as passing without a key.",
-    "- Layer A: Zod schema, citation grounding, forbidden URLs.",
-    "- Transparent failures listed per case above.",
+    "- **Fixture suite:** always runs in CI with heuristic analyzer (no paid/local model calls).",
+    "- **Hard/adversarial set:** syndicate vs corroboration, contradictions, injection, unknown lean, forecast separation, discovery.",
+    "- **Live OpenAI suite:** optional; never fabricated.",
+    "- **Live Ollama suite:** optional founder-side (`pnpm eval:ollama`); never fabricated from agent environment.",
+    "- Deterministic, mocked-provider, and real-model results are kept separate.",
     "",
     "## Thresholds",
     "",
     "- CI gate: fixture + hard suites must be 100% pass under heuristic path.",
-    "- Live-model: informational until Isaac calibrates faithfulness scores.",
+    "- Live Ollama/OpenAI: informational until founder calibrates with human rubric (docs/PHASE_2_1.md).",
     "",
   ];
   fs.writeFileSync(reportPath, lines.join("\n"));
@@ -97,11 +111,18 @@ async function main() {
           total: s.total,
           passRate: s.passRate,
         })),
-        live: liveSuite
+        liveOpenAi: liveSuite
           ? {
               passed: liveSuite.passed,
               total: liveSuite.total,
               passRate: liveSuite.passRate,
+            }
+          : "skipped",
+        liveOllama: ollamaSuite
+          ? {
+              passed: ollamaSuite.passed,
+              total: ollamaSuite.total,
+              passRate: ollamaSuite.passRate,
             }
           : "skipped",
       },

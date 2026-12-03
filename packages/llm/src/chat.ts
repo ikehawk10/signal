@@ -7,6 +7,8 @@ import {
   sanitizeUntrustedText,
   wrapUntrustedContext,
 } from "@signal/domain";
+import { CHAT_PROMPT_VERSION, getLlmConfig } from "./config.js";
+import { buildCompactChatSystem } from "./prompts.js";
 import { completeJson } from "./provider.js";
 
 export interface StoryChatContext {
@@ -26,9 +28,79 @@ function id(): string {
   return `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function groundedFallback(
+  ctx: StoryChatContext,
+  cleanUser: string,
+  now: string,
+  note?: string,
+): ChatMessage {
+  const allowedUrls = ctx.sources.map((s) => s.url);
+  const primary = ctx.sources[0];
+  const citations: Citation[] = primary
+    ? filterGroundedCitations(
+        [
+          {
+            articleId: primary.articleId,
+            url: primary.url,
+            publisher: primary.publisher,
+            title: primary.title,
+            quoteSpan: primary.snippet.slice(0, 160),
+          },
+        ],
+        allowedUrls,
+      )
+    : [];
+  const q = cleanUser.toLowerCase();
+  const facts = ctx.analysis.claims.filter(
+    (c) => c.label === "fact" || c.label === "claim",
+  );
+  const interpretations = ctx.analysis.claims.filter((c) =>
+    ["interpretation", "opinion", "speculation", "prediction", "forecast"].includes(
+      c.label,
+    ),
+  );
+  let text: string;
+  if (/verif|fact|interpret|claim|ground|support|evidence/.test(q)) {
+    text = [
+      `Verified vs interpretation for “${ctx.clusterTitle}” (from stored analysis only):`,
+      "",
+      "Closer to verified / sourced claims:",
+      ...(facts.length
+        ? facts.map((c) => `• [${c.label}] ${c.text}`)
+        : ["• No fact-labeled claims stored."]),
+      "",
+      "Interpretation / forecast:",
+      ...(interpretations.length
+        ? interpretations.map((c) => `• [${c.label}] ${c.text}`)
+        : ["• None explicitly labeled."]),
+      note ?? "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  } else {
+    text = [
+      `Based only on stored analysis for “${ctx.clusterTitle}”:`,
+      ctx.analysis.whatHappened,
+      "",
+      `Why it matters: ${ctx.analysis.whyItMatters}`,
+      note ?? "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+  return ChatMessageSchema.parse({
+    id: id(),
+    role: "assistant",
+    text,
+    citations,
+    createdAt: now,
+    modality: "text",
+  });
+}
+
 /**
- * Grounded story Q&A. Voice-ready message schema (modality/audioUrl reserved).
- * No realtime voice pipeline.
+ * Grounded story Q&A. Uses configured provider; no silent heuristic when AI selected
+ * unless SIGNAL_ALLOW_HEURISTIC_FALLBACK=true.
  */
 export async function chatAboutStory(
   ctx: StoryChatContext,
@@ -37,112 +109,27 @@ export async function chatAboutStory(
   const allowedUrls = ctx.sources.map((s) => s.url);
   const cleanUser = sanitizeUntrustedText(userText, 2000, []);
   const now = new Date().toISOString();
+  const cfg = getLlmConfig();
 
-  const groundedFallback = (): ChatMessage => {
-    const primary = ctx.sources[0];
-    const citations: Citation[] = primary
-      ? filterGroundedCitations(
-          [
-            {
-              articleId: primary.articleId,
-              url: primary.url,
-              publisher: primary.publisher,
-              title: primary.title,
-              quoteSpan: primary.snippet.slice(0, 160),
-            },
-          ],
-          allowedUrls,
-        )
-      : [];
-    const q = cleanUser.toLowerCase();
-    const facts = ctx.analysis.claims.filter(
-      (c) => c.label === "fact" || c.label === "claim",
+  if (cfg.provider === "heuristic") {
+    return groundedFallback(
+      ctx,
+      cleanUser,
+      now,
+      "(DEGRADED: heuristic chat — SIGNAL_LLM_PROVIDER=heuristic.)",
     );
-    const interpretations = ctx.analysis.claims.filter((c) =>
-      ["interpretation", "opinion", "speculation", "prediction", "forecast"].includes(
-        c.label,
-      ),
-    );
-    let text: string;
-    if (/verif|fact|interpret|claim|ground|support|evidence/.test(q)) {
-      text = [
-        `Verified vs interpretation for “${ctx.clusterTitle}” (from stored analysis only):`,
-        "",
-        "Closer to verified / sourced claims:",
-        ...(facts.length
-          ? facts.map(
-              (c) =>
-                `• [${c.label}] ${c.text}${c.supported === false ? " (citation weak/missing)" : ""}`,
-            )
-          : ["• No fact-labeled claims stored."]),
-        "",
-        "Interpretation / forecast (not established fact):",
-        ...(interpretations.length
-          ? interpretations.map((c) => `• [${c.label}] ${c.text}`)
-          : ["• None explicitly labeled."]),
-        "",
-        ctx.analysis.evidenceIntegrity
-          ? `Evidence integrity: ${ctx.analysis.evidenceIntegrity.groundedClaimCount} grounded, ${ctx.analysis.evidenceIntegrity.unsupportedClaimCount} unsupported; coverage=${ctx.analysis.evidenceIntegrity.coverageMode}.`
-          : "",
-        ctx.analysis.analysisMode === "heuristic"
-          ? "(DEGRADED: heuristic grounding — no live LLM key.)"
-          : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    } else if (/fram|bias|lean|outlet|differ/.test(q)) {
-      text = [
-        `Framing for “${ctx.clusterTitle}”:`,
-        ctx.analysis.framing.summary,
-        ...ctx.analysis.framing.coverageDifferences.map(
-          (d) => `• ${d.publisher}: ${d.emphasis}`,
-        ),
-        "Political lean ≠ reliability.",
-        ctx.analysis.analysisMode === "heuristic"
-          ? "(DEGRADED: heuristic grounding — no live LLM key.)"
-          : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    } else {
-      text = [
-        `Based only on the stored analysis for “${ctx.clusterTitle}”:`,
-        ctx.analysis.whatHappened,
-        "",
-        `Why it matters: ${ctx.analysis.whyItMatters}`,
-        "",
-        "Ask about verified vs interpretation, framing differences, or implications for a sharper cut.",
-        ctx.analysis.analysisMode === "heuristic"
-          ? "(DEGRADED: heuristic grounding — no live LLM key.)"
-          : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    }
-
-    return ChatMessageSchema.parse({
-      id: id(),
-      role: "assistant",
-      text,
-      citations,
-      createdAt: now,
-      modality: "text",
-    });
-  };
-
-  if (!process.env.OPENAI_API_KEY) {
-    return groundedFallback();
   }
 
   const sourceBlock = ctx.sources
+    .slice(0, 4)
     .map((s, i) =>
       wrapUntrustedContext(
         `s${i}`,
         JSON.stringify({
           url: s.url,
           publisher: s.publisher,
-          title: s.title,
-          snippet: s.snippet,
+          title: s.title.slice(0, 120),
+          snippet: s.snippet.slice(0, 200),
         }),
         allowedUrls,
       ),
@@ -150,18 +137,18 @@ export async function chatAboutStory(
     .join("\n");
 
   const historyBlock = ctx.history
-    .slice(-8)
-    .map((m) => `${m.role}: ${m.text}`)
+    .slice(-6)
+    .map((m) => `${m.role}: ${m.text.slice(0, 400)}`)
     .join("\n");
 
   const completion = await completeJson({
-    system: `You answer questions about one Signal story cluster. Use only provided analysis and sources. Cite allowlisted URLs. Never invent. Return JSON { "text": string, "citationUrls": string[] }.`,
-    user: `Title: ${ctx.clusterTitle}
+    system: buildCompactChatSystem(),
+    user: `Title: ${ctx.clusterTitle.slice(0, 160)}
 Analysis: ${JSON.stringify({
-      whatHappened: ctx.analysis.whatHappened,
-      whyItMatters: ctx.analysis.whyItMatters,
-      implications: ctx.analysis.implications,
-      claims: ctx.analysis.claims,
+      whatHappened: ctx.analysis.whatHappened.slice(0, 400),
+      whyItMatters: ctx.analysis.whyItMatters.slice(0, 300),
+      implications: ctx.analysis.implications.slice(0, 300),
+      claims: ctx.analysis.claims.slice(0, 4),
     })}
 Sources:
 ${sourceBlock}
@@ -169,9 +156,28 @@ History:
 ${historyBlock}
 User: ${cleanUser}`,
     operation: "story_chat",
+    promptVersion: CHAT_PROMPT_VERSION,
   });
 
-  if (!completion.content) return groundedFallback();
+  if (!completion.content) {
+    if (cfg.allowHeuristicFallback) {
+      return groundedFallback(
+        ctx,
+        cleanUser,
+        now,
+        `EXPLICIT_HEURISTIC_FALLBACK after AI chat failure: ${completion.error}`,
+      );
+    }
+    return ChatMessageSchema.parse({
+      id: id(),
+      role: "assistant",
+      text: `AI chat unavailable (${completion.error ?? "provider error"}). Heuristic substitute was not applied. Retry when ${cfg.provider} is healthy.`,
+      citations: [],
+      createdAt: now,
+      modality: "text",
+    });
+  }
+
   try {
     const parsed = JSON.parse(completion.content) as {
       text?: string;
@@ -192,12 +198,22 @@ User: ${cleanUser}`,
     return ChatMessageSchema.parse({
       id: id(),
       role: "assistant",
-      text: parsed.text || groundedFallback().text,
+      text: parsed.text || "No answer produced.",
       citations,
       createdAt: now,
       modality: "text",
     });
   } catch {
-    return groundedFallback();
+    if (cfg.allowHeuristicFallback) {
+      return groundedFallback(ctx, cleanUser, now, "EXPLICIT_HEURISTIC_FALLBACK: invalid chat JSON.");
+    }
+    return ChatMessageSchema.parse({
+      id: id(),
+      role: "assistant",
+      text: "AI chat returned invalid JSON. Heuristic substitute was not applied.",
+      citations: [],
+      createdAt: now,
+      modality: "text",
+    });
   }
 }

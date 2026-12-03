@@ -315,6 +315,9 @@ export const PipelineMetricsSchema = z.object({
       estimatedCostUsd: z.number().nonnegative(),
       totalLatencyMs: z.number().nonnegative(),
       degraded: z.boolean(),
+      validationFailures: z.number().int().nonnegative().optional(),
+      model: z.string().optional(),
+      connectivity: z.string().optional(),
     })
     .optional(),
   warnings: z.array(z.string()).default([]),

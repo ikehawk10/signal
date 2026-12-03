@@ -1,4 +1,5 @@
 import type { PipelineMetrics } from "@signal/domain";
+import { LlmStatus } from "./LlmStatus";
 
 export function DevPanel({
   modelInfo,
@@ -40,6 +41,7 @@ export function DevPanel({
           Corpus:{" "}
           <code>{isFixture ? "fixture / demo (labeled in UI)" : "live or mixed"}</code>
         </div>
+        <LlmStatus />
         {metrics ? (
           <div style={{ marginTop: "0.55rem" }}>
             <div className="kicker">Pipeline metrics</div>
@@ -49,15 +51,29 @@ export function DevPanel({
                 <code>
                   {metrics.articlesInserted}/{metrics.articlesSeen}
                 </code>{" "}
-                · clusters <code>{metrics.clustersBuilt}</code>
+                · clusters <code>{metrics.clustersBuilt}</code> · analyses{" "}
+                <code>{metrics.analysesCompleted}</code>
               </li>
               {metrics.llm ? (
                 <li>
-                  LLM <code>{metrics.llm.provider}</code> · calls{" "}
-                  <code>{metrics.llm.calls}</code> · cache{" "}
+                  LLM <code>{metrics.llm.provider}</code>
+                  {metrics.llm.model ? (
+                    <>
+                      {" "}
+                      · model <code>{metrics.llm.model}</code>
+                    </>
+                  ) : null}{" "}
+                  · calls <code>{metrics.llm.calls}</code> · cache{" "}
                   <code>{metrics.llm.cacheHits}</code> · ~$
                   <code>{metrics.llm.estimatedCostUsd.toFixed(4)}</code> ·{" "}
                   <code>{metrics.llm.totalLatencyMs}ms</code>
+                  {typeof metrics.llm.validationFailures === "number" ? (
+                    <>
+                      {" "}
+                      · validation fails{" "}
+                      <code>{metrics.llm.validationFailures}</code>
+                    </>
+                  ) : null}
                   {metrics.llm.degraded ? " · DEGRADED" : ""}
                 </li>
               ) : null}

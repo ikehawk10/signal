@@ -4,7 +4,7 @@
 
 Personalized AI news intelligence — a calm modern newspaper that maximizes informedness while minimizing time, sensationalism, anxiety, and media manipulation.
 
-> **Phase 2 status:** Intelligence engine — live-capable acquisition, relation-aware clustering, editorial ranking, single-pass analysis + checklist, evidence integrity, versioned edition snapshots, story chat, expanded evals. Fixture path **verified** with consumer DEGRADED labels. Live LLM **not live-validated** without an API key. No public deploy; no unapproved paid spend.
+> **Phase 2.1 status:** Local AI via **Ollama + Qwen3 4B** is first-class (`SIGNAL_LLM_PROVIDER=ollama`). OpenAI preserved (explicit opt-in). Fixture/heuristic path still works. Live Ollama briefing must be validated on the founder machine — the remote agent cannot reach localhost Ollama and does **not** fabricate inference metrics.
 
 ## Experiences
 
@@ -36,15 +36,37 @@ SIGNAL_ALLOW_LIVE_RSS=true pnpm pipeline
 
 Curated registry feeds; snippets + outbound links only — no paywall bypass.
 
-### Optional LLM
+### Local AI (Ollama — recommended)
+
+Requires [Ollama](https://ollama.com) running locally with `qwen3:4b` already pulled (Signal will not auto-download models).
 
 ```bash
+# .env (from .env.example)
+SIGNAL_LLM_PROVIDER=ollama
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=qwen3:4b
+OLLAMA_CONCURRENCY=1
+
+pnpm llm:doctor          # connectivity + model check
+pnpm llm:smoke           # one structured analyze call
+pnpm pipeline:live       # live RSS + Ollama briefing
+pnpm llm:benchmark       # wall-clock / tok metrics (local only)
+pnpm eval:ollama         # live-model eval suite (optional)
+pnpm dev                 # Dev panel shows provider, progress, cache, failures
+```
+
+Do **not** expose Ollama publicly. Details + human-review rubric: [docs/PHASE_2_1.md](docs/PHASE_2_1.md).
+
+### Optional paid OpenAI
+
+```bash
+export SIGNAL_LLM_PROVIDER=openai
 export OPENAI_API_KEY=...
 export OPENAI_MODEL=gpt-4o-mini   # optional
 pnpm pipeline:fixture
 ```
 
-Without a key, analysis uses a **clearly labeled DEGRADED heuristic** single-pass path (checklist is retrospective, not multi-call stages).
+With `SIGNAL_LLM_PROVIDER=heuristic` (or unset and no OpenAI key), analysis uses a **clearly labeled DEGRADED heuristic** path. When Ollama/OpenAI is selected, failures are **not** silently replaced by heuristics unless `SIGNAL_ALLOW_HEURISTIC_FALLBACK=true`.
 
 ### Optional Postgres
 
@@ -74,7 +96,9 @@ packages/evals    Golden + hard/adversarial cases + `pnpm eval`
 ```bash
 pnpm test
 pnpm eval          # golden + hard fixture suites → docs/EVAL_RESULTS.md
+pnpm eval:ollama   # optional live Ollama suite (founder machine)
 pnpm typecheck
+pnpm llm:doctor && pnpm llm:smoke
 ```
 
 ## Documentation
@@ -86,6 +110,7 @@ pnpm typecheck
 | [docs/DATA_FLOW.md](docs/DATA_FLOW.md) | Phase 2 data-flow |
 | [docs/AI_PIPELINE.md](docs/AI_PIPELINE.md) | Staged analysis / prompts / models |
 | [docs/PHASE_2.md](docs/PHASE_2.md) | What shipped, live vs fixture, blockers |
+| [docs/PHASE_2_1.md](docs/PHASE_2_1.md) | Ollama local AI setup, rubric, verified vs unverified |
 | [docs/COST_LATENCY.md](docs/COST_LATENCY.md) | Cost bands & latency |
 | [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) | Security review |
 | [docs/EVALUATION_STRATEGY.md](docs/EVALUATION_STRATEGY.md) | Eval design |

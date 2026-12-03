@@ -19,7 +19,15 @@ import {
   type Preferences,
   type RankingExplanation,
 } from "@signal/domain";
-import { analyzeStory, estimateOperatingCosts, getCostLedger } from "@signal/llm";
+import {
+  analyzeStory,
+  estimateOperatingCosts,
+  getCostLedger,
+  getLlmConfig,
+  getValidationFailureCount,
+  shortlistClusterIds,
+  writeProgress,
+} from "@signal/llm";
 import {
   SOURCE_REGISTRY,
   ingestRegistry,
@@ -362,15 +370,66 @@ async function analyzeClusters(
   clusterIds: string[],
   depth: "short" | "standard",
   userId: string,
+  prefs: Preferences,
 ) {
+  const cfg = getLlmConfig();
+  const allClusters = await db.select().from(schema.storyClusters);
+  const inScope = allClusters.filter((c) => clusterIds.includes(c.id));
+  // Align shortlist with the same selection used when building the edition,
+  // so personalized briefing picks are not skipped for lack of analysis.
+  const rankable = inScope.map((c) => ({
+    id: c.id,
+    title: c.canonicalTitle,
+    topics: (c.primaryTopics as string[]) ?? [],
+    globalImportance: c.globalImportance,
+    discoveryScore: c.discoveryScore,
+  }));
+  const briefingIds = selectBriefing(rankable, prefs).map((b) => b.id);
+  const discoveryIds = selectDiscovery(rankable, prefs, 2).map((d) => d.id);
+  const horizonIds = [...rankable]
+    .sort((a, b) => b.globalImportance - a.globalImportance)
+    .slice(0, 6)
+    .map((h) => h.id);
+  const importanceShortlist = shortlistClusterIds(
+    inScope.map((c) => ({
+      id: c.id,
+      globalImportance: c.globalImportance,
+      discoveryScore: c.discoveryScore,
+    })),
+    { briefingLength: prefs.briefingLength },
+  );
+  const toAnalyze = [
+    ...new Set([
+      ...briefingIds,
+      ...horizonIds,
+      ...discoveryIds,
+      ...importanceShortlist,
+    ]),
+  ];
+  console.log(
+    `Analyzing ${toAnalyze.length}/${clusterIds.length} shortlisted clusters (provider=${cfg.provider}).`,
+  );
+
   const modelInfos = new Set<string>();
-  for (const clusterId of clusterIds) {
+  let idx = 0;
+  for (const clusterId of toAnalyze) {
+    idx += 1;
     const cluster = (
       await db
         .select()
         .from(schema.storyClusters)
         .where(eq(schema.storyClusters.id, clusterId))
     )[0]!;
+    writeProgress({
+      status: "running",
+      phase: "analyze",
+      message: `Analyzing ${idx}/${toAnalyze.length}: ${cluster.canonicalTitle.slice(0, 80)}`,
+      current: idx,
+      total: toAnalyze.length,
+      provider: cfg.provider,
+      model: cfg.provider === "ollama" ? cfg.ollamaModel : cfg.openaiModel,
+    });
+
     const links = await db
       .select()
       .from(schema.clusterArticles)
@@ -418,7 +477,7 @@ async function analyzeClusters(
       });
     }
   }
-  return [...modelInfos];
+  return { modelInfos: [...modelInfos], analyzedCount: toAnalyze.length };
 }
 
 async function buildEdition(
@@ -753,13 +812,29 @@ async function main() {
       );
     }
 
+    const llmCfg = getLlmConfig();
+    writeProgress({
+      status: "running",
+      phase: "cluster",
+      message: "Rebuilding clusters",
+      provider: llmCfg.provider,
+      model: llmCfg.provider === "ollama" ? llmCfg.ollamaModel : llmCfg.openaiModel,
+      startedAt: startedAt,
+    });
+
     const { clusterIds, articleCount } = await rebuildClusters(db, {
       fixtureOnly: fixtureOnly || !allowLive,
     });
     console.log(`Built ${clusterIds.length} clusters from ${articleCount} articles.`);
 
-    const models = await analyzeClusters(db, clusterIds, prefs.depth, user.id);
-    const modelInfo = models.join(",") || "heuristic-v2-single-pass";
+    const { modelInfos, analyzedCount } = await analyzeClusters(
+      db,
+      clusterIds,
+      prefs.depth,
+      user.id,
+      prefs,
+    );
+    const modelInfo = modelInfos.join(",") || "heuristic-v2-single-pass";
 
     const ledger = getCostLedger();
     for (const entry of ledger) {
@@ -777,13 +852,28 @@ async function main() {
     }
 
     const llmMetrics = {
-      provider: process.env.OPENAI_API_KEY ? "openai" : "heuristic",
+      provider: llmCfg.provider,
+      model: llmCfg.provider === "ollama" ? llmCfg.ollamaModel : llmCfg.openaiModel,
       calls: ledger.filter((l) => !l.cacheHit).length,
       cacheHits: ledger.filter((l) => l.cacheHit).length,
       estimatedCostUsd: ledger.reduce((s, l) => s + l.estimatedCostUsd, 0),
       totalLatencyMs: ledger.reduce((s, l) => s + l.latencyMs, 0),
-      degraded: !process.env.OPENAI_API_KEY,
+      degraded:
+        llmCfg.provider === "heuristic" ||
+        modelInfos.some((m) => /heuristic|failed|unavailable|AI_INFERENCE/i.test(m)),
+      validationFailures: getValidationFailureCount(),
     };
+
+    writeProgress({
+      status: "running",
+      phase: "edition",
+      message: "Building edition from analyses (prior edition remains readable until swap)",
+      provider: llmCfg.provider,
+      model: llmMetrics.model,
+      cacheHits: llmMetrics.cacheHits,
+      validationFailures: llmMetrics.validationFailures,
+      inferenceMs: llmMetrics.totalLatencyMs,
+    });
 
     const metrics = PipelineMetricsSchema.parse({
       runId: pipelineRun!.id,
@@ -793,7 +883,7 @@ async function main() {
       articlesSeen: articleCount,
       articlesInserted: fixtureInserted + liveInserted,
       clustersBuilt: clusterIds.length,
-      analysesCompleted: clusterIds.length,
+      analysesCompleted: analyzedCount,
       sourceHealth: health,
       llm: llmMetrics,
       warnings,
@@ -828,6 +918,19 @@ async function main() {
       .set({ status: "ok", updatedAt: new Date() })
       .where(eq(schema.jobs.jobKey, jobKey));
 
+    writeProgress({
+      status: "ok",
+      phase: "done",
+      message: `Edition ${edition.editionDate} v${edition.version} ready`,
+      provider: llmCfg.provider,
+      model: llmMetrics.model,
+      cacheHits: llmMetrics.cacheHits,
+      validationFailures: llmMetrics.validationFailures,
+      inferenceMs: llmMetrics.totalLatencyMs,
+      current: analyzedCount,
+      total: analyzedCount,
+    });
+
     console.log(
       `Edition ${edition.editionDate} v${edition.version} ready (${edition.id}). model=${modelInfo}`,
     );
@@ -840,6 +943,12 @@ async function main() {
       for (const w of warnings.slice(0, 20)) console.log(` - ${w}`);
     }
   } catch (err) {
+    writeProgress({
+      status: "failed",
+      phase: "failed",
+      message: "Pipeline failed",
+      lastError: err instanceof Error ? err.message : String(err),
+    });
     await db
       .update(schema.jobs)
       .set({ status: "failed", updatedAt: new Date() })
