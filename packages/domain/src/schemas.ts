@@ -525,6 +525,14 @@ export const PipelineMetricsSchema = z.object({
       verificationFailures: z.number().int().nonnegative().default(0),
       primarySourceCoverageCount: z.number().int().nonnegative().default(0),
       independentSourcesPerEventAvg: z.number().nonnegative().optional(),
+      /** Agent 1 discovery funnel (optional additive). */
+      sourcesEnabled: z.number().int().nonnegative().optional(),
+      sourcesHealthy: z.number().int().nonnegative().optional(),
+      articlesDiscovered: z.number().int().nonnegative().optional(),
+      articlesAccepted: z.number().int().nonnegative().optional(),
+      articlesDeduped: z.number().int().nonnegative().optional(),
+      gdeltEnabled: z.boolean().optional(),
+      gdeltArticles: z.number().int().nonnegative().optional(),
       costByStage: z
         .array(
           z.object({
