@@ -4,12 +4,12 @@ Review date: 2026-12-02 (America/Chicago). Live Ollama **not** re-tested.
 
 ## Stacking recommendation
 
-1. **#12** is the integration baseline (Agent 5). **Agent 2 (#9) already merged into #12** with D13–D17 preserved.
-2. Next: **#11** (Agent 3 horizon) — additive domain + horizon UI; resolve DECISIONS ADR id clash (Agent 3 used D13; renumber to **D18**).
-3. Then: **#10** (Agent 4 personalization) — renumber ADR to **D19**; watch `pipeline.ts` conflict with #11.
-4. Agent 1 news/editorial when ready — registry/ranking; rebase onto integration tip.
+1. **#9 (Agent 2) is on `main`** — #12 restacked onto that tip; D13–D17 preserved (no duplicate Agent 2 commits needed beyond merge).
+2. **#11 (Agent 3)** — merged into #12; ADR renumbered to **D18**.
+3. **#10 (Agent 4) @ a569c06** — merged into #12; ADR renumbered to **D19**; `pipeline.ts` kept both `persistHorizonTrends` and durable-key backfill (no blanket notification wipe).
+4. **#13 (Agent 1)** — already in #12 (Reuters disabled, not URL-swapped). Sibling branches should rebase onto `main` then #12 tip as needed.
 
-Do **not** force-merge if `pipeline.ts` or `schemas.ts` conflict without Agent 5 reconcile.
+Remaining: keep #12 as integration tip; siblings rebase onto `main`/`#12` rather than stacking on closed #9.
 
 ---
 

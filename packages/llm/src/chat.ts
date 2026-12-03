@@ -1,5 +1,7 @@
 import {
   ChatMessageSchema,
+  formatChatHistoryForPrompt,
+  windowChatHistory,
   type ChatMessage,
   type Citation,
   type StoryAnalysis,
@@ -150,10 +152,10 @@ export async function chatAboutStory(
     )
     .join("\n");
 
-  const historyBlock = ctx.history
-    .slice(-6)
-    .map((m) => `${m.role}: ${m.text.slice(0, 400)}`)
-    .join("\n");
+  // Memory limits live in @signal/domain — callers should pre-window; re-window here as a backstop.
+  const historyBlock = formatChatHistoryForPrompt(
+    windowChatHistory(ctx.history).forPrompt,
+  );
 
   const completion = await completeJson({
     system: buildCompactChatSystem(),

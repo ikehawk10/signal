@@ -163,6 +163,7 @@ Format inspired by lightweight ADRs without the ceremony.
 | D16 | 2026-12-02 | **Eval layers separated** — fixture/heuristic CI gate; live Ollama founder-only; agents must not claim MacBook Ollama | Phase 3 Agent 5 |
 | D17 | 2026-12-02 | **AI reasoning depth (Agent 2):** truncation hygiene; story-specific why/implications; semantic quoteSpan⊆snippet + narrative overlap checks; adaptive single-pass depth; founder Ollama budget baselines; compare harness; live Ollama unverified in agents | Phase 3 Agent 2 |
 | D18 | 2026-12-02 | **Horizon ≠ Briefing** — eligibility-gated trends (not recycled headlines); durable `horizon_trends`; attributed forecasts + lifecycle; 3–5 entry UX. See `docs/PHASE_3_HORIZON.md` | Phase 3 Agent 3 |
+| D19 | 2026-12-02 | **Durable personalization** — explicit vs inferred prefs, feedback→inspectable updates, durable narrative IDs, material-change taxonomy, bounded chat tied to narrative/stable keys, in-app notification dedupe, local-by-default privacy. See [adr/P3-04-personalization-narrative-memory.md](adr/P3-04-personalization-narrative-memory.md) + [PRIVACY_PERSONALIZATION.md](PRIVACY_PERSONALIZATION.md) | Phase 3 Agent 4 (renumbered from claimed D13) |
 
 ### D13 — Consumer diagnostics boundary
 
@@ -213,6 +214,14 @@ Format inspired by lightweight ADRs without the ceremony.
 | **Context** | Horizon risked recycling Briefing headlines. |
 | **Decision** | Eligibility-gated trends; durable horizon trends; attributed forecasts + lifecycle; distinct UX. |
 | **Status** | Accepted (Phase 3) |
+
+### D19 — Durable personalization (Phase 3 Agent 4)
+
+| | |
+| --- | --- |
+| **Context** | Preferences and narratives must survive rebuilds without filter bubbles or opaque ranking. |
+| **Decision** | Explicit vs inferred prefs; feedback→inspectable updates; durable narrative IDs; material-change taxonomy; bounded chat memory; in-app notification dedupe; local-by-default privacy (ADR P3-04). |
+| **Status** | Accepted (Phase 3) — integrated as D19 (Agent 4 originally claimed D13) |
 
 ---
 
