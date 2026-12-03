@@ -620,37 +620,56 @@ export function buildHorizonEntry(
           ? "stable"
           : "emerging");
 
+  // Epistemic hygiene (§19): never promote unattributed lines to expert forecasts.
+  const groundedForecasts = (notes?.forecasts ?? []).filter((f) => {
+    if (f.kind === "expert" || f.attribution === "expert") {
+      return Boolean(f.sourceUrl || f.publisher);
+    }
+    return f.kind === "observed_trend" || f.kind === "signal_scenario" || !f.kind;
+  });
+
+  const supportingEvidence = [
+    ...(notes?.facts ?? []),
+    ...analysis.claims
+      .filter((c) => c.label === "fact" && c.citations.length)
+      .map((c) => c.text),
+    ...(analysis.layers?.evidence ?? []),
+  ].slice(0, 6);
+
+  // Prefer empty evidence/futures over fabricated expert authority.
+  const plausibleFutures = [
+    ...(notes?.aiAnalysis ?? []).map((l) => `Signal scenario: ${l}`),
+    ...groundedForecasts
+      .filter((f) => f.kind === "signal_scenario" || f.attribution === "signal_analysis")
+      .map((f) => f.text),
+  ].slice(0, 4);
+
   return {
     trendKey,
     title: themeTitleFromStory(story),
     emergingDevelopment: analysis.whatHappened,
     whyItMattersOverTime: analysis.whyItMatters,
     recentChange: analysis.implications,
-    supportingEvidence: [
-      ...(notes?.facts ?? []),
-      ...analysis.claims
-        .filter((c) => c.label === "fact" && c.citations.length)
-        .map((c) => c.text),
-    ].slice(0, 6),
+    supportingEvidence,
     disagreements: notes?.competingScenarios?.length
       ? notes.competingScenarios
-      : notes?.competingPerspectives ?? [],
-    plausibleFutures: [
-      ...(notes?.aiAnalysis ?? []).map((l) => `Signal scenario: ${l}`),
-      ...(notes?.forecasts ?? [])
-        .filter((f) => f.kind === "signal_scenario" || f.attribution === "signal_analysis")
-        .map((f) => f.text),
-    ].slice(0, 4),
-    watchNext: notes?.monitoringSignals ?? notes?.uncertainty ?? [],
+      : notes?.competingPerspectives ?? analysis.layers?.disagreement ?? [],
+    plausibleFutures,
+    watchNext:
+      notes?.monitoringSignals ??
+      notes?.uncertainty ??
+      analysis.layers?.watch ??
+      [],
     eligibilityKinds: eligibility.kinds,
     personalRelevanceNote:
-      personal >= 0.45
+      analysis.layers?.personalRelevance ??
+      (personal >= 0.45
         ? `Weighted toward your configured interests (${(personal * 100) | 0}/100 ordinal).`
-        : `Surfaced for structural consequence more than narrow preference match.`,
+        : `Surfaced for structural consequence more than narrow preference match.`),
     lifecycle,
     clusterIds: [story.id],
-    facts: notes?.facts ?? [],
-    forecasts: notes?.forecasts ?? [],
+    facts: notes?.facts ?? analysis.layers?.evidence?.slice(0, 4) ?? [],
+    forecasts: groundedForecasts,
     suggestedNarrativeId: suggestNarrativeLink(
       { title: story.title, topics: story.topics },
       opts?.narratives ?? [],

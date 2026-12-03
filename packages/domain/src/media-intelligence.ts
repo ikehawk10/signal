@@ -295,3 +295,44 @@ export function heuristicFraming(
     ),
   };
 }
+
+/**
+ * Phase 4 media intelligence separation (§25 / Agent 4).
+ * Keep orientation, framing, factual disagreement, and evidence quality distinct.
+ * Does not infer journalist intent.
+ */
+export function separateMediaIntelligence(input: {
+  framing: FramingAnalysis;
+  sourceLeans: SourceLeanIndicator[];
+  disagreementLines?: string[];
+  evidenceQualityNotes?: string[];
+  evidenceSufficiency?: "sufficient" | "partial" | "insufficient" | "degraded";
+}): {
+  orientation: SourceLeanIndicator[];
+  framing: FramingAnalysis;
+  factualDisagreement: string[];
+  evidenceQuality: string[];
+  caveats: string[];
+} {
+  const orientation = input.sourceLeans;
+  const factualDisagreement = (input.disagreementLines ?? []).filter(Boolean).slice(0, 6);
+  const evidenceQuality = [
+    ...(input.evidenceQualityNotes ?? []),
+    input.evidenceSufficiency
+      ? `Evidence sufficiency: ${input.evidenceSufficiency}`
+      : null,
+    "Orientation is not a reliability score.",
+    "Framing describes observable wording/emphasis — not inferred intent.",
+  ].filter(Boolean) as string[];
+
+  return {
+    orientation,
+    framing: input.framing,
+    factualDisagreement,
+    evidenceQuality,
+    caveats: [
+      "Political orientation ≠ factual reliability ≠ framing tone.",
+      "Missing context is claimed only with a comparative or packet basis.",
+    ],
+  };
+}

@@ -1,31 +1,44 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import {
+  appendCostStageEntries,
   closeDb,
+  DrizzleCostLedgerStore,
+  DrizzleEvidencePacketStore,
+  DrizzleResearchJobStore,
   fixtureArticles,
   getDb,
+  mergeClusterSignificance,
   schema,
   syncRegistryToSourceFeeds,
   touchDbRefresh,
+  upsertResearchCacheRow,
 } from "@signal/db";
 import {
   PreferencesSchema,
   PipelineMetricsSchema,
   activeNarratives,
   annotateRankingWithPersonalization,
+  assessFollowingFromPacket,
   auditAntiFilterBubble,
   buildHorizonEntry,
   buildNarrativeKnowledge,
   buildPushIntent,
-  classifyNarrativeChange,
+  candidateToPrimaryDocument,
   classifyRelation,
   clusterArticles,
   contentHash,
+  discoverAllPrimary,
+  durableEventKey,
+  durableNarrativeKey,
+  EvidencePacketSchema,
   explainInclusion,
   HORIZON_ENTRY_MAX,
   inferLifecycleFromEvidence,
+  legacyDayScopedEventKey,
   makeNarrativeDurableKey,
   matchStoryToNarrative,
   notificationDedupeKey,
+  primaryConnectorsForTopics,
   projectHorizonNotes,
   revisitForecastRegister,
   selectBriefing,
@@ -34,6 +47,7 @@ import {
   shouldNotifyMaterialUpdate,
   stableTrendKey,
   suggestNarrativeLink,
+  type EvidencePacket,
   type HorizonEntry,
   type Preferences,
   type RankingExplanation,
@@ -41,14 +55,21 @@ import {
 } from "@signal/domain";
 import {
   analyzeStory,
+  createResearchProvider,
   estimateOperatingCosts,
+  FileResearchCacheStore,
   getCostLedger,
   getLlmConfig,
+  getResearchConfig,
   getUsageTotals,
   getValidationFailureCount,
   loadRootEnv,
+  ResearchBudgetTracker,
+  ResearchOrchestrator,
   shortlistClusterIds,
   writeProgress,
+  type CostLedgerStore,
+  type ResearchOrchestrationResult,
 } from "@signal/llm";
 import {
   SOURCE_REGISTRY,
@@ -450,6 +471,26 @@ async function rebuildClusters(
         .where(eq(schema.forecasts.id, f.id));
     }
   }
+  // Preserve research evidence packets + cost history across rebuilds — detach
+  // live cluster FK only (never delete packets or cost_stage_ledger rows).
+  const priorPackets = await db.select().from(schema.evidencePackets);
+  for (const pkt of priorPackets) {
+    if (pkt.clusterId) {
+      await db
+        .update(schema.evidencePackets)
+        .set({ clusterId: null })
+        .where(eq(schema.evidencePackets.id, pkt.id));
+    }
+  }
+  const priorFeedback = await db.select().from(schema.preferenceFeedback);
+  for (const fb of priorFeedback) {
+    if (fb.clusterId) {
+      await db
+        .update(schema.preferenceFeedback)
+        .set({ clusterId: null })
+        .where(eq(schema.preferenceFeedback.id, fb.id));
+    }
+  }
   await db.delete(schema.storyClusters);
 
   const keyed = new Map<string, typeof articles>();
@@ -474,7 +515,13 @@ async function rebuildClusters(
         url: rep.url,
         publisher: rep.publisher,
         publishedAt: rep.publishedAt?.toISOString() ?? null,
+        topics: (rep.topics as string[]) ?? [],
+        snippet: rep.snippet,
       };
+      const entities: string[] = [];
+      const narrative = durableNarrativeKey(rep.title, entities, repArticle);
+      const event = durableEventKey(rep.title, entities, repArticle);
+      const legacy = legacyDayScopedEventKey(rep.title, entities, repArticle);
       return {
         representativeId: rep.id,
         articleIds: group.map((g) => g.id),
@@ -498,10 +545,12 @@ async function rebuildClusters(
           ]),
         ),
         canonicalTitle: rep.title,
-        stableKey: contentHash([
-          (rep.rawPayloadJson as { clusterKey?: string }).clusterKey ?? rep.title,
-        ]),
-        entities: [] as string[],
+        // Following continuity uses narrative identity (not day-scoped event).
+        stableKey: narrative,
+        durableNarrativeKey: narrative,
+        durableEventKey: event,
+        legacyDayScopedKey: legacy,
+        entities,
       };
     }),
     ...clusterArticles(
@@ -529,9 +578,19 @@ async function rebuildClusters(
     const payloadDiscovery = members
       .map((m) => (m.rawPayloadJson as { discoveryScore?: number }).discoveryScore)
       .find((x) => typeof x === "number");
-    const stableKey =
+    const entities = ("entities" in c ? c.entities : []) ?? [];
+    const narrativeKey =
+      ("durableNarrativeKey" in c && c.durableNarrativeKey) ||
       ("stableKey" in c && c.stableKey) ||
-      contentHash([c.canonicalTitle, ...c.articleIds.slice().sort()]);
+      durableNarrativeKey(c.canonicalTitle, entities);
+    const eventKey =
+      ("durableEventKey" in c && c.durableEventKey) ||
+      durableEventKey(c.canonicalTitle, entities);
+    const legacyKey =
+      ("legacyDayScopedKey" in c && c.legacyDayScopedKey) ||
+      legacyDayScopedEventKey(c.canonicalTitle, entities);
+    // Persist narrative identity on stable_key for Following / chat remapping.
+    const stableKey = narrativeKey;
 
     const [row] = await db
       .insert(schema.storyClusters)
@@ -543,7 +602,12 @@ async function rebuildClusters(
         ]),
         stableKey,
         primaryTopics: topics,
-        entitiesJson: ("entities" in c ? c.entities : []) ?? [],
+        entitiesJson: entities,
+        significanceJson: {
+          durableNarrativeKey: narrativeKey,
+          durableEventKey: eventKey,
+          legacyDayScopedKey: legacyKey,
+        },
         globalImportance:
           payloadImportance ?? estimateImportance(c.canonicalTitle, topics),
         discoveryScore:
@@ -563,12 +627,17 @@ async function rebuildClusters(
       });
     }
 
-    // Reattach preserved chats whose stable_story_key matches this cluster.
-    if (stableKey) {
+    // Dual-read: rematch chats on narrative key or legacy day-scoped key (Agent 3→5).
+    if (stableKey || legacyKey) {
       await db
         .update(schema.storyChats)
         .set({ clusterId: row!.id, updatedAt: new Date() })
-        .where(eq(schema.storyChats.stableStoryKey, stableKey));
+        .where(
+          or(
+            eq(schema.storyChats.stableStoryKey, stableKey),
+            eq(schema.storyChats.stableStoryKey, legacyKey),
+          )!,
+        );
     }
   }
   return { clusterIds, articleCount: articles.length };
@@ -580,14 +649,174 @@ type EditionTargets = {
   discovery: Array<{ id: string; relevance?: number }>;
 };
 
+type Phase4ResearchMetrics = {
+  researchEnabled: boolean;
+  researchQueriesExecuted: number;
+  documentsRetrieved: number;
+  evidencePacketsBuilt: number;
+  verificationFailures: number;
+  primarySourceCoverageCount: number;
+  independentSourcesPerEventAvg?: number;
+  costByStage: Array<{
+    stage: string;
+    spentUsd: number;
+    limitUsd?: number;
+    remainingUsd?: number;
+    calls?: number;
+  }>;
+  stageLatencyMs?: Record<string, number>;
+  cacheHitRates?: { llm?: number; research?: number; embeddings?: number };
+};
+
+function envFlag(name: string): boolean {
+  const v = (process.env[name] ?? "").trim().toLowerCase();
+  return v === "1" || v === "true" || v === "yes" || v === "on";
+}
+
+/** Configured research cache freshness window (ms). Default 6h. */
+function researchFreshnessWindowMs(): number {
+  const raw = Number(process.env.SIGNAL_RESEARCH_FRESHNESS_MS ?? "");
+  if (Number.isFinite(raw) && raw > 0) return raw;
+  return 6 * 60 * 60 * 1000;
+}
+
+function clusterIdentity(cluster: {
+  significanceJson: unknown;
+  stableKey: string | null;
+}): {
+  durableNarrativeKey?: string;
+  durableEventKey?: string;
+  legacyDayScopedKey?: string;
+} {
+  const sig =
+    cluster.significanceJson &&
+    typeof cluster.significanceJson === "object" &&
+    !Array.isArray(cluster.significanceJson)
+      ? (cluster.significanceJson as Record<string, unknown>)
+      : {};
+  return {
+    durableNarrativeKey:
+      typeof sig.durableNarrativeKey === "string"
+        ? sig.durableNarrativeKey
+        : undefined,
+    durableEventKey:
+      typeof sig.durableEventKey === "string"
+        ? sig.durableEventKey
+        : cluster.stableKey || undefined,
+    legacyDayScopedKey:
+      typeof sig.legacyDayScopedKey === "string"
+        ? sig.legacyDayScopedKey
+        : undefined,
+  };
+}
+
+/**
+ * Enrich an evidence packet with permission-gated primary connector docs.
+ * Live failures are reported explicitly — never silently replaced with fixtures.
+ */
+async function attachPrimarySourceEvidence(
+  packet: EvidencePacket | null,
+  topics: string[],
+  warningsOut: string[],
+): Promise<EvidencePacket | null> {
+  const ids = primaryConnectorsForTopics(topics);
+  if (!ids.length) return packet;
+
+  const live = envFlag("SIGNAL_PRIMARY_LIVE");
+  const mode = live ? "live" : "fixture";
+  const discovered = await discoverAllPrimary({
+    mode,
+    ids,
+    limitPerConnector: 2,
+  });
+  warningsOut.push(...discovered.warnings);
+  for (const failed of discovered.failedConnectors) {
+    warningsOut.push(
+      `Primary connector ${failed} failed in live mode without fixture substitute.`,
+    );
+  }
+
+  const primaryDocs = discovered.candidates.map((c) =>
+    candidateToPrimaryDocument(c),
+  );
+  if (!primaryDocs.length) return packet;
+
+  if (!packet) {
+    return EvidencePacketSchema.parse({
+      packetId: `pkt_primary_${contentHash(ids).slice(0, 12)}`,
+      eventId: "primary_enrichment",
+      createdAt: new Date().toISOString(),
+      researchObjectives: [
+        "Attach permission-gated primary institutional sources",
+      ],
+      documents: primaryDocs,
+      supportingEvidence: primaryDocs
+        .map((d) => d.title)
+        .filter(Boolean)
+        .slice(0, 4),
+      unresolvedQuestions: [
+        "Primary connector docs evidence institutional publication — not independent verification of every claim.",
+      ],
+      sufficiency: "partial",
+      coverageLabel: mode === "fixture" ? "fixture" : "partial_research",
+      workflowVersion: "phase4-primary",
+      primarySourceCoverage: true,
+      independentSourceCount: 0,
+    });
+  }
+
+  const seen = new Set(packet.documents.map((d) => d.url));
+  const mergedDocs = [
+    ...packet.documents,
+    ...primaryDocs.filter((d) => d.url && !seen.has(d.url)),
+  ];
+  return {
+    ...packet,
+    documents: mergedDocs,
+    primarySourceCoverage: true,
+    unresolvedQuestions: [
+      ...packet.unresolvedQuestions,
+      "Primary sources document what institutions published — not open-world proof of every claim.",
+    ].slice(0, 12),
+  };
+}
+
+/**
+ * Research stage enablement:
+ * - Explicit SIGNAL_RESEARCH_ENABLED=true → on
+ * - Explicit false/0/off → off
+ * - Default: on for fixture/demo runs (fixture provider only — never paid)
+ */
+function shouldRunResearchStage(fixtureOnly: boolean): boolean {
+  const raw = (process.env.SIGNAL_RESEARCH_ENABLED ?? "").trim().toLowerCase();
+  if (raw === "0" || raw === "false" || raw === "off" || raw === "no") {
+    return false;
+  }
+  if (raw === "1" || raw === "true" || raw === "yes" || raw === "on") {
+    return true;
+  }
+  return fixtureOnly;
+}
+
 async function analyzeClusters(
   db: Awaited<ReturnType<typeof getDb>>,
   clusterIds: string[],
   depth: "short" | "standard",
   userId: string,
   prefs: Preferences,
+  opts: { fixtureOnly: boolean } = { fixtureOnly: true },
 ) {
   const cfg = getLlmConfig();
+  const researchOn = shouldRunResearchStage(opts.fixtureOnly);
+  const researchCfg = getResearchConfig();
+  const paidResearchAllowed =
+    researchCfg.searchEnabled &&
+    researchCfg.allowPaidSearchNetwork &&
+    (researchCfg.providerId === "tavily" || researchCfg.providerId === "exa");
+  // Never open paid search from the worker unless founder opt-in flags are set.
+  const researchProviderId = paidResearchAllowed
+    ? researchCfg.providerId
+    : "fixture";
   const allClusters = await db.select().from(schema.storyClusters);
   const inScope = allClusters.filter((c) => clusterIds.includes(c.id));
   // Align shortlist with the same selection used when building the edition,
@@ -654,8 +883,57 @@ async function analyzeClusters(
     ]),
   ];
   console.log(
-    `Analyzing ${toAnalyze.length}/${clusterIds.length} shortlisted clusters (provider=${cfg.provider}).`,
+    `Analyzing ${toAnalyze.length}/${clusterIds.length} shortlisted clusters (provider=${cfg.provider}; research=${researchOn ? researchProviderId : "off"}).`,
   );
+
+  // Shared Drizzle cost ledger — budget math uses full historical spend across
+  // restarts/workers; never infer remaining budget from the current job alone.
+  const drizzleCostLedger = new DrizzleCostLedgerStore(db);
+  const sharedBudgetTracker = new ResearchBudgetTracker(
+    researchCfg.envelope,
+    drizzleCostLedger as unknown as CostLedgerStore,
+  );
+  const clusterIdByEventId = new Map<string, string>();
+  const packetStore = new DrizzleEvidencePacketStore(db, clusterIdByEventId);
+  const jobStore = new DrizzleResearchJobStore(db);
+  const researchCache = new FileResearchCacheStore();
+  const researchProvider = createResearchProvider({
+    config: researchCfg,
+    providerId: researchProviderId,
+  });
+  const freshnessWindowMs = researchFreshnessWindowMs();
+  const orchestrator = researchOn
+    ? new ResearchOrchestrator({
+        provider: researchProvider,
+        config: {
+          ...researchCfg,
+          providerId: researchProviderId,
+          // Fixture path never enables paid search envelope.
+          searchEnabled: paidResearchAllowed,
+          allowPaidSearchNetwork: paidResearchAllowed,
+        },
+        cache: researchCache,
+        packetStore,
+        jobStore,
+        budgetTracker: sharedBudgetTracker,
+        freshnessWindowMs,
+      })
+    : null;
+
+  const researchMetrics: Phase4ResearchMetrics = {
+    researchEnabled: researchOn,
+    researchQueriesExecuted: 0,
+    documentsRetrieved: 0,
+    evidencePacketsBuilt: 0,
+    verificationFailures: 0,
+    primarySourceCoverageCount: 0,
+    costByStage: [],
+  };
+  const independentCounts: number[] = [];
+  const researchLatencySamples: number[] = [];
+  let researchCacheHits = 0;
+  let researchCacheMisses = 0;
+  const researchWarnings: string[] = [];
 
   const modelInfos = new Set<string>();
   let idx = 0;
@@ -669,8 +947,8 @@ async function analyzeClusters(
     )[0]!;
     writeProgress({
       status: "running",
-      phase: "analyze",
-      message: `Analyzing ${idx}/${toAnalyze.length}: ${cluster.canonicalTitle.slice(0, 80)}`,
+      phase: researchOn ? "research" : "analyze",
+      message: `${researchOn ? "Research+analyze" : "Analyzing"} ${idx}/${toAnalyze.length}: ${cluster.canonicalTitle.slice(0, 80)}`,
       current: idx,
       total: toAnalyze.length,
       provider: cfg.provider,
@@ -688,6 +966,77 @@ async function analyzeClusters(
           .from(schema.rawArticles)
           .where(inArray(schema.rawArticles.id, articleIds))
       : [];
+
+    let evidencePacket: EvidencePacket | null = null;
+    const identity = clusterIdentity(cluster);
+    const durableResearchEventId =
+      identity.durableEventKey || cluster.stableKey || clusterId;
+    clusterIdByEventId.set(durableResearchEventId, clusterId);
+
+    if (orchestrator) {
+      try {
+        const fingerprints = articles
+          .map((a) => a.contentHash)
+          .filter((h): h is string => Boolean(h));
+        const researchStarted = Date.now();
+        const researchResult: ResearchOrchestrationResult =
+          await orchestrator.researchEvent({
+            // Durable event identity — not ephemeral cluster UUID — for cache/continuity.
+            eventId: durableResearchEventId,
+            title: cluster.canonicalTitle,
+            summary: articles.map((a) => a.snippet).join(" ").slice(0, 800),
+            topics: (cluster.primaryTopics as string[]) ?? [],
+            entities: ((cluster.entitiesJson as string[]) ?? []).slice(0, 12),
+            durableEventKey: durableResearchEventId,
+            contentFingerprints: fingerprints,
+          });
+        evidencePacket = researchResult.packet;
+        researchMetrics.researchQueriesExecuted +=
+          researchResult.diagnostics.researchQueriesExecuted;
+        researchMetrics.documentsRetrieved +=
+          researchResult.diagnostics.documentsRetrieved;
+        researchMetrics.evidencePacketsBuilt += 1;
+        independentCounts.push(researchResult.packet.independentSourceCount);
+        if (researchResult.packet.cacheHit) researchCacheHits += 1;
+        else researchCacheMisses += 1;
+        const latency =
+          researchResult.diagnostics.stageLatencyMs?.research ??
+          Date.now() - researchStarted;
+        researchLatencySamples.push(latency);
+        researchWarnings.push(...researchResult.warnings);
+
+        // Mirror file cache entry into DB (soft; preserves history).
+        await upsertResearchCacheRow(db, {
+          cacheKey: contentHash([
+            durableResearchEventId,
+            researchResult.packet.workflowVersion,
+            researchProvider.id,
+          ]),
+          eventId: durableResearchEventId,
+          workflowVersion: researchResult.packet.workflowVersion,
+          providerConfigHash: researchProvider.id,
+          packet: researchResult.packet,
+          contentFingerprints: fingerprints,
+        });
+      } catch (err) {
+        researchWarnings.push(
+          `Research degraded for cluster ${clusterId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        // Failed research must not destroy the edition — continue discovery-only.
+        evidencePacket = null;
+      }
+    }
+
+    // Primary-source connectors (permission-gated). Fixture mode in CI; live
+    // only when SIGNAL_PRIMARY_LIVE is set — never silent fixture substitute.
+    evidencePacket = await attachPrimarySourceEvidence(
+      evidencePacket,
+      (cluster.primaryTopics as string[]) ?? [],
+      researchWarnings,
+    );
+    if (evidencePacket?.primarySourceCoverage) {
+      researchMetrics.primarySourceCoverageCount += 1;
+    }
 
     const inferenceSources = articles
       .filter(
@@ -739,8 +1088,16 @@ async function analyzeClusters(
         horizon: horizonTargetIds.has(clusterId),
         discovery: (cluster.discoveryScore ?? 0) > 0.75,
       },
+      evidencePacket,
     });
     modelInfos.add(result.modelInfo);
+    if (
+      result.analysis.evidenceIntegrity &&
+      result.analysis.evidenceIntegrity.unsupportedClaimCount > 0
+    ) {
+      researchMetrics.verificationFailures +=
+        result.analysis.evidenceIntegrity.unsupportedClaimCount;
+    }
     const projectedNotes = result.analysis.horizonNotes
       ? projectHorizonNotes(result.analysis)
       : undefined;
@@ -809,10 +1166,62 @@ async function analyzeClusters(
 
   await revisitOpenForecasts(db, userId);
 
+  // Cost ledger rows are already reserved/settled atomically via
+  // DrizzleCostLedgerStore during research. Mirror a stage snapshot for metrics.
+  try {
+    const ledgerEntries = await sharedBudgetTracker.getEntries();
+    if (ledgerEntries.length) {
+      await appendCostStageEntries(db, ledgerEntries);
+    }
+  } catch (err) {
+    researchWarnings.push(
+      `Cost ledger snapshot failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  if (independentCounts.length) {
+    researchMetrics.independentSourcesPerEventAvg =
+      independentCounts.reduce((a, b) => a + b, 0) / independentCounts.length;
+  }
+  const researchCalls = researchCacheHits + researchCacheMisses;
+  if (researchCalls > 0) {
+    researchMetrics.cacheHitRates = {
+      research: researchCacheHits / researchCalls,
+    };
+  }
+  if (researchLatencySamples.length) {
+    researchMetrics.stageLatencyMs = {
+      research: Math.round(
+        researchLatencySamples.reduce((a, b) => a + b, 0) /
+          researchLatencySamples.length,
+      ),
+    };
+  }
+  const ledgerSnapshot = await sharedBudgetTracker.getEntries().catch(() => []);
+  const searchSpent = ledgerSnapshot
+    .filter((e) => e.stage === "search")
+    .reduce((s, e) => s + (e.actualUsd ?? e.estimatedUsd), 0);
+  researchMetrics.costByStage = [
+    {
+      stage: "search",
+      spentUsd: searchSpent,
+      limitUsd: paidResearchAllowed ? researchCfg.searchLimitUsd : 0,
+      calls: ledgerSnapshot.filter((e) => e.stage === "search").length,
+    },
+    {
+      stage: "inference",
+      spentUsd: 0,
+      limitUsd: 10,
+      calls: 0,
+    },
+  ];
+
   return {
     modelInfos: [...modelInfos],
     analyzedCount: toAnalyze.length,
     editionTargets,
+    researchMetrics,
+    researchWarnings,
   };
 }
 
@@ -1162,9 +1571,21 @@ async function buildEdition(
         rankingJson: ranking,
         analysisJson: { ...analysis, ranking },
       });
+      const existingCluster = (
+        await db
+          .select({ significanceJson: schema.storyClusters.significanceJson })
+          .from(schema.storyClusters)
+          .where(eq(schema.storyClusters.id, item.id))
+          .limit(1)
+      )[0];
       await db
         .update(schema.storyClusters)
-        .set({ significanceJson: ranking })
+        .set({
+          significanceJson: mergeClusterSignificance(
+            existingCluster?.significanceJson,
+            ranking as unknown as Record<string, unknown>,
+          ),
+        })
         .where(eq(schema.storyClusters.id, item.id));
     }
   };
@@ -1314,7 +1735,23 @@ async function buildEdition(
           isAiSpeculation: p.isAiSpeculation,
         })),
       );
-      const decision = classifyNarrativeChange(
+      // Prefer durable event identity when loading researched evidence for Following.
+      const followIdentity = clusterIdentity(match);
+      const followEventId =
+        followIdentity.durableEventKey || match.stableKey || match.id;
+      const packetRows = await db
+        .select()
+        .from(schema.evidencePackets)
+        .where(eq(schema.evidencePackets.eventId, followEventId))
+        .orderBy(desc(schema.evidencePackets.createdAt))
+        .limit(1);
+      const followPacket = packetRows[0]?.packetJson
+        ? (() => {
+            const parsed = EvidencePacketSchema.safeParse(packetRows[0]!.packetJson);
+            return parsed.success ? parsed.data : null;
+          })()
+        : null;
+      const followAssessment = assessFollowingFromPacket(
         knowledge,
         {
           clusterId: match.id,
@@ -1328,10 +1765,12 @@ async function buildEdition(
           stableKey: match.stableKey,
           publisherCount: sourceCount,
         },
+        followPacket,
         {
           quietRepetitive: prefs.notifications.quietRepetitiveCoverage !== false,
         },
       );
+      const decision = followAssessment.decision;
       if (decision.skipPersist) continue;
 
       await db.insert(schema.narrativeEvents).values({
@@ -1342,7 +1781,15 @@ async function buildEdition(
         summary: decision.summary,
         whyItMatters: decision.whyItMatters,
         dedupeKey: decision.dedupeKey,
-        evidenceJson: decision.novelSignals.slice(0, 8),
+        evidenceJson: [
+          ...decision.novelSignals.slice(0, 6),
+          followAssessment.rationale,
+          ...(followAssessment.packetBacked
+            ? []
+            : [
+                "Following decision lacked a usable researched evidence packet — lexical/heuristic only; not independent source proof.",
+              ]),
+        ].slice(0, 10),
         isAiSpeculation: false,
       });
 
@@ -1560,13 +2007,16 @@ async function main() {
     });
     console.log(`Built ${clusterIds.length} clusters from ${articleCount} articles.`);
 
-    const { modelInfos, analyzedCount, editionTargets } = await analyzeClusters(
-      db,
-      clusterIds,
-      prefs.depth,
-      user.id,
-      prefs,
-    );
+    const {
+      modelInfos,
+      analyzedCount,
+      editionTargets,
+      researchMetrics,
+      researchWarnings,
+    } = await analyzeClusters(db, clusterIds, prefs.depth, user.id, prefs, {
+      fixtureOnly: fixtureOnly || !allowLive,
+    });
+    warnings.push(...researchWarnings);
     const modelInfo = modelInfos.join(",") || "heuristic-v2-single-pass";
 
     const ledger = getCostLedger();
@@ -1643,8 +2093,13 @@ async function main() {
       sourceHealth: health,
       llm: llmMetrics,
       phase4: {
-        researchEnabled: false,
+        ...researchMetrics,
         ...discoveryPhase4,
+        // Preserve research stageLatencyMs while merging discovery latency.
+        stageLatencyMs: {
+          ...(researchMetrics.stageLatencyMs ?? {}),
+          ...(discoveryPhase4.stageLatencyMs ?? {}),
+        },
         editionCompletion: "ok",
       },
       warnings,

@@ -107,6 +107,17 @@ Keep answers voice-ready: short spoken paragraphs, no markdown tables.
 Return JSON: {"text":"...","citationUrls":["..."]}`;
 }
 
+/** Phase 4 packet-aware chat — guidance injected from planChatEvidenceAnswer. */
+export function buildPacketAwareChatSystem(extraGuidance: string): string {
+  return `${buildCompactChatSystem()}
+Phase-4 rules:
+- Prefer the evidence packet when sufficiency is partial/sufficient.
+- Primary documents establish what authors published — not automatic truth.
+- Never invent experts, forecasts, statistics, or historical context.
+- When AnswerMode is insufficient, say more evidence is required.
+- ${extraGuidance}`;
+}
+
 export function buildAnalysisRepairUser(input: {
   previousJson: string;
   zodError: string;

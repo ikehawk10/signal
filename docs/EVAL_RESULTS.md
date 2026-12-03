@@ -1,12 +1,6 @@
-# Evaluation results — Phase 3 (+ Phase 4 harness stubs)
+# Evaluation results — Phase 3
 
-Generated: 2026-12-03T17:31:28.316Z
-
-Phase 4 regression fixture structural checks run via `packages/evals/src/phase4-regression.test.ts` (unit), not this CLI gate yet. Live retrieval / commercial validation: **Blocked** for agents.
-
-### Agent 3 clustering (unit)
-
-- `clustering-engine.test.ts` + `clustering-corpus.compare.test.ts` — greedy try-all merge, narrative/event identity, independence, roundups, shortlist non-padding, fixture corpus A/B (not live).
+Generated: 2026-12-03T17:43:33.157Z
 
 ## Overall (fixture / heuristic — deterministic)
 

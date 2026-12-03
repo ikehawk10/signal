@@ -1,9 +1,12 @@
 import {
   ChatMessageSchema,
   formatChatHistoryForPrompt,
+  planChatEvidenceAnswer,
   windowChatHistory,
   type ChatMessage,
+  type ChatResearchAuthorization,
   type Citation,
+  type EvidencePacket,
   type StoryAnalysis,
   filterGroundedCitations,
   sanitizeUntrustedText,
@@ -14,7 +17,7 @@ import {
   CHAT_REPLY_OPENAI_FORMAT,
 } from "./analysis-json-schema.js";
 import { CHAT_PROMPT_VERSION, getLlmConfig } from "./config.js";
-import { buildCompactChatSystem } from "./prompts.js";
+import { buildCompactChatSystem, buildPacketAwareChatSystem } from "./prompts.js";
 import { commitValidatedCache, completeJson } from "./provider.js";
 
 export interface StoryChatContext {
@@ -28,6 +31,11 @@ export interface StoryChatContext {
     publisher: string;
   }>;
   history: ChatMessage[];
+  /** Phase 4 persistent evidence packet when available. */
+  evidencePacket?: EvidencePacket | null;
+  /** Bounded research authorization for chat stage. */
+  researchAuth?: ChatResearchAuthorization;
+  narrativeContinuity?: string;
 }
 
 function id(): string {
@@ -61,6 +69,14 @@ function groundedFallback(
         allowedUrls,
       )
     : [];
+  const plan = planChatEvidenceAnswer({
+    analysis: ctx.analysis,
+    packet: ctx.evidencePacket,
+    userText: cleanUser,
+    history: ctx.history,
+    narrativeContinuity: ctx.narrativeContinuity,
+    auth: ctx.researchAuth,
+  });
   const q = cleanUser.toLowerCase();
   const facts = ctx.analysis.claims.filter(
     (c) => c.label === "fact" || c.label === "claim",
@@ -73,15 +89,33 @@ function groundedFallback(
   const uncertain = (ctx.analysis.warnings ?? []).filter((w) =>
     /INSUFFICIENT_EVIDENCE|UNCERTAIN|NARRATIVE_GROUNDING/i.test(w),
   );
+  const packetSupport = ctx.evidencePacket?.supportingEvidence?.slice(0, 3) ?? [];
+  const packetConflict = ctx.evidencePacket?.conflictingEvidence?.slice(0, 2) ?? [];
   let text: string;
-  if (/verif|fact|interpret|claim|ground|support|evidence|uncertain|monitor/.test(q)) {
+  if (plan.mode === "insufficient") {
     text = [
-      `Known vs interpretation for “${ctx.clusterTitle}” (from stored analysis only):`,
+      `More evidence is required to answer fully for “${ctx.clusterTitle}”.`,
+      plan.refusalReason ??
+        "No usable evidence packet and bounded research is not authorized for this turn.",
+      `What we can say from stored analysis: ${ctx.analysis.whatHappened}`,
+      note ?? "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  } else if (/verif|fact|interpret|claim|ground|support|evidence|uncertain|monitor|critics|strongest/.test(q)) {
+    text = [
+      `Known vs interpretation for “${ctx.clusterTitle}” (mode=${plan.mode}):`,
       "",
       "Closer to verified / sourced claims:",
       ...(facts.length
         ? facts.map((c) => `• [${c.label}] ${c.text}`)
         : ["• No fact-labeled claims stored."]),
+      ...(packetSupport.length
+        ? ["", "Evidence packet support:", ...packetSupport.map((l) => `• ${l}`)]
+        : []),
+      ...(packetConflict.length
+        ? ["", "Conflicting evidence:", ...packetConflict.map((l) => `• ${l}`)]
+        : []),
       "",
       "Interpretation / forecast:",
       ...(interpretations.length
@@ -96,11 +130,12 @@ function groundedFallback(
       .join("\n");
   } else {
     text = [
-      `Based only on stored analysis for “${ctx.clusterTitle}”:`,
+      `Based on stored analysis${plan.mode === "packet" ? " + evidence packet" : ""} for “${ctx.clusterTitle}”:`,
       ctx.analysis.whatHappened,
       "",
       `Why it matters: ${ctx.analysis.whyItMatters}`,
       `Implications: ${ctx.analysis.implications}`,
+      ...(packetSupport.length ? [`Packet evidence: ${packetSupport[0]}`] : []),
       ...(uncertain.length ? [`Open uncertainty: ${uncertain[0]}`] : []),
       note ?? "",
     ]
@@ -139,6 +174,15 @@ export async function chatAboutStory(
     );
   }
 
+  const plan = planChatEvidenceAnswer({
+    analysis: ctx.analysis,
+    packet: ctx.evidencePacket,
+    userText: cleanUser,
+    history: ctx.history,
+    narrativeContinuity: ctx.narrativeContinuity,
+    auth: ctx.researchAuth,
+  });
+
   const sourceBlock = ctx.sources
     .slice(0, 4)
     .map((s, i) =>
@@ -160,9 +204,18 @@ export async function chatAboutStory(
     windowChatHistory(ctx.history).forPrompt,
   );
 
+  const packetUrls = (ctx.evidencePacket?.documents ?? [])
+    .map((d) => d.url)
+    .filter((u) => /^https?:\/\//i.test(u));
+  const allowlist = [...new Set([...allowedUrls, ...packetUrls])];
+
   const completion = await completeJson({
-    system: buildCompactChatSystem(),
+    system: buildPacketAwareChatSystem(plan.systemGuidance),
     user: `Title: ${ctx.clusterTitle.slice(0, 160)}
+AnswerMode: ${plan.mode}
+Layers: ${plan.layersBlock}
+EvidencePacket: ${plan.evidenceBlock}
+Provenance: ${plan.provenanceNotes.join(" | ") || "n/a"}
 Analysis: ${JSON.stringify({
       whatHappened: ctx.analysis.whatHappened.slice(0, 400),
       whyItMatters: ctx.analysis.whyItMatters.slice(0, 300),
@@ -226,17 +279,26 @@ Answer in plain spoken prose. Label interpretation when you leave sourced facts.
     if (typeof parsed.text !== "string" || !parsed.text.trim()) {
       throw new Error("chat text missing");
     }
-    const urls = (parsed.citationUrls ?? []).filter((u) => allowedUrls.includes(u));
+    const urls = (parsed.citationUrls ?? []).filter((u) => allowlist.includes(u));
+    const fromSources = ctx.sources
+      .filter((s) => urls.includes(s.url))
+      .map((s) => ({
+        articleId: s.articleId,
+        url: s.url,
+        publisher: s.publisher,
+        title: s.title,
+      }));
+    const fromPacket = (ctx.evidencePacket?.documents ?? [])
+      .filter((d) => urls.includes(d.url))
+      .map((d) => ({
+        articleId: d.id,
+        url: d.url,
+        publisher: d.publisher,
+        title: d.title,
+      }));
     const citations = filterGroundedCitations(
-      ctx.sources
-        .filter((s) => urls.includes(s.url))
-        .map((s) => ({
-          articleId: s.articleId,
-          url: s.url,
-          publisher: s.publisher,
-          title: s.title,
-        })),
-      allowedUrls,
+      [...fromSources, ...fromPacket],
+      allowlist,
     );
     if (
       !completion.cacheHit &&

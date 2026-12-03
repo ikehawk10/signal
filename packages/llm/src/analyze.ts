@@ -2,11 +2,15 @@ import {
   ANALYSIS_STAGE_ORDER,
   StoryAnalysisSchema,
   type AnalysisStageResult,
+  type EvidencePacket,
   type StoryAnalysis,
   buildEvidenceIntegrity,
+  enrichAnalysisFromPacket,
+  filterFabricatedHorizonForecasts,
   filterGroundedCitations,
   heuristicFraming,
   lookupSourceLean,
+  projectStoryLayers,
   sanitizeUntrustedText,
   validateClaimCitations,
 } from "@signal/domain";
@@ -58,6 +62,8 @@ export interface AnalyzeInput {
     horizon?: boolean;
     discovery?: boolean;
   };
+  /** Phase 4 evidence packet when research populated one — never invent if absent. */
+  evidencePacket?: EvidencePacket | null;
 }
 
 export interface AnalyzeResult {
@@ -268,16 +274,35 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
     discoveryAngle: input.experienceHints?.discovery
       ? discoveryAngleFor(primary.title, primary.snippet, input.topics)
       : undefined,
+    layers: undefined,
     analysisMode: "heuristic",
     warnings: heuristicWarnings,
   });
+
+  const enriched = enrichAnalysisFromPacket(
+    filterFabricatedHorizonForecasts(analysis),
+    input.evidencePacket ?? null,
+    { runVerification: Boolean(input.evidencePacket) },
+  );
+  const finalAnalysis = {
+    ...enriched.analysis,
+    layers:
+      enriched.analysis.layers ??
+      projectStoryLayers(enriched.analysis, {
+        packet: input.evidencePacket ?? null,
+      }),
+  };
 
   stages[stages.length - 1] = {
     ...stages[stages.length - 1]!,
     latencyMs: Date.now() - started,
   };
 
-  return { analysis, modelInfo: "heuristic-v2-single-pass", stages };
+  return {
+    analysis: StoryAnalysisSchema.parse(finalAnalysis),
+    modelInfo: "heuristic-v2-single-pass",
+    stages,
+  };
 }
 
 function failedAiResult(input: AnalyzeInput, error: string, modelInfo: string): AnalyzeResult {
@@ -545,8 +570,24 @@ function finalizeLlmAnalysis(
   ];
   // Force unknown lean unless documented helper agrees — small models invent lean.
   analysis.sourceLeans = input.sources.map((s) => lookupSourceLean(s.publisher));
+
+  const enriched = enrichAnalysisFromPacket(
+    filterFabricatedHorizonForecasts(analysis),
+    input.evidencePacket ?? null,
+    { runVerification: Boolean(input.evidencePacket) },
+  );
+  const finalAnalysis = StoryAnalysisSchema.parse({
+    ...enriched.analysis,
+    layers:
+      enriched.analysis.layers ??
+      projectStoryLayers(enriched.analysis, {
+        packet: input.evidencePacket ?? null,
+      }),
+    stages,
+  });
+
   return {
-    analysis,
+    analysis: finalAnalysis,
     modelInfo: `${meta.provider}:${meta.model}`,
     stages,
   };

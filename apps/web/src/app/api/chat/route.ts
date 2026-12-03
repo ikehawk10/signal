@@ -2,17 +2,56 @@ import { NextResponse } from "next/server";
 import { getDb, schema } from "@signal/db";
 import {
   CHAT_MEMORY_MAX_PERSISTED,
+  EvidencePacketSchema,
   windowChatHistory,
   type ChatMessage,
+  type EvidencePacket,
 } from "@signal/domain";
 import { chatAboutStory } from "@signal/llm";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import {
   getChatMessages,
   getOrCreateStoryChat,
   getOwner,
   getStory,
 } from "@/lib/data";
+
+async function loadEvidencePacketForCluster(
+  clusterId: string,
+  durableEventKey?: string | null,
+): Promise<EvidencePacket | null> {
+  try {
+    const db = await getDb();
+    const byCluster = await db
+      .select()
+      .from(schema.evidencePackets)
+      .where(eq(schema.evidencePackets.clusterId, clusterId))
+      .orderBy(desc(schema.evidencePackets.createdAt))
+      .limit(1);
+    if (byCluster[0]?.packetJson) {
+      const parsed = EvidencePacketSchema.safeParse(byCluster[0].packetJson);
+      if (parsed.success) return parsed.data;
+    }
+    // Research cache keys on durable event identity (not ephemeral cluster UUID).
+    const eventKeys = [durableEventKey, clusterId].filter(
+      (k): k is string => Boolean(k),
+    );
+    for (const eventId of eventKeys) {
+      const byEvent = await db
+        .select()
+        .from(schema.evidencePackets)
+        .where(eq(schema.evidencePackets.eventId, eventId))
+        .orderBy(desc(schema.evidencePackets.createdAt))
+        .limit(1);
+      if (!byEvent[0]?.packetJson) continue;
+      const parsed = EvidencePacketSchema.safeParse(byEvent[0].packetJson);
+      if (parsed.success) return parsed.data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export const dynamic = "force-dynamic";
 
@@ -98,6 +137,13 @@ export async function POST(req: Request) {
   // Bound prompt context — persistence prune runs after the turn.
   const windowed = windowChatHistory([...history, userMsg]);
 
+  const sig = (story.cluster.significanceJson ?? {}) as {
+    durableEventKey?: string;
+  };
+  const evidencePacket = await loadEvidencePacketForCluster(
+    body.clusterId,
+    sig.durableEventKey || story.cluster.stableKey,
+  );
   const assistant = await chatAboutStory(
     {
       clusterTitle: story.cluster.canonicalTitle,
@@ -110,6 +156,13 @@ export async function POST(req: Request) {
         publisher: a.publisher,
       })),
       history: windowed.forPrompt,
+      evidencePacket,
+      narrativeContinuity: story.analysis.narrativeContinuity,
+      // Paid chat research stays off unless founder raises chatLimitUsd.
+      researchAuth: {
+        allowBoundedResearch: process.env.SIGNAL_CHAT_RESEARCH === "1",
+        estimatedResearchUsd: 0,
+      },
     },
     body.text.trim(),
   );

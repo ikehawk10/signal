@@ -26,6 +26,8 @@ GLOBAL DISCOVERY → NORMALIZE/DEDUP → CLUSTER → PRELIM RANK → RESEARCH �
 | --- | --- |
 | Domain contracts | Implemented |
 | DB scaffolding | Implemented (additive) |
-| DevPanel funnel hooks | Implemented (empty until siblings) |
-| Agent 1–4 features | Queued / parallel after baseline |
+| DevPanel funnel hooks | Implemented (siblings + tip populate) |
+| Agent 1–4 features | Folded into tip integration branch |
+| Agent 2 research | Implemented (fixture + Tavily/Exa adapters; mocked tests) |
+| Pipeline research stage | Tip-wired (fixture default; paid opt-in) |
 | Live paid validation | Blocked for agents — founder only |
