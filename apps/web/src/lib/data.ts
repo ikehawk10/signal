@@ -243,10 +243,66 @@ export async function getSourceHealth() {
   return db.select().from(schema.sourceFeeds);
 }
 
-export async function getOrCreateStoryChat(clusterId: string) {
+/**
+ * Durable story chat — prefer narrative_id / stable_story_key so history
+ * survives cluster rebuilds; fall back to cluster_id for legacy rows.
+ */
+export async function getOrCreateStoryChat(
+  clusterId: string,
+  opts?: { narrativeId?: string | null; stableStoryKey?: string | null },
+) {
   const user = await getOwner();
   if (!user) throw new Error("No user");
   const db = await getDb();
+  const narrativeId = opts?.narrativeId ?? null;
+  const stableStoryKey = opts?.stableStoryKey?.trim() || "";
+
+  if (narrativeId) {
+    const byNarrative = await db
+      .select()
+      .from(schema.storyChats)
+      .where(
+        and(
+          eq(schema.storyChats.userId, user.id),
+          eq(schema.storyChats.narrativeId, narrativeId),
+        ),
+      )
+      .limit(1);
+    if (byNarrative[0]) {
+      if (clusterId && byNarrative[0].clusterId !== clusterId) {
+        await db
+          .update(schema.storyChats)
+          .set({ clusterId, updatedAt: new Date() })
+          .where(eq(schema.storyChats.id, byNarrative[0].id));
+      }
+      return byNarrative[0];
+    }
+  }
+
+  if (stableStoryKey) {
+    const byKey = await db
+      .select()
+      .from(schema.storyChats)
+      .where(
+        and(
+          eq(schema.storyChats.userId, user.id),
+          eq(schema.storyChats.stableStoryKey, stableStoryKey),
+        ),
+      )
+      .limit(1);
+    if (byKey[0]) {
+      await db
+        .update(schema.storyChats)
+        .set({
+          clusterId,
+          narrativeId: narrativeId ?? byKey[0].narrativeId,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.storyChats.id, byKey[0].id));
+      return byKey[0];
+    }
+  }
+
   const existing = await db
     .select()
     .from(schema.storyChats)
@@ -257,12 +313,37 @@ export async function getOrCreateStoryChat(clusterId: string) {
       ),
     )
     .limit(1);
-  if (existing[0]) return existing[0];
+  if (existing[0]) {
+    if (narrativeId || stableStoryKey) {
+      await db
+        .update(schema.storyChats)
+        .set({
+          narrativeId: narrativeId ?? existing[0].narrativeId,
+          stableStoryKey: stableStoryKey || existing[0].stableStoryKey,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.storyChats.id, existing[0].id));
+    }
+    return existing[0];
+  }
+
   const [row] = await db
     .insert(schema.storyChats)
-    .values({ userId: user.id, clusterId })
+    .values({
+      userId: user.id,
+      clusterId,
+      narrativeId: narrativeId ?? undefined,
+      stableStoryKey,
+    })
     .returning();
   return row!;
+}
+
+export async function clearStoryChatHistory(chatId: string) {
+  const db = await getDb();
+  await db
+    .delete(schema.chatMessages)
+    .where(eq(schema.chatMessages.chatId, chatId));
 }
 
 export async function getChatMessages(chatId: string) {

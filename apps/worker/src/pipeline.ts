@@ -19,7 +19,9 @@ import {
   clusterArticles,
   contentHash,
   explainInclusion,
+  makeNarrativeDurableKey,
   matchStoryToNarrative,
+  notificationDedupeKey,
   selectBriefing,
   selectDiscovery,
   type Preferences,
@@ -418,7 +420,11 @@ async function analyzeClusters(
       id,
       relevance: rankable.find((r) => r.id === id)?.globalImportance ?? 0,
     })),
-    discovery: selectDiscovery(rankable, prefs, 2).map((d) => ({
+    discovery: selectDiscovery(
+      rankable,
+      prefs,
+      prefs.discovery?.maxItems ?? 2,
+    ).map((d) => ({
       id: d.id,
       relevance: d.discoveryScore ?? 0,
     })),
@@ -662,17 +668,43 @@ async function buildEdition(
     .select()
     .from(schema.narratives)
     .where(eq(schema.narratives.userId, userId));
+
+  // Backfill durable keys on existing narratives (idempotent).
+  for (const n of narratives) {
+    if (!n.durableKey) {
+      await db
+        .update(schema.narratives)
+        .set({
+          durableKey: makeNarrativeDurableKey(
+            n.title,
+            (n.topics as string[]) ?? [],
+          ),
+        })
+        .where(eq(schema.narratives.id, n.id));
+    }
+  }
+
   const followed = activeNarratives(
     narratives.map((n) => ({
       id: n.id,
       title: n.title,
       description: n.description,
       topics: (n.topics as string[]) ?? [],
+      durableKey: n.durableKey,
+      identityKind: n.identityKind,
+      currentState: n.currentState,
     })),
     prefs.followedNarrativeIds,
   );
 
-  await db.delete(schema.notifications).where(eq(schema.notifications.userId, userId));
+  // Keep unread history; only clear duplicate unread for this run's dedupe keys.
+  const existingNotes = await db
+    .select()
+    .from(schema.notifications)
+    .where(eq(schema.notifications.userId, userId));
+  const seenDedupe = new Set(
+    existingNotes.map((n) => n.dedupeKey).filter(Boolean),
+  );
 
   for (const narrative of followed) {
     const scored = clusters
@@ -683,23 +715,32 @@ async function buildEdition(
               whyItMatters?: string;
               implications?: string;
               narrativeContinuity?: string;
+              evidenceIntegrity?: {
+                contradictionNotes?: string[];
+                independenceNotes?: string[];
+              };
             }
           | undefined;
+        const sourceCount = sourceCountByCluster.get(c.id) ?? 1;
         const match = matchStoryToNarrative(narrative, {
           clusterId: c.id,
           title: c.canonicalTitle,
           topics: (c.primaryTopics as string[]) ?? [],
           summary: analysis?.whatHappened,
           body: analysis?.narrativeContinuity ?? analysis?.whyItMatters,
+          implications: analysis?.implications,
+          contradictionNotes: analysis?.evidenceIntegrity?.contradictionNotes,
           globalImportance: c.globalImportance,
+          stableKey: c.stableKey,
+          publisherCount: sourceCount,
         });
-        return match ? { cluster: c, match, analysis } : null;
+        return match ? { cluster: c, match, analysis, sourceCount } : null;
       })
       .filter((x): x is NonNullable<typeof x> => x != null)
       .sort((a, b) => b.match.score - a.match.score)
       .slice(0, 3);
 
-    for (const { cluster: match, match: link, analysis } of scored) {
+    for (const { cluster: match, match: link, analysis, sourceCount } of scored) {
       if (!analysis) continue;
       const story = rankable.find((r) => r.id === match.id)!;
       const ranking = annotateRankingWithPersonalization(
@@ -726,6 +767,12 @@ async function buildEdition(
         },
       });
 
+      // Attach cluster to durable narrative identity (survives rebuild via narrative_id).
+      await db
+        .update(schema.storyClusters)
+        .set({ narrativeId: narrative.id })
+        .where(eq(schema.storyClusters.id, match.id));
+
       const prior = await db
         .select()
         .from(schema.narrativeEvents)
@@ -737,53 +784,91 @@ async function buildEdition(
           clusterId: p.clusterId,
           kind: p.kind,
           summary: p.summary,
+          changeKind: p.changeKind,
+          dedupeKey: p.dedupeKey,
           createdAt: p.createdAt,
+          isAiSpeculation: p.isAiSpeculation,
         })),
       );
-      const decision = classifyNarrativeChange(knowledge, {
-        clusterId: match.id,
-        title: match.canonicalTitle,
-        topics: (match.primaryTopics as string[]) ?? [],
-        summary: analysis.whatHappened,
-        body: analysis.implications,
-        globalImportance: match.globalImportance,
-      });
+      const decision = classifyNarrativeChange(
+        knowledge,
+        {
+          clusterId: match.id,
+          title: match.canonicalTitle,
+          topics: (match.primaryTopics as string[]) ?? [],
+          summary: analysis.whatHappened,
+          body: analysis.implications,
+          implications: analysis.implications,
+          contradictionNotes: analysis.evidenceIntegrity?.contradictionNotes,
+          globalImportance: match.globalImportance,
+          stableKey: match.stableKey,
+          publisherCount: sourceCount,
+        },
+        {
+          quietRepetitive: prefs.notifications.quietRepetitiveCoverage !== false,
+        },
+      );
       if (decision.skipPersist) continue;
 
       await db.insert(schema.narrativeEvents).values({
         narrativeId: narrative.id,
         clusterId: match.id,
         kind: decision.kind,
+        changeKind: decision.changeKind,
         summary: decision.summary,
+        whyItMatters: decision.whyItMatters,
+        dedupeKey: decision.dedupeKey,
+        evidenceJson: decision.novelSignals.slice(0, 8),
+        isAiSpeculation: false,
       });
-      if (decision.kind === "material_update") {
-        await db
-          .update(schema.narratives)
-          .set({ lastMaterialUpdateAt: new Date() })
-          .where(eq(schema.narratives.id, narrative.id));
-        if (prefs.notifications.inAppMeaningfulUpdates) {
-          const intents = buildPushIntent({
-            userId,
-            title: `Update on “${narrative.title}”`,
-            body: match.canonicalTitle,
-            meta: {
+
+      await db
+        .update(schema.narratives)
+        .set({
+          currentState: analysis.whatHappened?.slice(0, 500) ?? match.canonicalTitle,
+          whyItMattersNow: decision.whyItMatters,
+          uncertaintiesJson: decision.remainingUncertainties,
+          lastChangeKind: decision.changeKind,
+          lastChangeSummary: decision.summary,
+          ...(decision.kind === "material_update"
+            ? { lastMaterialUpdateAt: new Date() }
+            : {}),
+        })
+        .where(eq(schema.narratives.id, narrative.id));
+
+      if (
+        decision.notify &&
+        decision.kind === "material_update" &&
+        prefs.notifications.inAppMeaningfulUpdates
+      ) {
+        const dedupe = notificationDedupeKey(narrative.id, decision.dedupeKey);
+        if (seenDedupe.has(dedupe)) continue;
+        seenDedupe.add(dedupe);
+        const intents = buildPushIntent({
+          userId,
+          title: `Update on “${narrative.title}”`,
+          body: `${decision.changeKind.replace(/_/g, " ")}: ${match.canonicalTitle}`,
+          meta: {
+            narrativeId: narrative.id,
+            clusterId: match.id,
+            changeKind: decision.changeKind,
+            novelSignals: decision.novelSignals.slice(0, 6),
+            continuity: decision.continuityNote,
+            whyItMatters: decision.whyItMatters,
+          },
+          preparePushLater: prefs.notifications.preparePushLater,
+        });
+        for (const intent of intents) {
+          if (intent.channel === "in_app") {
+            await db.insert(schema.notifications).values({
+              userId,
+              kind: "meaningful_update",
+              title: intent.title,
+              body: intent.body,
               narrativeId: narrative.id,
-              clusterId: match.id,
-              novelSignals: decision.novelSignals.slice(0, 6),
-              continuity: decision.continuityNote,
-            },
-            preparePushLater: prefs.notifications.preparePushLater,
-          });
-          for (const intent of intents) {
-            if (intent.channel === "in_app") {
-              await db.insert(schema.notifications).values({
-                userId,
-                kind: "meaningful_update",
-                title: intent.title,
-                body: intent.body,
-                metaJson: intent.meta ?? {},
-              });
-            }
+              dedupeKey: dedupe,
+              metaJson: intent.meta ?? {},
+            });
           }
         }
       }

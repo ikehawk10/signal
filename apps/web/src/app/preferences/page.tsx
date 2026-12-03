@@ -9,6 +9,10 @@ import {
   getPreferences,
 } from "@/lib/data";
 import { updatePreferencesAction } from "./actions";
+import {
+  clearInferredInterestsAction,
+  removeInferredInterestAction,
+} from "./feedback-actions";
 import { RegenerateButton } from "./RegenerateButton";
 
 export const dynamic = "force-dynamic";
@@ -36,14 +40,14 @@ export default async function PreferencesPage() {
         />
 
         <p className="muted" style={{ maxWidth: "42rem", margin: "0.5rem 0 0" }}>
-          Weights are explicit and inspectable (“why for you” on stories). A global-consequence
-          floor keeps major news visible; Discovery reserves outsider slots so preferences
-          cannot collapse into a filter bubble. Story chat keeps a bounded memory window —
-          recent turns only, not an endless transcript.
+          Explicit interests and inspectable inferred interests are stored locally by
+          default. A global-consequence floor keeps major news visible; muted topics
+          dampen but do not erase consequential coverage. See{" "}
+          <code>docs/PRIVACY_PERSONALIZATION.md</code> for retention details.
         </p>
 
         <form action={updatePreferencesAction} style={{ padding: "1.25rem 0 2rem" }}>
-          <h2 className="kicker">Categories & relative importance</h2>
+          <h2 className="kicker">Explicit categories & relative importance</h2>
           <div className="pref-grid">
             {ALL.map((category) => {
               const weight = weightByCat.get(category) ?? 0;
@@ -72,6 +76,57 @@ export default async function PreferencesPage() {
           </div>
 
           <div className="field">
+            <label htmlFor="geographicRegions">Geographic relevance (comma-separated)</label>
+            <input
+              id="geographicRegions"
+              name="geographicRegions"
+              defaultValue={prefs.geographicRegions.join(", ")}
+              placeholder="e.g. Midwest, EU, Taiwan Strait"
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="professionalInterests">
+              Professional interests (comma-separated)
+            </label>
+            <input
+              id="professionalInterests"
+              name="professionalInterests"
+              defaultValue={prefs.professionalInterests.join(", ")}
+              placeholder="e.g. energy markets, public health ops"
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="mutedTopics">Muted topics (comma-separated)</label>
+            <input
+              id="mutedTopics"
+              name="mutedTopics"
+              defaultValue={prefs.mutedTopics.join(", ")}
+              placeholder="Topics to dampen — consequential floor still applies"
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="globalPersonalBalance">
+              Global ↔ personal balance ({prefs.globalPersonalBalance.toFixed(2)})
+            </label>
+            <input
+              id="globalPersonalBalance"
+              name="globalPersonalBalance"
+              type="number"
+              min={0}
+              max={1}
+              step={0.05}
+              defaultValue={prefs.globalPersonalBalance}
+            />
+            <p className="muted" style={{ fontSize: "0.88rem", margin: "0.25rem 0 0" }}>
+              0 leans global consequence; 1 leans personal match. Floor still protects
+              major news.
+            </p>
+          </div>
+
+          <div className="field">
             <label htmlFor="briefingLength">Briefing length (5–10)</label>
             <input
               id="briefingLength"
@@ -84,7 +139,7 @@ export default async function PreferencesPage() {
           </div>
 
           <div className="field">
-            <label htmlFor="depth">Depth</label>
+            <label htmlFor="depth">Preferred depth</label>
             <select id="depth" name="depth" defaultValue={prefs.depth}>
               <option value="short">Short</option>
               <option value="standard">Standard</option>
@@ -94,6 +149,37 @@ export default async function PreferencesPage() {
           <div className="field">
             <label htmlFor="timezone">Timezone</label>
             <input id="timezone" name="timezone" defaultValue={prefs.timezone} />
+          </div>
+
+          <h2 className="kicker" style={{ marginTop: "1.5rem" }}>
+            Discovery preferences
+          </h2>
+          <label style={{ display: "block", margin: "0.45rem 0" }}>
+            <input
+              type="checkbox"
+              name="discoveryEnabled"
+              defaultChecked={prefs.discovery.enabled}
+            />{" "}
+            Enable Discovery outsider slots
+          </label>
+          <label style={{ display: "block", margin: "0.45rem 0" }}>
+            <input
+              type="checkbox"
+              name="discoveryConstructive"
+              defaultChecked={prefs.discovery.preferConstructive}
+            />{" "}
+            Prefer constructive / restorative angles when available
+          </label>
+          <div className="field">
+            <label htmlFor="discoveryMaxItems">Discovery max items (0–4)</label>
+            <input
+              id="discoveryMaxItems"
+              name="discoveryMaxItems"
+              type="number"
+              min={0}
+              max={4}
+              defaultValue={prefs.discovery.maxItems}
+            />
           </div>
 
           <h2 className="kicker" style={{ marginTop: "1.5rem" }}>
@@ -124,10 +210,31 @@ export default async function PreferencesPage() {
           <label style={{ display: "block", margin: "0.45rem 0" }}>
             <input
               type="checkbox"
+              name="quietRepetitiveCoverage"
+              defaultChecked={prefs.notifications.quietRepetitiveCoverage}
+            />{" "}
+            Quiet repetitive coverage (no spam for restatements)
+          </label>
+          <label style={{ display: "block", margin: "0.45rem 0" }}>
+            <input
+              type="checkbox"
               name="preparePushLater"
               defaultChecked={prefs.notifications.preparePushLater}
             />{" "}
-            Prepare for future push (no external push infra in Phase 1)
+            Prepare for future push (no external push infra in this phase)
+          </label>
+
+          <h2 className="kicker" style={{ marginTop: "1.5rem" }}>
+            Privacy
+          </h2>
+          <label style={{ display: "block", margin: "0.45rem 0" }}>
+            <input
+              type="checkbox"
+              name="sendProfileToExternalModels"
+              defaultChecked={prefs.privacy.sendProfileToExternalModels}
+            />{" "}
+            Allow sending a minimal profile summary to external model providers (off by
+            default — local/Ollama paths do not need this)
           </label>
 
           <div
@@ -146,10 +253,49 @@ export default async function PreferencesPage() {
 
         <hr className="rule" />
         <section style={{ padding: "1.15rem 0 1rem" }}>
+          <h2 className="kicker">Inferred interests (inspect & remove)</h2>
+          <p className="muted" style={{ maxWidth: "40rem" }}>
+            Soft inferences from feedback only — never sensitive personal characteristics.
+            Explicit categories above are separate.
+          </p>
+          {prefs.inferredInterests.length === 0 ? (
+            <p className="muted">No inferred interests yet.</p>
+          ) : (
+            <ul style={{ paddingLeft: "1.1rem" }}>
+              {prefs.inferredInterests.map((inf) => (
+                <li key={inf.id} style={{ marginBottom: "0.55rem" }}>
+                  <strong>{inf.label}</strong> (weight {inf.weight.toFixed(2)})
+                  <div className="muted" style={{ fontSize: "0.9rem" }}>
+                    {inf.reason}
+                  </div>
+                  <form action={removeInferredInterestAction}>
+                    <input type="hidden" name="inferredId" value={inf.id} />
+                    <button
+                      type="submit"
+                      className="btn secondary"
+                      style={{ fontSize: "0.8rem", marginTop: "0.25rem" }}
+                    >
+                      Remove
+                    </button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form action={clearInferredInterestsAction} style={{ marginTop: "0.75rem" }}>
+            <button type="submit" className="btn secondary">
+              Clear all inferred interests
+            </button>
+          </form>
+        </section>
+
+        <hr className="rule" />
+        <section style={{ padding: "1.15rem 0 1rem" }}>
           <h2 className="kicker">Pipeline</h2>
           <p className="muted" style={{ maxWidth: "38rem" }}>
             Regenerate today’s edition from fixture corpus (and live RSS if enabled).
-            Requires local worker dependencies.
+            Requires local worker dependencies. Does not reset your preference or narrative
+            memory database.
           </p>
           <RegenerateButton />
         </section>

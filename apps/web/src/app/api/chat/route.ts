@@ -22,7 +22,11 @@ export async function GET(req: Request) {
   if (!clusterId) {
     return NextResponse.json({ error: "clusterId required" }, { status: 400 });
   }
-  const chat = await getOrCreateStoryChat(clusterId);
+  const story = await getStory(clusterId);
+  const chat = await getOrCreateStoryChat(clusterId, {
+    narrativeId: story?.cluster.narrativeId,
+    stableStoryKey: story?.cluster.stableKey,
+  });
   const messages = await getChatMessages(chat.id);
   return NextResponse.json({
     chatId: chat.id,
@@ -59,7 +63,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Story not found" }, { status: 404 });
   }
 
-  const chat = await getOrCreateStoryChat(body.clusterId);
+  const chat = await getOrCreateStoryChat(body.clusterId, {
+    narrativeId: story.cluster.narrativeId,
+    stableStoryKey: story.cluster.stableKey,
+  });
   const historyRows = await getChatMessages(chat.id);
   const history: ChatMessage[] = historyRows.map((m) => ({
     id: m.id,

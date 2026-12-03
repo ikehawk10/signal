@@ -104,6 +104,15 @@ export const narratives = pgTable("narratives", {
   title: text("title").notNull(),
   description: text("description").notNull().default(""),
   topics: jsonb("topics").notNull().default([]),
+  /** Survives cluster rebuilds — Agent 4 durable narrative identity. */
+  durableKey: text("durable_key").notNull().default(""),
+  /** developing_narrative | long_term_trend (trends coordinate with Agent 3). */
+  identityKind: text("identity_kind").notNull().default("developing_narrative"),
+  currentState: text("current_state").notNull().default(""),
+  whyItMattersNow: text("why_it_matters_now").notNull().default(""),
+  uncertaintiesJson: jsonb("uncertainties_json").notNull().default([]),
+  lastChangeKind: text("last_change_kind"),
+  lastChangeSummary: text("last_change_summary"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   lastMaterialUpdateAt: timestamp("last_material_update_at", {
     withTimezone: true,
@@ -117,7 +126,14 @@ export const narrativeEvents = pgTable("narrative_events", {
     .references(() => narratives.id),
   clusterId: uuid("cluster_id").references(() => storyClusters.id),
   kind: text("kind").notNull(), // material_update | previously_reported | note
+  /** MaterialChangeKind taxonomy. */
+  changeKind: text("change_kind"),
   summary: text("summary").notNull(),
+  whyItMatters: text("why_it_matters").notNull().default(""),
+  dedupeKey: text("dedupe_key").notNull().default(""),
+  evidenceJson: jsonb("evidence_json").notNull().default([]),
+  /** Prior AI speculation must not harden into factual memory. */
+  isAiSpeculation: boolean("is_ai_speculation").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -181,8 +197,25 @@ export const notifications = pgTable("notifications", {
   title: text("title").notNull(),
   body: text("body").notNull(),
   read: boolean("read").notNull().default(false),
+  narrativeId: uuid("narrative_id").references(() => narratives.id),
+  dedupeKey: text("dedupe_key").notNull().default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   metaJson: jsonb("meta_json").notNull().default({}),
+});
+
+/** Lightweight preference feedback ledger (inspectable preference updates). */
+export const preferenceFeedback = pgTable("preference_feedback", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id),
+  clusterId: uuid("cluster_id").references(() => storyClusters.id),
+  narrativeId: uuid("narrative_id").references(() => narratives.id),
+  kind: text("kind").notNull(),
+  note: text("note").notNull().default(""),
+  explanation: text("explanation").notNull().default(""),
+  appliedJson: jsonb("applied_json").notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const evalRuns = pgTable("eval_runs", {
@@ -237,9 +270,11 @@ export const storyChats = pgTable("story_chats", {
   userId: uuid("user_id")
     .notNull()
     .references(() => users.id),
-  clusterId: uuid("cluster_id")
-    .notNull()
-    .references(() => storyClusters.id),
+  /** Nullable so chats can survive cluster rebuilds via narrative_id / stable_story_key. */
+  clusterId: uuid("cluster_id").references(() => storyClusters.id),
+  narrativeId: uuid("narrative_id").references(() => narratives.id),
+  /** Stable story key (often cluster.stable_key) for continuity across rebuilds. */
+  stableStoryKey: text("stable_story_key").notNull().default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -260,6 +295,8 @@ export const chatMessages = pgTable("chat_messages", {
 export const forecasts = pgTable("forecasts", {
   id: uuid("id").primaryKey().defaultRandom(),
   clusterId: uuid("cluster_id").references(() => storyClusters.id),
+  /** Durable narrative link — coordinates with Agent 3 trend/horizon revisit. */
+  narrativeId: uuid("narrative_id").references(() => narratives.id),
   userId: uuid("user_id").references(() => users.id),
   text: text("text").notNull(),
   horizon: text("horizon").notNull().default("near-term"),

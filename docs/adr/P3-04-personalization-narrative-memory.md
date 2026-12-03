@@ -1,36 +1,28 @@
-# ADR P3-04 — Visible personalization, narrative memory, chat limits
+# ADR P3-04 — Personalization, durable narratives, feedback, chat memory
 
-- **Status:** Accepted (Phase 3 Agent 4)
+- **Status:** Accepted (Phase 3 Agent 4) — expanded
 - **Date:** 2026-12-02 (America/Chicago)
 - **Owner:** Agent 4 / SIG-20
 - **Branch:** `cursor/phase-3-agent4-personalization`
 
 ## Context
 
-Signal already blended interest weights with a global-consequence floor, but “why for you” was easy to miss, Following material-update detection was a coarse live/fixture heuristic, and story chat used an ad-hoc last-N slice without persistence caps.
-
-Phase 3 requires personalization that is **visible and inspectable**, does **not** create filter bubbles, remembers what the user already knows on followed narratives, and bounds conversational memory.
+Signal must get more useful as the user builds a relationship with it — without filter bubbles, engagement hacks, or losing narrative/chat continuity when clusters rebuild.
 
 ## Decision
 
-1. **Inspectable personalization** lives in `@signal/domain` (`explainPersonalRelevance`, `annotateRankingWithPersonalization`). UI surfaces a “Why for you” line from the `personal_relevance` ranking dimension — explicit interest matches, never opaque engagement prediction.
-2. **Anti-filter-bubble** remains algorithmic: consequential floor (`CONSEQUENTIAL_FLOOR = 0.72`), outsider swap in `selectBriefing`, Discovery outsider slots, plus `auditAntiFilterBubble` during edition build.
-3. **Narrative memory** (`narrative-memory.ts`) builds a knowledge set from prior `narrative_events`, matches clusters via title/topic continuity, and classifies `material_update` vs `previously_reported` from novel tokens / material cue phrases — not from “live RSS ran.” Duplicate restatements skip persistence and do not notify.
-4. **Chat memory limits** (`chat-memory.ts`): prompt window ≤ 8 messages / ~3200 chars; persisted transcript pruned to 40 messages per story chat. Web `/api/chat` windows before `chatAboutStory`; LLM path re-windows as a backstop.
-5. **No schema break** — RankingExplanation / Preferences / StoryAnalysis shapes unchanged (additive usage only). No vector DB.
-6. **Live Ollama** remains founder-side only. This PR does not claim MacBook Ollama access or live pass rates.
+1. **Durable, inspectable preferences** — explicit categories, geographic/professional lenses, muted topics, global↔personal balance, discovery prefs, and removable inferred interests (`PreferencesSchema` additive fields). No sensitive-trait inference.
+2. **Transparent scoring** — `explainPersonalRelevance` cites explicit/inferred/geo/professional/mute sources; UI shows “Why for you.”
+3. **Feedback → inspectable updates** — more/less/already knew/useful/follow/unfollow/not relevant via `applyFeedback`; ledger in `preference_feedback`.
+4. **Durable narrative identity** — `narratives.durable_key` + state fields survive cluster rebuilds; clusters link via `narrative_id`; event identity uses `stable_key` (Agent 1); trend identity kind coordinates with Agent 3.
+5. **Material-change taxonomy** — factual development, outcome shift, corroboration, contradiction, timeline, escalation, resolution, repetitive coverage. Only meaningful updates notify; dedupe keys quiet spam.
+6. **Durable chat** — `story_chats.narrative_id` / `stable_story_key`; cluster_id nullable; bounded retrieval labels speculative AI turns so they do not harden into fact.
+7. **Notifications** — in-app with dedupe, materiality, read state, history; push abstracted via `buildPushIntent` (no external service required).
+8. **Privacy** — local by default; `docs/PRIVACY_PERSONALIZATION.md`; clear inferred + clear chat controls.
+9. **Migrations** — additive `phase3_personalization` step; tested from Phase 1 schema; no founder DB reset.
+10. **Live Ollama** — founder-side only; not claimed by this PR.
 
 ## Consequences
 
-- Fixture re-runs stay honest: restated clusters are “already known,” not spammy material updates.
-- Preferences copy documents the anti-bubble contract for the user.
-- Agent 5 integration may stack on this PR; Agent 1 ranking ownership respected (helpers annotate after `explainInclusion`).
-
-## Alternatives considered
-
-| Option | Why rejected |
-| --- | --- |
-| Behavioral engagement ranker | Violates product vision; opaque “For You” |
-| Vector semantic memory | Premature; contracts forbid vector DB without Agent 5 ADR |
-| Unbounded chat history | Cost, distraction, injection surface |
-| Material = any new cluster id | False positives on restated coverage |
+- Preferences and Following UX expand without breaking existing settings JSON (Zod defaults).
+- Agent 5 reviews cross-cutting migrations on integration; Agent 1/3 own event/trend semantics we link to, not redefine.

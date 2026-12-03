@@ -60,6 +60,7 @@ describe("personalization", () => {
     const tech = explainPersonalRelevance(stories[0]!, prefs);
     expect(tech.matchedCategories).toContain("technology");
     expect(tech.whyForYou.toLowerCase()).toContain("technology");
+    expect(tech.sources.some((s) => s.kind === "explicit")).toBe(true);
 
     const war = explainPersonalRelevance(stories[1]!, prefs);
     expect(war.outsideCoreInterests).toBe(true);

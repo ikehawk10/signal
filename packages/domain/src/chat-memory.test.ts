@@ -40,12 +40,14 @@ describe("chat-memory", () => {
     expect(windowed.promptChars).toBeLessThanOrEqual(1500);
   });
 
-  it("formats prompt history without inventing turns", () => {
+  it("formats prompt history without inventing turns and tags speculation", () => {
     const block = formatChatHistoryForPrompt([
       { role: "user", text: "What is verified?" },
       { role: "assistant", text: "Only sourced claims." },
+      { role: "assistant", text: "It might escalate next week." },
     ]);
     expect(block).toContain("user: What is verified?");
     expect(block).toContain("assistant: Only sourced claims.");
+    expect(block).toContain("not established fact");
   });
 });

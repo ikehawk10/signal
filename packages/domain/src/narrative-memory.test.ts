@@ -3,7 +3,9 @@ import {
   activeNarratives,
   buildNarrativeKnowledge,
   classifyNarrativeChange,
+  makeNarrativeDurableKey,
   matchStoryToNarrative,
+  notificationDedupeKey,
 } from "./narrative-memory.js";
 
 describe("narrative-memory", () => {
@@ -12,6 +14,10 @@ describe("narrative-memory", () => {
     title: "Border conflict diplomacy",
     topics: ["security", "world"],
     description: "Ongoing border tensions",
+    durableKey: makeNarrativeDurableKey("Border conflict diplomacy", [
+      "security",
+      "world",
+    ]),
   };
 
   it("matches stories with title/topic continuity", () => {
@@ -21,6 +27,7 @@ describe("narrative-memory", () => {
       topics: ["security"],
       summary: "Diplomats meet over the border conflict.",
       globalImportance: 0.9,
+      stableKey: "sk-border-1",
     });
     expect(hit).not.toBeNull();
     expect(hit!.score).toBeGreaterThan(0.4);
@@ -39,6 +46,7 @@ describe("narrative-memory", () => {
         clusterId: "c1",
         kind: "material_update",
         summary: "Material update: Security council debates border conflict corridor",
+        dedupeKey: "sk-border-1",
       },
     ]);
     const decision = classifyNarrativeChange(knowledge, {
@@ -46,19 +54,30 @@ describe("narrative-memory", () => {
       title: "Security council debates border conflict corridor",
       topics: ["security"],
       body: "Same meeting coverage restated.",
+      stableKey: "sk-border-1",
     });
     expect(decision.kind).toBe("previously_reported");
     expect(decision.skipPersist).toBe(true);
+    expect(decision.notify).toBe(false);
   });
 
-  it("surfaces material updates when novel high-signal developments appear", () => {
+  it("surfaces escalation as material and skips AI speculation hardening", () => {
     const knowledge = buildNarrativeKnowledge("n1", [
       {
         clusterId: "c0",
         kind: "previously_reported",
         summary: "Previously reported context linked: Border talks continue in capital",
+        isAiSpeculation: false,
+      },
+      {
+        kind: "note",
+        summary: "Model speculated the war might end next week",
+        isAiSpeculation: true,
       },
     ]);
+    // Speculation tokens must not count as known facts.
+    expect(knowledge.knownTokens.has("speculated")).toBe(false);
+
     const decision = classifyNarrativeChange(knowledge, {
       clusterId: "c9",
       title: "Ceasefire agreement signed after overnight strikes killed dozens",
@@ -67,8 +86,11 @@ describe("narrative-memory", () => {
       summary: "Material diplomatic break after attack.",
     });
     expect(decision.kind).toBe("material_update");
-    expect(decision.skipPersist).toBe(false);
-    expect(decision.novelSignals.length).toBeGreaterThan(0);
+    expect(["escalation", "resolution", "factual_development"]).toContain(
+      decision.changeKind,
+    );
+    expect(decision.notify).toBe(true);
+    expect(notificationDedupeKey("n1", decision.dedupeKey)).toContain("nar:n1:");
   });
 
   it("respects followedNarrativeIds when provided", () => {

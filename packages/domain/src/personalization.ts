@@ -31,9 +31,15 @@ export const CATEGORY_KEYWORDS: Record<InterestCategory, string[]> = {
 export interface PersonalRelevanceBreakdown {
   score: number;
   matchedCategories: InterestCategory[];
+  matchedInferred: string[];
+  matchedGeographic: string[];
+  matchedProfessional: string[];
+  muted: boolean;
   /** Short, user-facing “why this is for you” — never an opaque “For You”. */
   whyForYou: string;
   outsideCoreInterests: boolean;
+  /** Explicit vs inferred contribution notes for inspectability. */
+  sources: Array<{ kind: "explicit" | "inferred" | "geographic" | "professional" | "mute"; detail: string }>;
 }
 
 function storyHaystack(story: RankableStory): string {
@@ -65,24 +71,57 @@ export function personalRelevance(
 }
 
 /**
- * Inspectable personal relevance — explicit interest weights only.
+ * Inspectable personal relevance — explicit + optional inferred interests.
  * Not engagement prediction; not a black-box “For You”.
+ * Muted topics dampen score but never override the consequential floor upstream.
  */
 export function explainPersonalRelevance(
   story: RankableStory,
   prefs: Preferences,
 ): PersonalRelevanceBreakdown {
-  if (prefs.categories.length === 0) {
+  const hay = storyHaystack(story);
+  const sources: PersonalRelevanceBreakdown["sources"] = [];
+  const muted = prefs.mutedTopics.some((t) => hay.includes(t.toLowerCase()));
+  if (muted) {
+    sources.push({
+      kind: "mute",
+      detail: "Matches a muted topic — dampened unless globally consequential.",
+    });
+  }
+
+  const matchedGeographic = (prefs.geographicRegions ?? []).filter((g) =>
+    hay.includes(g.toLowerCase()),
+  );
+  const matchedProfessional = (prefs.professionalInterests ?? []).filter((p) =>
+    hay.includes(p.toLowerCase()),
+  );
+  for (const g of matchedGeographic) {
+    sources.push({ kind: "geographic", detail: `Geographic relevance: ${g}` });
+  }
+  for (const p of matchedProfessional) {
+    sources.push({ kind: "professional", detail: `Professional interest: ${p}` });
+  }
+
+  if (
+    prefs.categories.length === 0 &&
+    prefs.inferredInterests.length === 0 &&
+    matchedGeographic.length === 0 &&
+    matchedProfessional.length === 0
+  ) {
     return {
-      score: 0.5,
+      score: muted ? 0.25 : 0.5,
       matchedCategories: [],
+      matchedInferred: [],
+      matchedGeographic,
+      matchedProfessional,
+      muted,
       whyForYou:
         "No interest weights set — ranking leans on global consequence and Discovery diversity.",
       outsideCoreInterests: true,
+      sources,
     };
   }
 
-  const hay = storyHaystack(story);
   let score = 0;
   let weightSum = 0;
   const matched: InterestCategory[] = [];
@@ -95,8 +134,34 @@ export function explainPersonalRelevance(
     if (hit) {
       score += weight;
       matched.push(category);
+      sources.push({
+        kind: "explicit",
+        detail: `Explicit category “${category}” (weight ${weight.toFixed(2)}).`,
+      });
     }
   }
+
+  const matchedInferred: string[] = [];
+  for (const inf of prefs.inferredInterests) {
+    weightSum += inf.weight * 0.6;
+    const hit =
+      hay.includes(inf.label.toLowerCase()) ||
+      (inf.category
+        ? story.topics.map((t) => t.toLowerCase()).includes(inf.category)
+        : false);
+    if (hit) {
+      score += inf.weight * 0.6;
+      matchedInferred.push(inf.label);
+      sources.push({
+        kind: "inferred",
+        detail: `Inferred “${inf.label}” — ${inf.reason}`,
+      });
+    }
+  }
+
+  score += matchedGeographic.length * 0.15;
+  score += matchedProfessional.length * 0.15;
+  weightSum += matchedGeographic.length * 0.15 + matchedProfessional.length * 0.15;
 
   const topCats = [...prefs.categories]
     .filter((c) => c.weight > 0)
@@ -106,12 +171,21 @@ export function explainPersonalRelevance(
   const outsideCoreInterests =
     matched.length === 0 || matched.every((c) => !topCats.includes(c));
 
-  const normalized =
+  let normalized =
     weightSum === 0 ? 0.5 : Math.min(1, score / Math.max(weightSum * 0.5, 0.01));
+  if (muted) normalized *= 0.35;
+
+  const bits: string[] = [];
+  if (matched.length) bits.push(`explicit: ${matched.join(", ")}`);
+  if (matchedInferred.length) bits.push(`inferred: ${matchedInferred.join(", ")}`);
+  if (matchedGeographic.length) bits.push(`geo: ${matchedGeographic.join(", ")}`);
+  if (matchedProfessional.length)
+    bits.push(`professional: ${matchedProfessional.join(", ")}`);
+  if (muted) bits.push("muted topic (dampened)");
 
   const whyForYou =
-    matched.length > 0
-      ? `Matches your interests: ${matched.join(", ")} (explicit weights, not engagement).`
+    bits.length > 0
+      ? `Matches your profile (${bits.join("; ")}) — not engagement prediction.`
       : story.globalImportance >= CONSEQUENTIAL_FLOOR
         ? "Outside your top interests, but kept visible because it clears the global-consequence floor."
         : "Low personal match — eligible via diversity / Discovery, not preference lock-in.";
@@ -119,8 +193,13 @@ export function explainPersonalRelevance(
   return {
     score: normalized,
     matchedCategories: matched,
+    matchedInferred,
+    matchedGeographic,
+    matchedProfessional,
+    muted,
     whyForYou,
     outsideCoreInterests,
+    sources,
   };
 }
 
@@ -133,6 +212,9 @@ export function rankForBriefing(
   prefs: Preferences,
 ): Array<RankableStory & { relevance: number; blended: number }> {
   const floor = CONSEQUENTIAL_FLOOR;
+  const personalLean = prefs.globalPersonalBalance ?? 0.45;
+  const globalW = 0.35 + (1 - personalLean) * 0.35;
+  const personalW = 0.35 + personalLean * 0.35;
   return stories
     .map((s) => {
       const relevance = personalRelevance(s, prefs);
@@ -140,7 +222,7 @@ export function rankForBriefing(
       // Consequential stories get a hard priority band above ordinary personal matches.
       const blended = consequential
         ? 1.0 + 0.5 * s.globalImportance + 0.2 * relevance
-        : 0.4 * s.globalImportance + 0.6 * relevance;
+        : globalW * s.globalImportance + personalW * relevance;
       return { ...s, relevance, blended };
     })
     .sort((a, b) => b.blended - a.blended);
@@ -212,6 +294,8 @@ export function selectDiscovery(
   prefs: Preferences,
   count = 2,
 ): RankableStory[] {
+  if (prefs.discovery?.enabled === false) return [];
+  const n = prefs.discovery?.maxItems ?? count;
   const briefingIds = new Set(selectBriefing(stories, prefs).map((s) => s.id));
   // Keep room for discovery even on tiny corpora: reserve outside the briefing set,
   // but if the corpus is smaller than briefingLength, drop only the top personal matches.
@@ -219,18 +303,25 @@ export function selectDiscovery(
   const exclude =
     briefingIds.size < stories.length
       ? briefingIds
-      : new Set(ranked.slice(0, Math.max(0, stories.length - count)).map((s) => s.id));
+      : new Set(ranked.slice(0, Math.max(0, stories.length - n)).map((s) => s.id));
 
   return stories
     .filter((s) => !exclude.has(s.id))
-    .map((s) => ({
-      ...s,
-      discoveryScore:
-        (s.discoveryScore ?? 0.5) * (1 - personalRelevance(s, prefs) * 0.7) +
-        s.globalImportance * 0.2,
-    }))
+    .map((s) => {
+      const personal = personalRelevance(s, prefs);
+      let discoveryScore =
+        (s.discoveryScore ?? 0.5) * (1 - personal * 0.7) + s.globalImportance * 0.2;
+      if (prefs.discovery?.preferConstructive) {
+        // Mild boost when title/summary reads constructive (not engagement bait).
+        const hay = storyHaystack(s);
+        if (/restor|rebuild|agreement|breakthrough|open.?source|conservation/.test(hay)) {
+          discoveryScore += 0.08;
+        }
+      }
+      return { ...s, discoveryScore };
+    })
     .sort((a, b) => (b.discoveryScore ?? 0) - (a.discoveryScore ?? 0))
-    .slice(0, count);
+    .slice(0, n);
 }
 
 export interface AntiBubbleAudit {

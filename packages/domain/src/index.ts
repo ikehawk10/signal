@@ -3,6 +3,7 @@ export * from "./clustering.js";
 export * from "./personalization.js";
 export * from "./narrative-memory.js";
 export * from "./chat-memory.js";
+export * from "./feedback.js";
 export * from "./ranking.js";
 export * from "./evidence.js";
 export * from "./media-intelligence.js";

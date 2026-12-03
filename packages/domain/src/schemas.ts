@@ -221,6 +221,35 @@ export const InterestCategorySchema = z.enum([
 ]);
 export type InterestCategory = z.infer<typeof InterestCategorySchema>;
 
+/** Feedback kinds — translate into inspectable preference updates, never engagement hacks. */
+export const FeedbackKindSchema = z.enum([
+  "more_like_this",
+  "less_like_this",
+  "already_knew",
+  "particularly_useful",
+  "follow_development",
+  "unfollow",
+  "not_relevant",
+]);
+export type FeedbackKind = z.infer<typeof FeedbackKindSchema>;
+
+/**
+ * Inferred interest — always inspectable/removable.
+ * Never stores sensitive personal characteristics (health diagnoses, sexuality,
+ * religion, race, precise home address, etc.).
+ */
+export const InferredInterestSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  category: InterestCategorySchema.optional(),
+  weight: z.number().min(0).max(1).default(0.4),
+  reason: z.string().min(1),
+  source: z.enum(["feedback"]).default("feedback"),
+  createdAt: z.string(),
+  updatedAt: z.string().optional(),
+});
+export type InferredInterest = z.infer<typeof InferredInterestSchema>;
+
 export const PreferencesSchema = z.object({
   categories: z
     .array(
@@ -233,16 +262,63 @@ export const PreferencesSchema = z.object({
   briefingLength: z.number().int().min(5).max(10).default(8),
   depth: z.enum(["short", "standard"]).default("standard"),
   followedNarrativeIds: z.array(z.string()).default([]),
+  /** Free-text / region labels for geographic relevance (user-entered). */
+  geographicRegions: z.array(z.string().min(1)).default([]),
+  /** Professional lenses (e.g. “energy markets”, “public health ops”) — user-entered. */
+  professionalInterests: z.array(z.string().min(1)).default([]),
+  /** Topics/entities the user asked to mute (still overridable by consequential floor). */
+  mutedTopics: z.array(z.string().min(1)).default([]),
+  /**
+   * Balance between global consequence and personal match for non-floor stories.
+   * 0 = lean global; 1 = lean personal. Consequential floor still applies.
+   */
+  globalPersonalBalance: z.number().min(0).max(1).default(0.45),
+  discovery: z
+    .object({
+      enabled: z.boolean().default(true),
+      preferConstructive: z.boolean().default(true),
+      maxItems: z.number().int().min(0).max(4).default(2),
+    })
+    .default({}),
+  /** Soft inferences from feedback — user may inspect, edit weight, or remove. */
+  inferredInterests: z.array(InferredInterestSchema).default([]),
   notifications: z
     .object({
       inAppMeaningfulUpdates: z.boolean().default(true),
-      /** Abstraction only — no push infra in Phase 2. */
+      /** Abstraction only — no push infra in this phase. */
       preparePushLater: z.boolean().default(false),
+      /** Quiet repetitive coverage even if weakly novel. */
+      quietRepetitiveCoverage: z.boolean().default(true),
+    })
+    .default({}),
+  privacy: z
+    .object({
+      /** When false (default), profile fields are not sent to external model providers. */
+      sendProfileToExternalModels: z.boolean().default(false),
     })
     .default({}),
   timezone: z.string().default("America/Chicago"),
 });
 export type Preferences = z.infer<typeof PreferencesSchema>;
+
+/** Material-change taxonomy for Following updates. */
+export const MaterialChangeKindSchema = z.enum([
+  "factual_development",
+  "outcome_shift",
+  "new_corroboration",
+  "contradiction",
+  "timeline_change",
+  "escalation",
+  "resolution",
+  "repetitive_coverage",
+]);
+export type MaterialChangeKind = z.infer<typeof MaterialChangeKindSchema>;
+
+export const NarrativeIdentityKindSchema = z.enum([
+  "developing_narrative",
+  "long_term_trend",
+]);
+export type NarrativeIdentityKind = z.infer<typeof NarrativeIdentityKindSchema>;
 
 export const NormalizedArticleSchema = z.object({
   externalId: z.string(),

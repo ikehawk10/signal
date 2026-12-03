@@ -1,6 +1,7 @@
 /**
  * Conversational memory limits for story exploration chat.
  * Keeps grounded Q&A bounded — no unbounded transcript growth into prompts or UI.
+ * Distinguishes historical facts, prior AI interpretations, and new evidence.
  */
 
 import type { ChatMessage } from "./schemas.js";
@@ -16,6 +17,16 @@ export const CHAT_MEMORY_MAX_PROMPT_CHARS = 3200;
 
 /** Max chars per individual message when building the prompt window. */
 export const CHAT_MEMORY_PER_MESSAGE_CHARS = 400;
+
+export type ChatMemoryLane = "user_fact" | "ai_interpretation" | "evidence";
+
+export interface LabeledChatTurn {
+  role: string;
+  text: string;
+  lane: ChatMemoryLane;
+  /** Speculative AI content must not be treated as established fact. */
+  speculative: boolean;
+}
 
 export interface ChatMemoryWindow<T extends { role: string; text: string } = ChatMessage> {
   /** Messages to send to the model (most recent, within caps). */
@@ -86,5 +97,58 @@ export function formatChatHistoryForPrompt(
   messages: Array<{ role: string; text: string }>,
 ): string {
   if (messages.length === 0) return "(no prior turns)";
-  return messages.map((m) => `${m.role}: ${clip(m.text, CHAT_MEMORY_PER_MESSAGE_CHARS)}`).join("\n");
+  return labelChatTurns(messages)
+    .map((m) => {
+      const tag = m.speculative
+        ? "[prior AI interpretation — not established fact]"
+        : m.lane === "user_fact"
+          ? "[user]"
+          : "[prior]";
+      return `${tag} ${m.role}: ${clip(m.text, CHAT_MEMORY_PER_MESSAGE_CHARS)}`;
+    })
+    .join("\n");
+}
+
+const SPECULATIVE =
+  /\b(might|may|could|possibly|speculate|speculation|unlikely|forecast|predict)\b/i;
+
+/**
+ * Label turns so prompts don't promote prior AI speculation into factual memory.
+ */
+export function labelChatTurns(
+  messages: Array<{ role: string; text: string }>,
+): LabeledChatTurn[] {
+  return messages.map((m) => {
+    if (m.role === "user") {
+      return { ...m, lane: "user_fact" as const, speculative: false };
+    }
+    const speculative = SPECULATIVE.test(m.text);
+    return {
+      ...m,
+      lane: speculative ? ("ai_interpretation" as const) : ("evidence" as const),
+      speculative,
+    };
+  });
+}
+
+/**
+ * Bounded retrieval: recent window + optional durable narrative continuity note.
+ * Never dumps entire history into the prompt.
+ */
+export function buildBoundedChatContext(input: {
+  messages: Array<{ role: string; text: string }>;
+  narrativeContinuity?: string;
+  newEvidenceNotes?: string[];
+}): { promptHistory: string; continuity: string; evidence: string } {
+  const windowed = windowChatHistory(input.messages);
+  return {
+    promptHistory: formatChatHistoryForPrompt(windowed.forPrompt),
+    continuity: input.narrativeContinuity
+      ? `Durable narrative continuity (not a chat transcript): ${clip(input.narrativeContinuity, 400)}`
+      : "",
+    evidence: (input.newEvidenceNotes ?? [])
+      .slice(0, 4)
+      .map((n) => `New evidence: ${clip(n, 200)}`)
+      .join("\n"),
+  };
 }
