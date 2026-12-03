@@ -60,8 +60,9 @@ export function StoryChat({ clusterId }: { clusterId: string }) {
     <section className="story-section story-chat" aria-label="Story exploration chat">
       <h2 className="kicker">Explore this story</h2>
       <p className="muted" style={{ marginTop: 0, maxWidth: "40rem" }}>
-        Grounded questions only — answers cite cluster sources. Voice-ready message
-        schema; realtime voice deferred.
+        Grounded questions only — answers cite cluster sources. Conversation memory is
+        capped (recent turns in the prompt; older turns pruned from storage) so chats
+        stay focused. Voice-ready message schema; realtime voice deferred.
       </p>
       <div className="chat-log">
         {messages.length === 0 ? (

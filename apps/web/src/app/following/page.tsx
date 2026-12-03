@@ -26,7 +26,7 @@ export default async function FollowingPage() {
       <div className="container" style={{ paddingBottom: "3.5rem" }}>
         <EditionBanner
           title="Following"
-          subtitle="Persistent narratives with history — material updates distinguished from what was already reported."
+          subtitle="Signal remembers what you already know on each narrative — only material changes surface as updates."
           date={edition?.editionDate}
           modelInfo={edition?.modelInfo}
           isFixture={edition?.isFixture}
@@ -38,16 +38,31 @@ export default async function FollowingPage() {
           <div className="kicker" style={{ padding: "1rem 0 0.15rem" }}>
             Narratives you follow
           </div>
+          <p className="muted" style={{ maxWidth: "40rem", margin: "0 0 0.75rem" }}>
+            Timeline events are classified against prior knowledge for this narrative.
+            Restatements stay “previously reported”; only novel developments notify.
+          </p>
           {narratives.length === 0 ? (
             <EmptyState title="No narratives yet">
               <p className="muted">Seed creates a starter narrative you can follow.</p>
             </EmptyState>
           ) : (
-            narratives.map((n) => (
+            narratives.map((n) => {
+              const materialCount = n.events.filter(
+                (e) => e.kind === "material_update",
+              ).length;
+              return (
               <article key={n.id} className="narrative-card animate-rise">
                 <h2 className="story-title">{n.title}</h2>
                 <p className="muted" style={{ margin: "0.25rem 0 0", maxWidth: "40rem" }}>
                   {n.description}
+                </p>
+                <p className="muted" style={{ fontSize: "0.88rem", margin: "0.35rem 0 0" }}>
+                  Memory: {n.events.length} event
+                  {n.events.length === 1 ? "" : "s"} on record
+                  {materialCount
+                    ? ` · ${materialCount} material update${materialCount === 1 ? "" : "s"}`
+                    : " · no material updates yet"}
                 </p>
                 <ul className="event-list">
                   {n.events.map((e) => (
@@ -59,7 +74,9 @@ export default async function FollowingPage() {
                       >
                         {e.kind === "material_update"
                           ? "Material new"
-                          : "Previously reported"}
+                          : e.kind === "note"
+                            ? "Note"
+                            : "Already known"}
                       </span>
                       <div>
                         {e.summary}
@@ -74,7 +91,8 @@ export default async function FollowingPage() {
                   ))}
                 </ul>
               </article>
-            ))
+            );
+            })
           )}
         </section>
 

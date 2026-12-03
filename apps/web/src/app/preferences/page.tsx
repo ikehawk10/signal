@@ -35,6 +35,13 @@ export default async function PreferencesPage() {
           experience="preferences"
         />
 
+        <p className="muted" style={{ maxWidth: "42rem", margin: "0.5rem 0 0" }}>
+          Weights are explicit and inspectable (“why for you” on stories). A global-consequence
+          floor keeps major news visible; Discovery reserves outsider slots so preferences
+          cannot collapse into a filter bubble. Story chat keeps a bounded memory window —
+          recent turns only, not an endless transcript.
+        </p>
+
         <form action={updatePreferencesAction} style={{ padding: "1.25rem 0 2rem" }}>
           <h2 className="kicker">Categories & relative importance</h2>
           <div className="pref-grid">

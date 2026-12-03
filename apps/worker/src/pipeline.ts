@@ -9,11 +9,17 @@ import {
 import {
   PreferencesSchema,
   PipelineMetricsSchema,
+  activeNarratives,
+  annotateRankingWithPersonalization,
+  auditAntiFilterBubble,
+  buildNarrativeKnowledge,
   buildPushIntent,
+  classifyNarrativeChange,
   classifyRelation,
   clusterArticles,
   contentHash,
   explainInclusion,
+  matchStoryToNarrative,
   selectBriefing,
   selectDiscovery,
   type Preferences,
@@ -511,7 +517,7 @@ async function buildEdition(
   warnings: string[],
   modelInfo: string,
   isFixture: boolean,
-  liveInserted: number,
+  _liveInserted: number,
   metrics: Record<string, unknown>,
   editionTargets: EditionTargets,
 ) {
@@ -563,6 +569,20 @@ async function buildEdition(
     );
   }
 
+  const bubbleAudit = auditAntiFilterBubble(
+    editionTargets.briefing
+      .map((b) => rankable.find((r) => r.id === b.id)!)
+      .filter(Boolean),
+    rankable,
+    prefs,
+    editionTargets.discovery
+      .map((d) => rankable.find((r) => r.id === d.id)!)
+      .filter(Boolean),
+  );
+  if (!bubbleAudit.ok) {
+    warnings.push(`Personalization audit: ${bubbleAudit.notes.join(" ")}`);
+  }
+
   const editionDate = todayInTz(prefs.timezone);
   const existing = await db
     .select()
@@ -612,7 +632,11 @@ async function buildEdition(
       const analysis = analysisByCluster.get(item.id);
       if (!analysis) continue;
       const story = rankable.find((r) => r.id === item.id)!;
-      const ranking = explainInclusion(story, prefs, { experience, rank });
+      const ranking = annotateRankingWithPersonalization(
+        explainInclusion(story, prefs, { experience, rank }),
+        story,
+        prefs,
+      );
       rankingByCluster.set(item.id, ranking);
       await db.insert(schema.editionItems).values({
         editionId: edition!.id,
@@ -638,35 +662,56 @@ async function buildEdition(
     .select()
     .from(schema.narratives)
     .where(eq(schema.narratives.userId, userId));
+  const followed = activeNarratives(
+    narratives.map((n) => ({
+      id: n.id,
+      title: n.title,
+      description: n.description,
+      topics: (n.topics as string[]) ?? [],
+    })),
+    prefs.followedNarrativeIds,
+  );
 
   await db.delete(schema.notifications).where(eq(schema.notifications.userId, userId));
 
-  for (const narrative of narratives) {
-    const topics = (narrative.topics as string[]).map((t) => t.toLowerCase());
-    const titleTokens = narrative.title
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, " ")
-      .split(/\s+/)
-      .filter((t) => t.length > 3);
-    const matches = clusters.filter((c) => {
-      const ct = ((c.primaryTopics as string[]) ?? []).map((t) => t.toLowerCase());
-      const hay = c.canonicalTitle.toLowerCase();
-      const topicHit = topics.some((t) => ct.includes(t));
-      const titleHit = titleTokens.some((t) => hay.includes(t));
-      return (
-        titleHit &&
-        (topicHit || /border|conflict|security council|diplomacy/.test(hay))
-      );
-    });
-    for (const match of matches.slice(0, 3)) {
-      const analysis = analysisByCluster.get(match.id);
-      if (!analysis) continue;
-      const ranking =
-        rankingByCluster.get(match.id) ??
-        explainInclusion(rankable.find((r) => r.id === match.id)!, prefs, {
-          experience: "following",
-          rank: 1,
+  for (const narrative of followed) {
+    const scored = clusters
+      .map((c) => {
+        const analysis = analysisByCluster.get(c.id) as
+          | {
+              whatHappened?: string;
+              whyItMatters?: string;
+              implications?: string;
+              narrativeContinuity?: string;
+            }
+          | undefined;
+        const match = matchStoryToNarrative(narrative, {
+          clusterId: c.id,
+          title: c.canonicalTitle,
+          topics: (c.primaryTopics as string[]) ?? [],
+          summary: analysis?.whatHappened,
+          body: analysis?.narrativeContinuity ?? analysis?.whyItMatters,
+          globalImportance: c.globalImportance,
         });
+        return match ? { cluster: c, match, analysis } : null;
+      })
+      .filter((x): x is NonNullable<typeof x> => x != null)
+      .sort((a, b) => b.match.score - a.match.score)
+      .slice(0, 3);
+
+    for (const { cluster: match, match: link, analysis } of scored) {
+      if (!analysis) continue;
+      const story = rankable.find((r) => r.id === match.id)!;
+      const ranking = annotateRankingWithPersonalization(
+        rankingByCluster.get(match.id) ??
+          explainInclusion(story, prefs, {
+            experience: "following",
+            rank: 1,
+          }),
+        story,
+        prefs,
+      );
+      ranking.whyIncluded = `${link.reason} ${ranking.whyIncluded}`;
       await db.insert(schema.editionItems).values({
         editionId: edition!.id,
         clusterId: match.id,
@@ -674,34 +719,44 @@ async function buildEdition(
         rank: 1,
         relevanceScore: match.globalImportance,
         rankingJson: ranking,
-        analysisJson: { ...analysis, ranking },
+        analysisJson: {
+          ...analysis,
+          ranking,
+          narrativeContinuity: analysis.narrativeContinuity ?? link.reason,
+        },
       });
 
       const prior = await db
         .select()
         .from(schema.narrativeEvents)
         .where(eq(schema.narrativeEvents.narrativeId, narrative.id));
-      const alreadyLinked = prior.some(
-        (p) =>
-          p.summary.includes(match.canonicalTitle) ||
-          (p.clusterId != null && p.clusterId === match.id),
+      const knowledge = buildNarrativeKnowledge(
+        narrative.id,
+        prior.map((p) => ({
+          id: p.id,
+          clusterId: p.clusterId,
+          kind: p.kind,
+          summary: p.summary,
+          createdAt: p.createdAt,
+        })),
       );
-      const kind =
-        !isFixture && liveInserted > 0 && !alreadyLinked
-          ? "material_update"
-          : "previously_reported";
-      if (alreadyLinked && kind === "previously_reported") continue;
+      const decision = classifyNarrativeChange(knowledge, {
+        clusterId: match.id,
+        title: match.canonicalTitle,
+        topics: (match.primaryTopics as string[]) ?? [],
+        summary: analysis.whatHappened,
+        body: analysis.implications,
+        globalImportance: match.globalImportance,
+      });
+      if (decision.skipPersist) continue;
 
       await db.insert(schema.narrativeEvents).values({
         narrativeId: narrative.id,
         clusterId: match.id,
-        kind,
-        summary:
-          kind === "material_update"
-            ? `Material update: ${match.canonicalTitle}`
-            : `Previously reported context linked: ${match.canonicalTitle}`,
+        kind: decision.kind,
+        summary: decision.summary,
       });
-      if (kind === "material_update") {
+      if (decision.kind === "material_update") {
         await db
           .update(schema.narratives)
           .set({ lastMaterialUpdateAt: new Date() })
@@ -711,7 +766,12 @@ async function buildEdition(
             userId,
             title: `Update on “${narrative.title}”`,
             body: match.canonicalTitle,
-            meta: { narrativeId: narrative.id, clusterId: match.id },
+            meta: {
+              narrativeId: narrative.id,
+              clusterId: match.id,
+              novelSignals: decision.novelSignals.slice(0, 6),
+              continuity: decision.continuityNote,
+            },
             preparePushLater: prefs.notifications.preparePushLater,
           });
           for (const intent of intents) {

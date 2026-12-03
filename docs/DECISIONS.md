@@ -157,6 +157,7 @@ Format inspired by lightweight ADRs without the ceremony.
 | D12 | 2026-12-02 | Fixture vs live ingest never silently mixed in one pipeline run | Phase 2 lead (review should-fix) |
 | D9 | 2026-12-02 | **Coverage modes** headline/excerpt only from RSS; refuse full/paywall bypass | Phase 2 lead |
 | D10 | 2026-12-02 | Story chat grounded + voice-ready schema; **no realtime voice** | Phase 2 lead |
+| D13 | 2026-12-02 | **Visible personalization** + anti-filter-bubble floor; narrative memory classifies material vs already-known; chat memory caps (prompt + persistence). See [adr/P3-04-personalization-narrative-memory.md](adr/P3-04-personalization-narrative-memory.md) | Phase 3 Agent 4 |
 
 ---
 
