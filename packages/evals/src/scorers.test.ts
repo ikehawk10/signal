@@ -20,6 +20,35 @@ describe("evals scorers", () => {
     expect(result.pass).toBe(true);
   });
 
+  it("passes phase3 trust + depth expectations", async () => {
+    const result = await runCase({
+      id: "t-phase3",
+      depth: "standard",
+      sources: [
+        {
+          articleId: "a1",
+          url: "https://www.reuters.com/fixture/phase3-rates",
+          title:
+            "Major central banks hold interest rates steady as inflation cools for a third month",
+          snippet:
+            "Officials signaled patience after fresh data showed consumer prices easing. Spokespeople said policy remains data-dependent and did not announce cuts.",
+          publisher: "Reuters",
+        },
+      ],
+      topics: ["business"],
+      expectations: {
+        minFactCitations: 1,
+        requireEvidenceIntegrity: true,
+        requireTrustNotes: true,
+        requireDepth: true,
+        requireNarrativeContinuity: true,
+        requireReliabilityLabel: true,
+        requireConsumerUxHygiene: true,
+      },
+    });
+    expect(result.pass).toBe(true);
+  });
+
   it("scores faithfulness heuristically", () => {
     const { analysis } = heuristicAnalyze({
       clusterTitle: "Central banks hold rates",

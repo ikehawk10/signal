@@ -101,6 +101,7 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
   });
   const depth = pack.recommendedDepth;
   const short = depth === "short";
+  // Agent 2 truncation hygiene — preserve readable prose without ellipsis artifacts.
   const what = summarizeFromSources(
     primary.title,
     primary.snippet,

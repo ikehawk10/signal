@@ -1,7 +1,9 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "@signal/db";
 import {
+  HorizonEntrySchema,
   PreferencesSchema,
+  type HorizonEntry,
   type Preferences,
   type PipelineMetrics,
   type StoryAnalysis,
@@ -123,9 +125,16 @@ async function hydrateItems(
       ...item,
       cluster: cluster ?? {
         id: item.clusterId ?? item.id,
-        canonicalTitle:
-          (analysis as { whatHappened?: string })?.whatHappened?.slice(0, 120) ||
-          "Archived story",
+        canonicalTitle: (() => {
+          const raw =
+            (analysis as { whatHappened?: string })?.whatHappened?.trim() ||
+            "Archived story";
+          // Prefer word-boundary truncation over a hard mid-sentence cut.
+          if (raw.length <= 180) return raw;
+          const slice = raw.slice(0, 180);
+          const sp = slice.lastIndexOf(" ");
+          return `${(sp > 100 ? slice.slice(0, sp) : slice).trim()}…`;
+        })(),
         primaryTopics: [] as string[],
         stableKey: "",
         globalImportance: 0.5,
@@ -222,6 +231,56 @@ export async function getForecasts(limit = 20) {
     .limit(limit);
 }
 
+export async function getHorizonTrends(limit = 8) {
+  const user = await getOwner();
+  if (!user) return [] as Array<{
+    id: string;
+    stableKey: string;
+    title: string;
+    status: string;
+    entry: HorizonEntry | null;
+    lastSeenAt: Date;
+    firstSeenAt: Date;
+  }>;
+  const db = await getDb();
+  const rows = await db
+    .select()
+    .from(schema.horizonTrends)
+    .where(eq(schema.horizonTrends.userId, user.id))
+    .orderBy(desc(schema.horizonTrends.lastSeenAt))
+    .limit(limit);
+  return rows.map((r) => {
+    const parsed = HorizonEntrySchema.safeParse(r.entryJson);
+    return {
+      id: r.id,
+      stableKey: r.stableKey,
+      title: r.title,
+      status: r.status,
+      entry: parsed.success ? parsed.data : null,
+      lastSeenAt: r.lastSeenAt,
+      firstSeenAt: r.firstSeenAt,
+    };
+  });
+}
+
+export async function getHorizonTrendEvents(limit = 24) {
+  const trends = await getHorizonTrends(12);
+  if (!trends.length) return [];
+  const db = await getDb();
+  const trendIds = trends.map((t) => t.id);
+  const events = await db
+    .select()
+    .from(schema.horizonTrendEvents)
+    .where(inArray(schema.horizonTrendEvents.trendId, trendIds))
+    .orderBy(desc(schema.horizonTrendEvents.createdAt))
+    .limit(limit);
+  const titleById = new Map(trends.map((t) => [t.id, t.title]));
+  return events.map((e) => ({
+    ...e,
+    trendTitle: titleById.get(e.trendId) ?? "Trend",
+  }));
+}
+
 export async function getPipelineMetrics(): Promise<PipelineMetrics | null> {
   const edition = await getLatestEdition();
   if (!edition) return null;
@@ -243,10 +302,66 @@ export async function getSourceHealth() {
   return db.select().from(schema.sourceFeeds);
 }
 
-export async function getOrCreateStoryChat(clusterId: string) {
+/**
+ * Durable story chat — prefer narrative_id / stable_story_key so history
+ * survives cluster rebuilds; fall back to cluster_id for legacy rows.
+ */
+export async function getOrCreateStoryChat(
+  clusterId: string,
+  opts?: { narrativeId?: string | null; stableStoryKey?: string | null },
+) {
   const user = await getOwner();
   if (!user) throw new Error("No user");
   const db = await getDb();
+  const narrativeId = opts?.narrativeId ?? null;
+  const stableStoryKey = opts?.stableStoryKey?.trim() || "";
+
+  if (narrativeId) {
+    const byNarrative = await db
+      .select()
+      .from(schema.storyChats)
+      .where(
+        and(
+          eq(schema.storyChats.userId, user.id),
+          eq(schema.storyChats.narrativeId, narrativeId),
+        ),
+      )
+      .limit(1);
+    if (byNarrative[0]) {
+      if (clusterId && byNarrative[0].clusterId !== clusterId) {
+        await db
+          .update(schema.storyChats)
+          .set({ clusterId, updatedAt: new Date() })
+          .where(eq(schema.storyChats.id, byNarrative[0].id));
+      }
+      return byNarrative[0];
+    }
+  }
+
+  if (stableStoryKey) {
+    const byKey = await db
+      .select()
+      .from(schema.storyChats)
+      .where(
+        and(
+          eq(schema.storyChats.userId, user.id),
+          eq(schema.storyChats.stableStoryKey, stableStoryKey),
+        ),
+      )
+      .limit(1);
+    if (byKey[0]) {
+      await db
+        .update(schema.storyChats)
+        .set({
+          clusterId,
+          narrativeId: narrativeId ?? byKey[0].narrativeId,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.storyChats.id, byKey[0].id));
+      return byKey[0];
+    }
+  }
+
   const existing = await db
     .select()
     .from(schema.storyChats)
@@ -257,12 +372,37 @@ export async function getOrCreateStoryChat(clusterId: string) {
       ),
     )
     .limit(1);
-  if (existing[0]) return existing[0];
+  if (existing[0]) {
+    if (narrativeId || stableStoryKey) {
+      await db
+        .update(schema.storyChats)
+        .set({
+          narrativeId: narrativeId ?? existing[0].narrativeId,
+          stableStoryKey: stableStoryKey || existing[0].stableStoryKey,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.storyChats.id, existing[0].id));
+    }
+    return existing[0];
+  }
+
   const [row] = await db
     .insert(schema.storyChats)
-    .values({ userId: user.id, clusterId })
+    .values({
+      userId: user.id,
+      clusterId,
+      narrativeId: narrativeId ?? undefined,
+      stableStoryKey,
+    })
     .returning();
   return row!;
+}
+
+export async function clearStoryChatHistory(chatId: string) {
+  const db = await getDb();
+  await db
+    .delete(schema.chatMessages)
+    .where(eq(schema.chatMessages.chatId, chatId));
 }
 
 export async function getChatMessages(chatId: string) {

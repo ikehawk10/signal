@@ -171,4 +171,19 @@ Detailed scheduling belongs in [ROADMAP.md](ROADMAP.md). Prompt/model choices th
 
 ---
 
-*Proposal — calibrate thresholds with real fixtures before treating them as hard gates.*
+## 9. Phase 3 eval expansion (shipped)
+
+Deterministic suites under `packages/evals/cases/`:
+
+| Suite | Focus |
+| --- | --- |
+| `golden.json` | Grounding, framing, injection, prediction, discovery |
+| `hard.json` | Adversarial / syndicate / forecast-not-fact |
+| `phase3.json` | Trust notes, horizon distinctness, depth/non-truncation, consumer UX hygiene, reliability labels |
+
+**CI gate:** all three suites must pass 100% on the heuristic path.  
+**Live Ollama / live OpenAI:** optional founder-side only — never fabricated by remote agents. See [PHASE_3_CONTRACTS.md](PHASE_3_CONTRACTS.md) and [EVAL_RESULTS.md](EVAL_RESULTS.md).
+
+---
+
+*Proposal — calibrate thresholds with real fixtures before treating them as hard gates. Phase 3 fixture gates are active in CI.*

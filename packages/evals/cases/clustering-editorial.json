@@ -1,0 +1,103 @@
+[
+  {
+    "id": "same-event-independent",
+    "tags": ["clustering", "corroboration"],
+    "articles": [
+      {
+        "id": "a1",
+        "title": "Central banks hold rates as inflation cools",
+        "url": "https://www.reuters.com/fixture/rates-a",
+        "publisher": "Reuters",
+        "publishedAt": "2026-12-01T12:00:00.000Z"
+      },
+      {
+        "id": "a2",
+        "title": "Central banks keep rates unchanged amid cooling inflation",
+        "url": "https://apnews.com/fixture/rates-b",
+        "publisher": "Associated Press",
+        "publishedAt": "2026-12-01T13:00:00.000Z"
+      }
+    ],
+    "expectSameCluster": [["a1", "a2"]]
+  },
+  {
+    "id": "duplicate-url",
+    "tags": ["clustering", "duplicate"],
+    "articles": [
+      {
+        "id": "d1",
+        "title": "Vaccine trial reports strong immune response",
+        "url": "https://www.reuters.com/fixture/vax?utm_source=x",
+        "publisher": "Reuters",
+        "publishedAt": "2026-12-01T10:00:00.000Z"
+      },
+      {
+        "id": "d2",
+        "title": "Vaccine trial reports strong immune response",
+        "url": "https://www.reuters.com/fixture/vax",
+        "publisher": "Reuters",
+        "publishedAt": "2026-12-01T10:05:00.000Z"
+      }
+    ],
+    "expectSameCluster": [["d1", "d2"]]
+  },
+  {
+    "id": "related-but-distinct-markets",
+    "tags": ["clustering", "distinct"],
+    "articles": [
+      {
+        "id": "m1",
+        "title": "European markets rise as inflation cools in Germany",
+        "url": "https://example.com/eu",
+        "publisher": "BBC",
+        "publishedAt": "2026-11-01T12:00:00.000Z",
+        "topics": ["business"]
+      },
+      {
+        "id": "m2",
+        "title": "Asian markets fall after Japan inflation surprise",
+        "url": "https://example.com/asia",
+        "publisher": "Reuters",
+        "publishedAt": "2026-11-10T12:00:00.000Z",
+        "topics": ["business"]
+      }
+    ],
+    "expectDifferentCluster": [["m1", "m2"]]
+  },
+  {
+    "id": "stale-incomplete-reject",
+    "tags": ["quality", "incomplete"],
+    "quality": {
+      "title": "Update",
+      "snippet": "",
+      "expectRejected": true
+    }
+  },
+  {
+    "id": "editorial-over-viral",
+    "tags": ["ranking", "editorial"],
+    "ranking": {
+      "prefs": {
+        "categories": [{ "category": "technology", "weight": 1 }],
+        "briefingLength": 5
+      },
+      "stories": [
+        {
+          "id": "viral",
+          "title": "Celebrity notebook restoration goes viral",
+          "topics": ["culture"],
+          "globalImportance": 0.2,
+          "popularityScore": 0.99
+        },
+        {
+          "id": "rates",
+          "title": "Central banks hold rates amid inflation uncertainty",
+          "topics": ["business"],
+          "globalImportance": 0.9,
+          "popularityScore": 0.05
+        }
+      ],
+      "expectTopId": "rates"
+    }
+  }
+]

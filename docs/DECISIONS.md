@@ -157,19 +157,71 @@ Format inspired by lightweight ADRs without the ceremony.
 | D12 | 2026-12-02 | Fixture vs live ingest never silently mixed in one pipeline run | Phase 2 lead (review should-fix) |
 | D9 | 2026-12-02 | **Coverage modes** headline/excerpt only from RSS; refuse full/paywall bypass | Phase 2 lead |
 | D10 | 2026-12-02 | Story chat grounded + voice-ready schema; **no realtime voice** | Phase 2 lead |
+| D13 | 2026-12-02 | **Consumer vs DevPanel split** — raw RSS/HTTP/provider diagnostics never in edition banner; calm paraphrases only | Phase 3 Agent 5 |
+| D14 | 2026-12-02 | **Citation ≠ correctness** — `EvidenceIntegrity.trustNotes` required; grounding proves allowlisted provenance only | Phase 3 Agent 5 |
+| D15 | 2026-12-02 | **Empty RSS = health failure** — never fabricate articles to fill broken feeds (Reuters disabled, not silently swapped) | Phase 3 Agent 5 (+ Agent 1) |
+| D16 | 2026-12-02 | **Eval layers separated** — fixture/heuristic CI gate; live Ollama founder-only; agents must not claim MacBook Ollama | Phase 3 Agent 5 |
 | D17 | 2026-12-02 | **AI reasoning depth (Agent 2):** truncation hygiene; story-specific why/implications; semantic quoteSpan⊆snippet + narrative overlap checks; adaptive single-pass depth; founder Ollama budget baselines; compare harness; live Ollama unverified in agents | Phase 3 Agent 2 |
+| D18 | 2026-12-02 | **Horizon ≠ Briefing** — eligibility-gated trends (not recycled headlines); durable `horizon_trends`; attributed forecasts + lifecycle; 3–5 entry UX. See `docs/PHASE_3_HORIZON.md` | Phase 3 Agent 3 |
+| D19 | 2026-12-02 | **Durable personalization** — explicit vs inferred prefs, feedback→inspectable updates, durable narrative IDs, material-change taxonomy, bounded chat tied to narrative/stable keys, in-app notification dedupe, local-by-default privacy. See [adr/P3-04-personalization-narrative-memory.md](adr/P3-04-personalization-narrative-memory.md) + [PRIVACY_PERSONALIZATION.md](PRIVACY_PERSONALIZATION.md) | Phase 3 Agent 4 (renumbered from claimed D13) |
 
----
+### D13 — Consumer diagnostics boundary
 
-## D17 — AI reasoning quality (Phase 3 Agent 2)
+| | |
+| --- | --- |
+| **Context** | Pipeline warnings included raw `RSS fetch failed 404…` strings in the edition banner. |
+| **Decision** | `partitionWarnings` routes technical diagnostics to DevPanel; banner keeps DEGRADED/fixture/source-unavailable paraphrases. |
+| **Status** | Accepted (Phase 3) |
+
+### D14 — Citation provenance vs truth
+
+| | |
+| --- | --- |
+| **Context** | Users may treat a blue link as proof the claim is true. |
+| **Decision** | Explicit trust note on every evidence integrity block: citation URL ≠ correctness. |
+| **Status** | Accepted (Phase 3) |
+
+### D15 — Broken feed handling
+
+| | |
+| --- | --- |
+| **Context** | Reuters agency feed 404s; `fetchRssFeed` returns empty without throwing. |
+| **Decision** | Disable `reuters-world` with explicit reason; keep name (no silent publisher swap). Empty RSS ⇒ health fail; no fabricated fill. |
+| **Status** | Accepted (Phase 3) |
+
+### D16 — Live Ollama claims
+
+| | |
+| --- | --- |
+| **Context** | Remote agents cannot reach founder localhost:11434. |
+| **Decision** | Never fabricate live Ollama metrics or pass rates; document unverified; founder runs `pnpm eval:ollama`. |
+| **Status** | Accepted (Phase 3) |
+
+### D17 — AI reasoning quality (Phase 3 Agent 2)
 
 | | |
 | --- | --- |
 | **Context** | Local Qwen3 4B runs, but analysis was shallow/generic; RSS truncation leaked into prose; URL allowlisting was mistaken for semantic proof. #8 already landed schema format, Zod, one repair, validate-then-cache. Agent 5 owns D13–D16 (UX/trust/evals). |
 | **Decision** | (1) Truncation hygiene without ellipsis artifacts. (2) Story-specific stakes/watchpoints; explicit uncertainty/insufficient-evidence abstention. (3) Semantic quoteSpan⊆snippet + light narrative↔source overlap checks in the LLM path (URL ≠ truth). (4) Adaptive depth (`short`/`standard`/`deep`) still **one** model call (+ optional repair) — deterministic evidence pack, not five stage calls. (5) Default Ollama budgets aligned to one observed founder success (`NUM_PREDICT=2048`, `NUM_CTX=8192`, `TIMEOUT_MS=600000`) — not a fabricated benchmark. (6) Reject truncated (`done_reason=length`) outputs as publishable analysis. (7) `pnpm llm:compare` harness for heuristic vs optional live providers. (8) Never claim founder MacBook Ollama metrics from agent VMs. |
 | **Ownership** | `packages/llm/**` (Agent 2). Domain schemas/evidence/trust remain Agent 5 — call, don’t fork. |
-| **Status** | Accepted for Phase 3 PR |
+| **Status** | Accepted for Phase 3 (merged to main via #9) |
 | **Live verification** | **Unverified** on founder Ollama — agent environments cannot reach localhost:11434 |
+
+### D18 — Horizon distinctness (Phase 3 Agent 3)
+
+| | |
+| --- | --- |
+| **Context** | Horizon risked recycling Briefing headlines. |
+| **Decision** | Eligibility-gated trends; durable horizon trends; attributed forecasts + lifecycle; distinct UX. |
+| **Status** | Accepted (Phase 3) |
+
+### D19 — Durable personalization (Phase 3 Agent 4)
+
+| | |
+| --- | --- |
+| **Context** | Preferences and narratives must survive rebuilds without filter bubbles or opaque ranking. |
+| **Decision** | Explicit vs inferred prefs; feedback→inspectable updates; durable narrative IDs; material-change taxonomy; bounded chat memory; in-app notification dedupe; local-by-default privacy (ADR P3-04). |
+| **Status** | Accepted (Phase 3) — integrated as D19 (Agent 4 originally claimed D13) |
 
 ---
 

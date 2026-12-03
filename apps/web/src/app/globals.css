@@ -642,6 +642,130 @@ main {
   border-top: 1px dashed var(--rule);
 }
 
+.horizon-legend {
+  margin: 0 0 1.75rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--rule);
+  max-width: 44rem;
+}
+
+.horizon-legend ul {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.horizon-legend li {
+  display: flex;
+  gap: 0.55rem;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.horizon-board {
+  margin-top: 1.5rem;
+}
+
+.horizon-split {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.25rem;
+}
+
+@media (min-width: 820px) {
+  .horizon-split {
+    grid-template-columns: 1fr 1fr;
+    gap: 1.75rem;
+  }
+}
+
+.horizon-chip-list {
+  list-style: none;
+  margin: 0.65rem 0 0;
+  padding: 0;
+  max-width: 44rem;
+}
+
+.horizon-chip-list li {
+  padding: 0.7rem 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--rule) 70%, transparent);
+  line-height: 1.45;
+}
+
+.badge-fact {
+  background: color-mix(in oklab, var(--exp-horizon) 14%, var(--paper));
+}
+
+.badge-expert {
+  background: color-mix(in oklab, #6b5a3e 16%, var(--paper));
+}
+
+.badge-signal {
+  background: color-mix(in oklab, var(--exp-horizon) 22%, var(--paper));
+}
+
+.horizon-entry-list {
+  display: grid;
+  gap: 1.75rem;
+  margin-top: 1rem;
+}
+
+.horizon-entry {
+  padding: 1.25rem 0 1.5rem;
+  border-top: 1px solid var(--rule);
+}
+
+.horizon-entry-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.55rem;
+}
+
+.horizon-entry-title {
+  font-family: var(--font-display, Georgia, "Times New Roman", serif);
+  font-size: clamp(1.35rem, 2.2vw, 1.85rem);
+  line-height: 1.2;
+  margin: 0 0 0.35rem;
+  max-width: 40rem;
+}
+
+.horizon-entry-block {
+  margin-top: 0.95rem;
+  max-width: 44rem;
+}
+
+.horizon-entry-forecasts {
+  margin-top: 1rem;
+  max-width: 44rem;
+}
+
+.horizon-entry-forecasts ul {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+
+.horizon-entry-forecasts li {
+  padding: 0.65rem 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--rule) 70%, transparent);
+}
+
+.horizon-timeline {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  max-width: 44rem;
+}
+
+.horizon-timeline li {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--rule) 70%, transparent);
+}
+
 .discovery-aside {
   margin: 0 0 1.25rem;
   padding: 1rem 0 1rem 1rem;

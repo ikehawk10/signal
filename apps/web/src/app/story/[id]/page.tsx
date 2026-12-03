@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { clearChatHistoryAction } from "@/app/preferences/feedback-actions";
 import { DevPanel } from "@/components/DevPanel";
 import { MediaIndicators } from "@/components/MediaIndicators";
 import { SiteHeader } from "@/components/SiteHeader";
 import { StoryChat } from "@/components/StoryChat";
+import { StoryFeedback } from "@/components/StoryFeedback";
 import { TopicVisual } from "@/components/TopicVisual";
 import { getNotifications, getPipelineMetrics, getStory } from "@/lib/data";
 
@@ -104,6 +106,14 @@ export default async function StoryPage({
                     unsupported: {analysis.evidenceIntegrity.unsupportedClaimCount}
                   </li>
                   <li>Coverage mode: {analysis.evidenceIntegrity.coverageMode}</li>
+                  {(analysis.evidenceIntegrity.trustNotes?.length
+                    ? analysis.evidenceIntegrity.trustNotes
+                    : [
+                        "A citation URL proves grounding to provided sources — not that the claim is correct.",
+                      ]
+                  ).map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
                   {analysis.evidenceIntegrity.independenceNotes.map((n) => (
                     <li key={n}>{n}</li>
                   ))}
@@ -219,7 +229,21 @@ export default async function StoryPage({
           </ul>
         </section>
 
+        <StoryFeedback
+          clusterId={id}
+          narrativeId={cluster.narrativeId}
+          title={cluster.canonicalTitle}
+          topics={topics}
+        />
+
         <StoryChat clusterId={id} />
+
+        <form action={clearChatHistoryAction} style={{ marginTop: "0.75rem" }}>
+          <input type="hidden" name="clusterId" value={id} />
+          <button type="submit" className="btn secondary" style={{ fontSize: "0.85rem" }}>
+            Clear conversation history for this story
+          </button>
+        </form>
 
         <DevPanel
           modelInfo={modelInfo}

@@ -1,4 +1,7 @@
-/** Pure clustering helpers — no I/O. No vector DB: title/entity/time/topic heuristics suffice at Phase 2 scale. */
+/** Pure clustering helpers — no I/O.
+ * Embeddings deferred: title/entity/time/topic heuristics remain sufficient at
+ * current corpus size and founder hardware; revisit only with measured need.
+ */
 
 import type { RelationKind } from "./schemas.js";
 
@@ -81,7 +84,6 @@ export function canonicalizeUrl(url: string): string {
     }
     let path = u.pathname.replace(/\/+$/, "");
     if (path === "") path = "/";
-    // Strip common mobile / amp prefixes that create duplicate URLs
     path = path.replace(/^\/amp(?=\/)/, "");
     return `${u.protocol}//${u.host.toLowerCase()}${path}${u.search}`;
   } catch {
@@ -89,16 +91,33 @@ export function canonicalizeUrl(url: string): string {
   }
 }
 
-/** Extract coarse entities (capitalized multi-word + known tokens) from titles. */
-export function extractEntities(title: string): string[] {
+/** Proper / named entities only — used to separate related-but-distinct events. */
+export function extractNamedEntities(title: string): string[] {
   const entities = new Set<string>();
   const proper = title.match(
-    /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+|\b(?:UN|NATO|EU|Fed|WHO|IMF|AI)\b)/g,
+    /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+|\b(?:UN|NATO|EU|Fed|WHO|IMF|AI|CDC|FDA|NASA|MIT|Japan|Germany|China|Ukraine|Israel)\b)/g,
   );
   for (const p of proper ?? []) entities.add(p.toLowerCase());
+  // Title-case single tokens often signal places/orgs in headlines.
+  for (const raw of title.split(/\s+/)) {
+    const cleaned = raw.replace(/[^A-Za-z]/g, "");
+    if (
+      cleaned.length > 3 &&
+      /^[A-Z][a-z]+$/.test(cleaned) &&
+      !STOP.has(cleaned.toLowerCase())
+    ) {
+      entities.add(cleaned.toLowerCase());
+    }
+  }
+  return [...entities];
+}
+
+/** Extract coarse entities (named + topical tokens) from titles. */
+export function extractEntities(title: string): string[] {
+  const entities = new Set<string>(extractNamedEntities(title));
   for (const t of tokenizeTitle(title)) {
     if (
-      /bank|conflict|border|vaccine|climate|chip|hospital|reef|manuscript|trade|cyber/.test(
+      /bank|conflict|border|vaccine|climate|chip|hospital|reef|manuscript|trade|cyber|corridor|inflation|rate/.test(
         t,
       )
     ) {
@@ -145,6 +164,7 @@ const SYNDICATE_HINTS = [
 
 /**
  * Classify how a member relates to the cluster representative.
+ * Distinguishes duplicate / syndicate / corroboration / new_development / related.
  */
 export function classifyRelation(
   member: ClusterableArticle,
@@ -168,26 +188,65 @@ export function classifyRelation(
 
   const wireLike =
     SYNDICATE_HINTS.some((re) => re.test(member.publisher)) ||
-    SYNDICATE_HINTS.some((re) => re.test(member.title));
+    SYNDICATE_HINTS.some((re) => re.test(member.title)) ||
+    SYNDICATE_HINTS.some((re) => re.test(representative.publisher));
   if (wireLike && similarity >= 0.45 && entityOverlap >= 0.3) {
     return "syndicate";
+  }
+
+  // Follow-up: shared entities, later in time, moderate lexical overlap.
+  if (
+    entityOverlap >= 0.45 &&
+    hours != null &&
+    hours > 6 &&
+    similarity >= 0.28 &&
+    similarity < 0.72
+  ) {
+    return "new_development";
   }
 
   if (similarity >= 0.55 && entityOverlap >= 0.4) {
     return "corroboration";
   }
 
-  if (
-    entityOverlap >= 0.45 &&
-    hours != null &&
-    hours > 6 &&
-    similarity >= 0.28
-  ) {
-    return "new_development";
-  }
-
   if (similarity >= 0.34 || entityOverlap >= 0.5) return "related";
   return "related";
+}
+
+/**
+ * Related-but-distinct guard: high shared stopwordy vocab without entity/time
+ * alignment should NOT merge into the same event cluster.
+ */
+export function shouldMergeArticles(
+  candidate: ClusterableArticle,
+  representative: ClusterableArticle,
+  combinedScore: number,
+  threshold: number,
+): boolean {
+  if (combinedScore < threshold) return false;
+  const namedA = extractNamedEntities(candidate.title);
+  const namedB = extractNamedEntities(representative.title);
+  const namedOverlap = jaccard(namedA, namedB);
+  const topicalOverlap = jaccard(
+    extractEntities(candidate.title),
+    extractEntities(representative.title),
+  );
+  const hours = hoursBetween(candidate.publishedAt, representative.publishedAt);
+  const titleScore = titleSimilarity(candidate.title, representative.title);
+
+  // Non-empty, disjoint named entities → related-but-distinct (shared vocab only).
+  if (namedA.length > 0 && namedB.length > 0 && namedOverlap === 0 && combinedScore < 0.75) {
+    return false;
+  }
+  // Pure lexical collision across distant times with weak entities → distinct events.
+  if (topicalOverlap < 0.2 && hours != null && hours > 72 && combinedScore < 0.6) {
+    return false;
+  }
+  // Same generic topic words (e.g. "market", "rates") but different named entities.
+  if (namedOverlap === 0 && combinedScore < 0.55 && titleScore < 0.5) {
+    return false;
+  }
+  return true;
 }
 
 function stableClusterKey(title: string, entities: string[]): string {
@@ -197,7 +256,8 @@ function stableClusterKey(title: string, entities: string[]): string {
 
 /**
  * Greedy clustering by title Jaccard + entity overlap + same-canonical-URL merge.
- * Embeddings deferred: no measured need vs title/entity heuristics at current corpus size.
+ * Preserves stableKey from title+entity fingerprint for cross-run identity
+ * (Agent 4 narrative continuity can key off stableKey).
  */
 export function clusterArticles(
   articles: ClusterableArticle[],
@@ -245,14 +305,27 @@ export function clusterArticles(
         )
           ? 0.05
           : 0;
-      const score = Math.min(1, titleScore * 0.75 + entityScore * 0.25 + topicBoost);
+      // Snippet overlap as a light semantic proxy (no embedding infra).
+      let snippetBoost = 0;
+      if (article.snippet && clusters[i]!.representative.snippet) {
+        const sa = tokenizeTitle(article.snippet).slice(0, 24);
+        const sb = tokenizeTitle(clusters[i]!.representative.snippet!).slice(0, 24);
+        snippetBoost = jaccard(sa, sb) * 0.08;
+      }
+      const score = Math.min(
+        1,
+        titleScore * 0.7 + entityScore * 0.22 + topicBoost + snippetBoost,
+      );
       if (score > bestScore) {
         bestScore = score;
         bestIdx = i;
       }
     }
 
-    if (bestIdx >= 0 && bestScore >= threshold) {
+    if (
+      bestIdx >= 0 &&
+      shouldMergeArticles(article, clusters[bestIdx]!.representative, bestScore, threshold)
+    ) {
       const cluster = clusters[bestIdx]!;
       cluster.ids.push(article.id);
       cluster.scores[article.id] = bestScore;
@@ -298,4 +371,15 @@ export function contentHash(parts: string[]): string {
     h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
   }
   return h.toString(16).padStart(16, "0");
+}
+
+/** Pairwise labeled evaluation helper for clustering precision/recall tests. */
+export function pairInSameCluster(
+  clusters: ArticleCluster[],
+  idA: string,
+  idB: string,
+): boolean {
+  return clusters.some(
+    (c) => c.articleIds.includes(idA) && c.articleIds.includes(idB),
+  );
 }

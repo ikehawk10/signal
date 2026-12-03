@@ -36,7 +36,33 @@ const PHASE2_NEW_TABLES = [
   "story_chats",
   "chat_messages",
   "forecasts",
+  "horizon_trends",
+  "horizon_trend_events",
 ];
+
+const PHASE3_ADDITIVE_COLUMNS: Record<string, string[]> = {
+  narratives: [
+    "durable_key",
+    "identity_kind",
+    "current_state",
+    "why_it_matters_now",
+    "uncertainties_json",
+    "last_change_kind",
+    "last_change_summary",
+  ],
+  narrative_events: [
+    "change_kind",
+    "why_it_matters",
+    "dedupe_key",
+    "evidence_json",
+    "is_ai_speculation",
+  ],
+  notifications: ["narrative_id", "dedupe_key"],
+  story_chats: ["narrative_id", "stable_story_key"],
+  forecasts: ["narrative_id"],
+};
+
+const PHASE3_NEW_TABLES = ["preference_feedback"];
 
 const PHASE2_INDEXES = [
   "raw_articles_url_uidx",
@@ -44,6 +70,7 @@ const PHASE2_INDEXES = [
   "cluster_articles_uidx",
   "editions_user_date_version_uidx",
   "jobs_job_key_uidx",
+  "horizon_trends_user_stable_uidx",
 ];
 
 let client: PGlite | null = null;
@@ -197,6 +224,24 @@ async function assertPhase2Schema(db: PGlite): Promise<void> {
   expect(nullability.rows[0]?.is_nullable).toBe("YES");
 }
 
+async function assertPhase3PersonalizationSchema(db: PGlite): Promise<void> {
+  for (const [table, columns] of Object.entries(PHASE3_ADDITIVE_COLUMNS)) {
+    for (const column of columns) {
+      expect(await columnExists(db, table, column), `${table}.${column}`).toBe(
+        true,
+      );
+    }
+  }
+  for (const table of PHASE3_NEW_TABLES) {
+    expect(await tableExists(db, table), table).toBe(true);
+  }
+  const chatNull = await db.query<{ is_nullable: string }>(
+    `SELECT is_nullable FROM information_schema.columns
+     WHERE table_name = 'story_chats' AND column_name = 'cluster_id'`,
+  );
+  expect(chatNull.rows[0]?.is_nullable).toBe("YES");
+}
+
 describe("Phase 2 DB migration order", () => {
   it("documents dependency-safe step order", () => {
     expect(MIGRATION_STEPS.map((s) => s.name)).toEqual([
@@ -205,6 +250,7 @@ describe("Phase 2 DB migration order", () => {
       "alter_constraints",
       "create_indexes",
       "drop_legacy_indexes",
+      "phase3_personalization",
     ]);
   });
 
@@ -215,6 +261,7 @@ describe("Phase 2 DB migration order", () => {
 
     await applyMigrations(db);
     await assertPhase2Schema(db);
+    await assertPhase3PersonalizationSchema(db);
 
     const users = await db.query<{ email: string; name: string }>(
       `SELECT email, name FROM users WHERE id = $1`,
@@ -270,12 +317,14 @@ describe("Phase 2 DB migration order", () => {
     await applyMigrations(db);
     await applyMigrations(db);
     await assertPhase2Schema(db);
+    await assertPhase3PersonalizationSchema(db);
   });
 
   it("works on a fresh database", async () => {
     const db = await openMemoryDb();
     await applyMigrations(db);
     await assertPhase2Schema(db);
+    await assertPhase3PersonalizationSchema(db);
   });
 
   it("recovers after failing at the old index-before-column order", async () => {
