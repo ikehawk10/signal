@@ -122,11 +122,25 @@ export const RankingDimensionSchema = z.object({
     "worldview_expansion",
     "urgency",
     "prior_knowledge",
+    /** Additive Phase 4 dimensions (Agent 3). */
+    "geographic_importance",
+    "policy_implications",
+    "material_change",
   ]),
   score: z.number().min(0).max(1),
   note: z.string(),
 });
 export type RankingDimension = z.infer<typeof RankingDimensionSchema>;
+
+/** Global vs personal placement — not every story is “Relevant to you”. */
+export const RelevancePlacementSchema = z.enum([
+  "globally_important",
+  "personally_relevant",
+  "both",
+  "worth_discovering",
+  "none",
+]);
+export type RelevancePlacement = z.infer<typeof RelevancePlacementSchema>;
 
 export const RankingExplanationSchema = z.object({
   whyIncluded: z.string(),
@@ -137,6 +151,9 @@ export const RankingExplanationSchema = z.object({
     .default(
       "Scores are ordinal aids, not precise measurements of importance.",
     ),
+  /** Additive Phase 4 — distinguishes global vs personal labels. */
+  relevancePlacement: RelevancePlacementSchema.optional(),
+  relevancePlacementNote: z.string().optional(),
 });
 export type RankingExplanation = z.infer<typeof RankingExplanationSchema>;
 

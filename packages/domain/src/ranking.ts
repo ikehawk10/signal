@@ -11,6 +11,10 @@ import {
   type RankableStory,
 } from "./personalization.js";
 import {
+  classifyRelevancePlacement,
+  relevanceBadgeLabel,
+} from "./relevance-placement.js";
+import {
   selectDiscoveryStories,
   selectForExperiences,
   selectHorizonStories,
@@ -52,6 +56,34 @@ function longTermScore(story: SignificanceInput): number {
   if (/climate|treaty|constitution|infrastructure|pandemic|ai regulation|demograph/.test(hay))
     return 0.8;
   return clamp01(story.globalImportance * 0.7 + (story.discoveryScore ?? 0.3) * 0.3);
+}
+
+function geographicScore(story: SignificanceInput): number {
+  const hay = `${story.title} ${story.summary ?? ""}`.toLowerCase();
+  if (
+    /\b(ukraine|israel|gaza|taiwan|china|washington|beijing|brussels|united nations|nato)\b/.test(
+      hay,
+    )
+  ) {
+    return 0.75;
+  }
+  if (story.topics.includes("world") || story.topics.includes("security")) return 0.6;
+  if (story.topics.includes("local")) return 0.35;
+  return 0.4;
+}
+
+function policyScore(story: SignificanceInput): number {
+  const hay = `${story.title} ${story.summary ?? ""} ${story.topics.join(" ")}`.toLowerCase();
+  if (/policy|regulation|legislation|treaty|sanctions|tariff|federal reserve|central bank/.test(hay))
+    return 0.8;
+  if (story.topics.includes("politics")) return 0.65;
+  return 0.35;
+}
+
+function materialChangeScore(story: SignificanceInput): number {
+  if (story.materialUpdate) return 0.85;
+  if (story.previouslyReported) return 0.35;
+  return 0.55;
 }
 
 /**
@@ -183,6 +215,25 @@ export function scoreSignificance(
         ? "User likely already knows this thread — prefer material updates."
         : "No strong prior-knowledge signal.",
     },
+    {
+      key: "geographic_importance",
+      score: geographicScore(story),
+      note: "Geographic scale / hotspot relevance — not local engagement bait.",
+    },
+    {
+      key: "policy_implications",
+      score: policyScore(story),
+      note: "Likely policy, regulatory, or institutional consequences.",
+    },
+    {
+      key: "material_change",
+      score: materialChangeScore(story),
+      note: story.materialUpdate
+        ? "Material change since previous coverage."
+        : story.previouslyReported
+          ? "Continuation without a clear material delta."
+          : "First appearance in this narrative window.",
+    },
   ];
 }
 
@@ -220,16 +271,22 @@ export function explainInclusion(
     ? ` Publishers: ${[...new Set(pubs)].slice(0, 4).join(", ")}.`
     : "";
 
+  const placement = classifyRelevancePlacement(story, prefs);
+  const badge = relevanceBadgeLabel(placement.placement);
+  const personalBadgeNote = placement.showRelevantToYouBadge
+    ? " (personal badge: Relevant to you)"
+    : " (no personal badge)";
+
   const why =
     opts.experience === "discovery"
-      ? `Included in Discovery for novelty/overlooked or constructive value (worldview ${((byKey.worldview_expansion?.score ?? 0) * 100) | 0}/100 ordinal). Top signals: ${topBrief}.${pubNote}`
+      ? `Included in Discovery for novelty/overlooked or constructive value (worldview ${((byKey.worldview_expansion?.score ?? 0) * 100) | 0}/100 ordinal). Placement: ${placement.placement}. Top signals: ${topBrief}.${pubNote}`
       : opts.experience === "horizon"
-        ? `Included in Horizon for structural / forecast fit (global ${(byKey.global_consequence?.score ?? 0).toFixed(2)}, long-term ${(byKey.long_term_relevance?.score ?? 0).toFixed(2)}) — not a recycled Briefing headline. Top signals: ${topBrief}.${pubNote}`
+        ? `Included in Horizon for structural / forecast fit (global ${(byKey.global_consequence?.score ?? 0).toFixed(2)}, long-term ${(byKey.long_term_relevance?.score ?? 0).toFixed(2)}) — not a recycled Briefing headline. Placement: ${placement.placement}. Top signals: ${topBrief}.${pubNote}`
         : opts.experience === "following"
-          ? `Attached to a followed narrative because title/topic tokens matched tracked continuity. Top signals: ${topBrief}.${pubNote}`
+          ? `Attached to a followed narrative because title/topic tokens matched tracked continuity. Placement: ${placement.placement}. Top signals: ${topBrief}.${pubNote}`
           : consequential
-            ? `Lead/briefing inclusion: globally consequential floor applied so importance is not buried by preference or popularity. Top signals: ${topBrief}.${pubNote}`
-            : `Briefing inclusion: editorial blend of personal relevance and importance (rank ${opts.rank}) — not engagement/virality. Top signals: ${topBrief}.${pubNote}`;
+            ? `Lead/briefing inclusion: globally consequential floor applied so importance is not buried by preference or popularity. Placement: ${placement.placement}${personalBadgeNote}${badge && !placement.showRelevantToYouBadge ? `; surface: ${badge}` : ""}. Top signals: ${topBrief}.${pubNote}`
+            : `Briefing inclusion: editorial blend of personal relevance and importance (rank ${opts.rank}) — personal never dominates global. Placement: ${placement.placement}${personalBadgeNote}. Top signals: ${topBrief}.${pubNote}`;
 
   const topCats = [...prefs.categories]
     .sort((a, b) => b.weight - a.weight)
@@ -241,10 +298,12 @@ export function explainInclusion(
     dimensions,
     filterBubbleGuard:
       opts.experience === "briefing"
-        ? `Anti-filter-bubble: consequential stories stay eligible even outside [${topCats.join(", ") || "n/a"}]; Discovery reserves outsider/constructive slots; publisher soft-caps reduce single-feed monopoly.`
+        ? `Anti-filter-bubble: consequential stories stay eligible even outside [${topCats.join(", ") || "n/a"}]; Discovery reserves outsider/constructive slots; publisher soft-caps reduce single-feed monopoly. “Relevant to you” only when placement is personally_relevant or both.`
         : undefined,
     precisionNote:
-      "Scores are ordinal aids for ranking, not precise measurements of importance or truth. Popularity/engagement/sensationalism is not a ranking input.",
+      "Scores are ordinal aids for ranking, not precise measurements of importance or truth. Popularity/engagement/sensationalism is not a ranking input. Personal relevance does not dominate global significance.",
+    relevancePlacement: placement.placement,
+    relevancePlacementNote: placement.note,
   };
 }
 
@@ -262,5 +321,7 @@ export {
   selectHorizonStories,
   selectForExperiences,
   personalRelevance,
+  classifyRelevancePlacement,
+  relevanceBadgeLabel,
 };
 export type { RankableStory };
