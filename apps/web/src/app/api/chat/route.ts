@@ -2,17 +2,48 @@ import { NextResponse } from "next/server";
 import { getDb, schema } from "@signal/db";
 import {
   CHAT_MEMORY_MAX_PERSISTED,
+  EvidencePacketSchema,
   windowChatHistory,
   type ChatMessage,
+  type EvidencePacket,
 } from "@signal/domain";
 import { chatAboutStory } from "@signal/llm";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import {
   getChatMessages,
   getOrCreateStoryChat,
   getOwner,
   getStory,
 } from "@/lib/data";
+
+async function loadEvidencePacketForCluster(
+  clusterId: string,
+): Promise<EvidencePacket | null> {
+  try {
+    const db = await getDb();
+    const byCluster = await db
+      .select()
+      .from(schema.evidencePackets)
+      .where(eq(schema.evidencePackets.clusterId, clusterId))
+      .orderBy(desc(schema.evidencePackets.createdAt))
+      .limit(1);
+    const byEvent =
+      byCluster[0] ??
+      (
+        await db
+          .select()
+          .from(schema.evidencePackets)
+          .where(eq(schema.evidencePackets.eventId, clusterId))
+          .orderBy(desc(schema.evidencePackets.createdAt))
+          .limit(1)
+      )[0];
+    if (!byEvent?.packetJson) return null;
+    const parsed = EvidencePacketSchema.safeParse(byEvent.packetJson);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 
 export const dynamic = "force-dynamic";
 
@@ -98,6 +129,7 @@ export async function POST(req: Request) {
   // Bound prompt context — persistence prune runs after the turn.
   const windowed = windowChatHistory([...history, userMsg]);
 
+  const evidencePacket = await loadEvidencePacketForCluster(body.clusterId);
   const assistant = await chatAboutStory(
     {
       clusterTitle: story.cluster.canonicalTitle,
@@ -110,6 +142,13 @@ export async function POST(req: Request) {
         publisher: a.publisher,
       })),
       history: windowed.forPrompt,
+      evidencePacket,
+      narrativeContinuity: story.analysis.narrativeContinuity,
+      // Paid chat research stays off unless founder raises chatLimitUsd.
+      researchAuth: {
+        allowBoundedResearch: process.env.SIGNAL_CHAT_RESEARCH === "1",
+        estimatedResearchUsd: 0,
+      },
     },
     body.text.trim(),
   );

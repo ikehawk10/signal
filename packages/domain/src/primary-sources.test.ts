@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import {
+  candidateToPrimaryDocument,
+  createPrimaryConnectorAdapter,
+  discoverAllPrimary,
+  discoverPrimary,
+  interpretPrimaryDocument,
+  parseFeedItems,
+  PRIMARY_CONNECTOR_CATALOG,
+} from "./primary-sources.js";
+
+describe("primary-source connectors", () => {
+  it("catalog prioritizes a small solid set", () => {
+    expect(PRIMARY_CONNECTOR_CATALOG.length).toBe(4);
+    expect(PRIMARY_CONNECTOR_CATALOG.map((c) => c.id).sort()).toEqual([
+      "arxiv",
+      "congress_gov",
+      "federal_reserve",
+      "sec_edgar",
+    ]);
+  });
+
+  it("fixture discover never invents empty catalogs", async () => {
+    const result = await discoverPrimary("arxiv", { mode: "fixture", limit: 2 });
+    expect(result.mode).toBe("fixture");
+    expect(result.costUsd).toBe(0);
+    expect(result.candidates.length).toBeGreaterThan(0);
+    expect(result.candidates[0]!.isFixture).toBe(true);
+    expect(result.candidates[0]!.provenance?.adapter).toBe("primary_connector");
+    expect(result.warnings.some((w) => /FIXTURE_MODE|caveat|Primary/i.test(w))).toBe(
+      true,
+    );
+  });
+
+  it("discoverAllPrimary aggregates fixture connectors", async () => {
+    const all = await discoverAllPrimary({ mode: "fixture", limitPerConnector: 1 });
+    expect(all.candidates.length).toBe(4);
+    expect(all.primaryDocumentCount).toBe(4);
+    expect(all.warnings.length).toBeGreaterThan(0);
+  });
+
+  it("adapter refuses paid allowPaid path", async () => {
+    const adapter = createPrimaryConnectorAdapter("federal_reserve", {
+      defaultMode: "fixture",
+    });
+    expect(adapter.kind).toBe("primary_connector");
+    const paid = await adapter.discover({ allowPaid: true, limit: 2 });
+    expect(paid.candidates).toEqual([]);
+    expect(paid.warnings[0]).toMatch(/REFUSED_PAID/);
+  });
+
+  it("maps candidates to primary EvidenceDocuments", async () => {
+    const { candidates } = await discoverPrimary("sec_edgar", { mode: "fixture" });
+    const doc = candidateToPrimaryDocument(candidates[0]!);
+    expect(doc.sourceClass).toBe("primary");
+    const interp = interpretPrimaryDocument(doc);
+    expect(interp.caveat).toMatch(/not open-world/i);
+    expect(interp.attribution).toMatch(/Securities and Exchange/i);
+  });
+
+  it("parses RSS/Atom without inventing missing titles", () => {
+    const xml = `<?xml version="1.0"?>
+      <rss><channel>
+        <item>
+          <title>Official release</title>
+          <link>https://example.gov/a</link>
+          <description>Body excerpt</description>
+          <pubDate>Mon, 01 Jan 2024 12:00:00 GMT</pubDate>
+        </item>
+        <item><description>orphan</description></item>
+      </channel></rss>`;
+    const items = parseFeedItems(xml);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toBe("Official release");
+    expect(items[0]!.link).toBe("https://example.gov/a");
+  });
+
+  it("health check succeeds in fixture mode", async () => {
+    const adapter = createPrimaryConnectorAdapter("congress_gov");
+    const health = await adapter.health();
+    expect(health.ok).toBe(true);
+    expect(health.articlesReturned).toBeGreaterThan(0);
+  });
+});

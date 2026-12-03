@@ -11,7 +11,7 @@ export type OpenAiReasoningEffort =
 
 /** Bump when prompt text or expected output shape changes (invalidates cache). */
 export const ANALYZE_PROMPT_VERSION = "signal-analyze-v6-adaptive-depth";
-export const CHAT_PROMPT_VERSION = "signal-chat-v4-epistemic";
+export const CHAT_PROMPT_VERSION = "signal-chat-v5-packet-aware";
 
 /**
  * Cache schema version — bump when validation/normalization rules change so

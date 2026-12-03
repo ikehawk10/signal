@@ -1,4 +1,4 @@
-import type { StoryAnalysis } from "@signal/domain";
+import { separateMediaIntelligence, type StoryAnalysis } from "@signal/domain";
 
 function formatLean(lean: string) {
   return lean.replaceAll("_", "-");
@@ -21,6 +21,13 @@ export function MediaIndicators({
 
   const claimLabels = [...new Set(analysis.claims.map((c) => c.label))].join(" / ");
   const multiSource = analysis.framing.coverageDifferences.length > 1;
+  const separated = separateMediaIntelligence({
+    framing: analysis.framing,
+    sourceLeans: analysis.sourceLeans,
+    disagreementLines: analysis.layers?.disagreement,
+    evidenceQualityNotes: analysis.evidenceIntegrity?.trustNotes,
+    evidenceSufficiency: analysis.layers?.evidenceSufficiency,
+  });
 
   return (
     <div className="media-intel">
@@ -32,6 +39,10 @@ export function MediaIndicators({
           <summary>Media intelligence</summary>
           <div className="media-intel-body">
             <dl className="media-intel-grid">
+              <div>
+                <dt>Orientation</dt>
+                <dd>{leanSummary}</dd>
+              </div>
               <div>
                 <dt>Framing</dt>
                 <dd>{analysis.framing.tone}</dd>
@@ -45,10 +56,22 @@ export function MediaIndicators({
                 <dd>{claimLabels || "—"}</dd>
               </div>
               <div>
+                <dt>Evidence quality</dt>
+                <dd style={{ fontSize: "0.9rem" }}>
+                  {separated.evidenceQuality.slice(0, 2).join(" · ") || "—"}
+                </dd>
+              </div>
+              <div>
+                <dt>Factual disagreement</dt>
+                <dd style={{ fontSize: "0.9rem" }}>
+                  {separated.factualDisagreement[0] ??
+                    "None recorded in layers/packet."}
+                </dd>
+              </div>
+              <div>
                 <dt>Note</dt>
                 <dd className="muted" style={{ fontSize: "0.9rem" }}>
-                  Political lean ≠ factual reliability. Unknown is preferred over invented
-                  certainty.
+                  Orientation ≠ reliability ≠ framing. Unknown beats invented certainty.
                 </dd>
               </div>
             </dl>
