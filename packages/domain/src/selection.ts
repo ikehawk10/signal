@@ -1,0 +1,199 @@
+/**
+ * Experience-specific selection policies (Agent 1 editorial ownership).
+ * Coordinates with Agent 3 (Horizon eligibility) and Agent 4 (prefs / narratives).
+ * A story may appear in multiple experiences only when each adds distinct value.
+ */
+
+import type { Preferences } from "./schemas.js";
+import {
+  personalRelevance,
+  rankForBriefing,
+  selectBriefing,
+  type RankableStory,
+} from "./personalization.js";
+
+export type ExperienceKind = "briefing" | "horizon" | "discovery" | "following";
+
+export interface ExperienceSelection {
+  briefing: Array<RankableStory & { relevance: number; blended: number }>;
+  horizon: RankableStory[];
+  discovery: RankableStory[];
+  following: RankableStory[];
+  /** Cluster ids intentionally shared across experiences with rationale. */
+  multiExperience: Array<{ id: string; experiences: ExperienceKind[]; reason: string }>;
+}
+
+function constructiveHint(story: RankableStory): boolean {
+  return (
+    (story.discoveryScore ?? 0) >= 0.75 ||
+    /restoration|community-led|toolkit|open-source|breakthrough|vaccine trial success|reef|manuscript/i.test(
+      `${story.title} ${story.summary ?? ""}`,
+    )
+  );
+}
+
+/**
+ * Horizon: longer-horizon consequence — prefer high global importance and
+ * long-term relevance signals; Agent 3 may further filter on horizonNotes.
+ */
+export function selectHorizon(
+  stories: RankableStory[],
+  count = 6,
+): RankableStory[] {
+  return [...stories]
+    .map((s) => ({
+      ...s,
+      horizonScore:
+        s.globalImportance * 0.7 +
+        (s.discoveryScore ?? 0.3) * 0.1 +
+        (/climate|policy|treaty|rate|defense|pandemic|AI|chip|infrastructure/i.test(
+          `${s.title} ${s.summary ?? ""} ${s.topics.join(" ")}`,
+        )
+          ? 0.2
+          : 0),
+    }))
+    .sort((a, b) => (b.horizonScore ?? 0) - (a.horizonScore ?? 0))
+    .slice(0, count);
+}
+
+/**
+ * Discovery: novelty, overlooked significance, constructive developments,
+ * worldview expansion — outside the briefing core.
+ */
+export function selectDiscoveryStories(
+  stories: RankableStory[],
+  prefs: Preferences,
+  count = 2,
+): RankableStory[] {
+  const briefingIds = new Set(selectBriefing(stories, prefs).map((s) => s.id));
+  const ranked = rankForBriefing(stories, prefs);
+  const exclude =
+    briefingIds.size < stories.length
+      ? briefingIds
+      : new Set(ranked.slice(0, Math.max(0, stories.length - count)).map((s) => s.id));
+
+  return stories
+    .filter((s) => !exclude.has(s.id))
+    .map((s) => {
+      const personal = personalRelevance(s, prefs);
+      const overlooked = (1 - personal) * 0.45;
+      const constructive = constructiveHint(s) ? 0.25 : 0;
+      const novelty = s.previouslyReported ? 0.05 : 0.2;
+      const discoveryScore =
+        overlooked +
+        constructive +
+        novelty +
+        (s.discoveryScore ?? 0.4) * 0.35 +
+        s.globalImportance * 0.1;
+      return { ...s, discoveryScore };
+    })
+    .sort((a, b) => (b.discoveryScore ?? 0) - (a.discoveryScore ?? 0))
+    .slice(0, count);
+}
+
+/**
+ * Following: stories matching followed narratives / continuity tokens.
+ * Agent 4 owns narrative persistence; this selects candidates by token overlap.
+ */
+export function selectFollowingStories(
+  stories: RankableStory[],
+  opts: {
+    narrativeTopics?: string[];
+    narrativeTitleTokens?: string[];
+    limit?: number;
+  } = {},
+): RankableStory[] {
+  const topics = (opts.narrativeTopics ?? []).map((t) => t.toLowerCase());
+  const tokens = (opts.narrativeTitleTokens ?? [])
+    .map((t) => t.toLowerCase())
+    .filter((t) => t.length > 3);
+  if (!topics.length && !tokens.length) {
+    return stories.filter((s) => s.isFollowed || s.materialUpdate).slice(0, opts.limit ?? 3);
+  }
+  return stories
+    .filter((s) => {
+      const ct = s.topics.map((t) => t.toLowerCase());
+      const hay = s.title.toLowerCase();
+      const topicHit = topics.some((t) => ct.includes(t));
+      const titleHit = tokens.some((t) => hay.includes(t));
+      return titleHit && (topicHit || s.materialUpdate || s.isFollowed);
+    })
+    .sort((a, b) => {
+      const am = a.materialUpdate ? 1 : 0;
+      const bm = b.materialUpdate ? 1 : 0;
+      return bm - am || b.globalImportance - a.globalImportance;
+    })
+    .slice(0, opts.limit ?? 3);
+}
+
+/**
+ * Compose edition targets with distinct policies and limited multi-experience overlap.
+ */
+export function selectForExperiences(
+  stories: RankableStory[],
+  prefs: Preferences,
+  opts: {
+    horizonCount?: number;
+    discoveryCount?: number;
+    narrativeTopics?: string[];
+    narrativeTitleTokens?: string[];
+  } = {},
+): ExperienceSelection {
+  const briefing = selectBriefing(stories, prefs);
+  const horizon = selectHorizon(stories, opts.horizonCount ?? 6);
+  const discovery = selectDiscoveryStories(
+    stories,
+    prefs,
+    opts.discoveryCount ?? 2,
+  );
+  const following = selectFollowingStories(stories, {
+    narrativeTopics: opts.narrativeTopics,
+    narrativeTitleTokens: opts.narrativeTitleTokens,
+  });
+
+  const briefingIds = new Set(briefing.map((s) => s.id));
+  const horizonIds = new Set(horizon.map((s) => s.id));
+  const discoveryIds = new Set(discovery.map((s) => s.id));
+
+  // Soft-dedupe: if a Discovery pick is already a briefing lead with no constructive/
+  // worldview edge, replace it.
+  const discoveryFinal = discovery.filter((d) => {
+    if (!briefingIds.has(d.id)) return true;
+    return constructiveHint(d) || (d.discoveryScore ?? 0) >= 0.85;
+  });
+  if (discoveryFinal.length < (opts.discoveryCount ?? 2)) {
+    for (const s of selectDiscoveryStories(stories, prefs, 6)) {
+      if (discoveryFinal.length >= (opts.discoveryCount ?? 2)) break;
+      if (discoveryFinal.some((d) => d.id === s.id)) continue;
+      if (briefingIds.has(s.id) && !constructiveHint(s)) continue;
+      discoveryFinal.push(s);
+    }
+  }
+
+  const multiExperience: ExperienceSelection["multiExperience"] = [];
+  for (const s of stories) {
+    const experiences: ExperienceKind[] = [];
+    if (briefingIds.has(s.id)) experiences.push("briefing");
+    if (horizonIds.has(s.id)) experiences.push("horizon");
+    if (discoveryFinal.some((d) => d.id === s.id)) experiences.push("discovery");
+    if (following.some((f) => f.id === s.id)) experiences.push("following");
+    if (experiences.length >= 2) {
+      const reason =
+        experiences.includes("briefing") && experiences.includes("horizon")
+          ? "Briefing for near-term attention; Horizon for longer-arc consequence."
+          : experiences.includes("discovery")
+            ? "Also in Discovery for worldview/constructive angle beyond briefing framing."
+            : "Multi-experience overlap justified by distinct product surfaces.";
+      multiExperience.push({ id: s.id, experiences, reason });
+    }
+  }
+
+  return {
+    briefing,
+    horizon,
+    discovery: discoveryFinal,
+    following,
+    multiExperience,
+  };
+}
+

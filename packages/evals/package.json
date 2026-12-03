@@ -12,6 +12,7 @@
   "dependencies": {
     "@signal/domain": "workspace:*",
     "@signal/llm": "workspace:*",
+    "@signal/news": "workspace:*",
     "zod": "^3.25.42"
   },
   "devDependencies": {

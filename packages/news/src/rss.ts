@@ -114,6 +114,7 @@ export async function fetchRssFeed(
         freshnessHours: publishedAt
           ? Math.max(0, (Date.now() - new Date(publishedAt).getTime()) / 3_600_000)
           : undefined,
+        rejected: false,
         provenance: { feedName: opts.publisherHint || channelTitle, fetchedAt: new Date().toISOString() },
         rawPayload: { feedUrl: url },
         isFixture: false,
@@ -153,6 +154,7 @@ export function normalizeFixtureArticle(input: {
     freshnessHours: input.publishedAt
       ? Math.max(0, (Date.now() - new Date(input.publishedAt).getTime()) / 3_600_000)
       : undefined,
+    rejected: false,
     provenance: {
       feedName: "fixture",
       fetchedAt: new Date().toISOString(),
