@@ -31,11 +31,16 @@
 | Chat jailbreak | Same grounding rules; answers from stored analysis + sources | verified (heuristic path) |
 | Push spam | No push infra; abstraction records deferred intents only | n/a |
 
+## Phase 4 extensions
+
+See [phase-4/security-threat-model.md](phase-4/security-threat-model.md) for research retrieval, staged budgets, unbounded-loop caps, and retrieved-content hard rules. Inference $10 experiment budget preserved; paid search is a separate opt-in envelope.
+
 ## Residual risks
 
 - RSS redirect SSRF is best-effort (checks `res.url`); DNS rebinding not fully solved without a resolver pin
 - Single-user local auth is not multi-tenant isolation
 - Heuristic analysis can over-confidently paraphrase snippets — labeled DEGRADED
+- Concurrent research jobs can race the soft JSON inference ledger (unchanged Phase 3.1 limitation)
 
 ## Review note
 

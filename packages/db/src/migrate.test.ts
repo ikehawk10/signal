@@ -64,6 +64,20 @@ const PHASE3_ADDITIVE_COLUMNS: Record<string, string[]> = {
 
 const PHASE3_NEW_TABLES = ["preference_feedback"];
 
+const PHASE4_NEW_TABLES = [
+  "evidence_packets",
+  "research_jobs",
+  "cost_stage_ledger",
+  "research_cache",
+];
+
+const PHASE4_SOURCE_COLUMNS = [
+  "source_id",
+  "retrieval_permission",
+  "ai_processing_permission",
+  "retention_policy",
+];
+
 const PHASE2_INDEXES = [
   "raw_articles_url_uidx",
   "story_clusters_stable_key_idx",
@@ -242,6 +256,18 @@ async function assertPhase3PersonalizationSchema(db: PGlite): Promise<void> {
   expect(chatNull.rows[0]?.is_nullable).toBe("YES");
 }
 
+async function assertPhase4ResearchSchema(db: PGlite): Promise<void> {
+  for (const table of PHASE4_NEW_TABLES) {
+    expect(await tableExists(db, table), table).toBe(true);
+  }
+  for (const column of PHASE4_SOURCE_COLUMNS) {
+    expect(await columnExists(db, "source_feeds", column), column).toBe(true);
+  }
+  expect(await indexExists(db, "evidence_packets_packet_id_uidx")).toBe(true);
+  expect(await indexExists(db, "research_jobs_idempotency_uidx")).toBe(true);
+  expect(await indexExists(db, "cost_stage_ledger_entry_uidx")).toBe(true);
+}
+
 describe("Phase 2 DB migration order", () => {
   it("documents dependency-safe step order", () => {
     expect(MIGRATION_STEPS.map((s) => s.name)).toEqual([
@@ -251,6 +277,7 @@ describe("Phase 2 DB migration order", () => {
       "create_indexes",
       "drop_legacy_indexes",
       "phase3_personalization",
+      "phase4_research",
     ]);
   });
 
@@ -262,6 +289,7 @@ describe("Phase 2 DB migration order", () => {
     await applyMigrations(db);
     await assertPhase2Schema(db);
     await assertPhase3PersonalizationSchema(db);
+    await assertPhase4ResearchSchema(db);
 
     const users = await db.query<{ email: string; name: string }>(
       `SELECT email, name FROM users WHERE id = $1`,
@@ -317,6 +345,7 @@ describe("Phase 2 DB migration order", () => {
     await applyMigrations(db);
     await applyMigrations(db);
     await assertPhase2Schema(db);
+    await assertPhase4ResearchSchema(db);
     await assertPhase3PersonalizationSchema(db);
   });
 

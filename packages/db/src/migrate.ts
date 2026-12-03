@@ -391,6 +391,90 @@ const DROP_LEGACY_INDEXES_SQL = `
 DROP INDEX IF EXISTS editions_user_date_uidx;
 `;
 
+/**
+ * Phase 4 Agent 5 — research/evidence/cost scaffolding.
+ * Additive only: preserves editions, analyses, prefs, follows, chats, llm_usage.
+ * Does NOT delete or truncate usage history.
+ */
+const PHASE4_RESEARCH_SQL = `
+CREATE TABLE IF NOT EXISTS evidence_packets (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  packet_id text NOT NULL,
+  event_id text NOT NULL,
+  durable_event_key text NOT NULL DEFAULT '',
+  cluster_id uuid REFERENCES story_clusters(id),
+  edition_id uuid REFERENCES editions(id),
+  packet_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+  sufficiency text NOT NULL DEFAULT 'insufficient',
+  coverage_label text NOT NULL DEFAULT 'discovery_only',
+  research_cost_usd double precision NOT NULL DEFAULT 0,
+  research_latency_ms double precision NOT NULL DEFAULT 0,
+  cache_hit boolean NOT NULL DEFAULT false,
+  workflow_version text NOT NULL DEFAULT 'phase4-v1',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS research_jobs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_key text NOT NULL,
+  event_id text NOT NULL,
+  idempotency_key text NOT NULL,
+  status text NOT NULL DEFAULT 'pending',
+  plan_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+  iteration integer NOT NULL DEFAULT 0,
+  cache_hit boolean NOT NULL DEFAULT false,
+  cost_usd double precision NOT NULL DEFAULT 0,
+  latency_ms double precision NOT NULL DEFAULT 0,
+  error text,
+  started_at timestamptz,
+  finished_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS cost_stage_ledger (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  entry_id text NOT NULL,
+  stage text NOT NULL,
+  provider text NOT NULL DEFAULT 'unknown',
+  model_or_sku text,
+  units double precision NOT NULL DEFAULT 0,
+  unit_kind text NOT NULL DEFAULT 'usd_direct',
+  estimated_usd double precision NOT NULL DEFAULT 0,
+  actual_usd double precision,
+  billing_status text NOT NULL DEFAULT 'estimated',
+  edition_id uuid REFERENCES editions(id),
+  event_id text,
+  job_key text,
+  notes text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS research_cache (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  cache_key text NOT NULL,
+  event_id text NOT NULL DEFAULT '',
+  workflow_version text NOT NULL DEFAULT 'phase4-v1',
+  provider_config_hash text NOT NULL DEFAULT '',
+  packet_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+  content_fingerprints_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  invalidated_at timestamptz
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS evidence_packets_packet_id_uidx ON evidence_packets(packet_id);
+CREATE UNIQUE INDEX IF NOT EXISTS research_jobs_job_key_uidx ON research_jobs(job_key);
+CREATE UNIQUE INDEX IF NOT EXISTS research_jobs_idempotency_uidx ON research_jobs(idempotency_key);
+CREATE INDEX IF NOT EXISTS cost_stage_ledger_stage_idx ON cost_stage_ledger(stage, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS cost_stage_ledger_entry_uidx ON cost_stage_ledger(entry_id);
+CREATE UNIQUE INDEX IF NOT EXISTS research_cache_key_uidx ON research_cache(cache_key);
+
+-- Additive source permission columns (Agent 1 fills; unknown until verified)
+ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS source_id text NOT NULL DEFAULT '';
+ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS retrieval_permission text NOT NULL DEFAULT 'unknown';
+ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS ai_processing_permission text NOT NULL DEFAULT 'unknown';
+ALTER TABLE source_feeds ADD COLUMN IF NOT EXISTS retention_policy text NOT NULL DEFAULT 'unknown';
+`;
+
 export const MIGRATION_STEPS = [
   { name: "create_tables", sql: CREATE_TABLES_SQL },
   { name: "add_columns", sql: ADD_COLUMNS_SQL },
@@ -398,6 +482,7 @@ export const MIGRATION_STEPS = [
   { name: "create_indexes", sql: CREATE_INDEXES_SQL },
   { name: "drop_legacy_indexes", sql: DROP_LEGACY_INDEXES_SQL },
   { name: "phase3_personalization", sql: PHASE3_PERSONALIZATION_SQL },
+  { name: "phase4_research", sql: PHASE4_RESEARCH_SQL },
 ] as const;
 
 type ExecClient = Pick<PGlite, "exec">;
@@ -412,7 +497,9 @@ export async function applyMigrations(client: ExecClient): Promise<void> {
 async function main() {
   const client = await getPGlite();
   await applyMigrations(client);
-  console.log("Migrations applied (PGlite, Phase 2 + Phase 3 personalization).");
+  console.log(
+    "Migrations applied (PGlite, Phase 2 + Phase 3 personalization + Phase 4 research scaffolding).",
+  );
   await closeDb();
 }
 

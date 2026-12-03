@@ -32,6 +32,13 @@ export const sourceFeeds = pgTable("source_feeds", {
   lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
   lastError: text("last_error"),
   consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+  /** Phase 4 additive permission fields — unknown until Agent 1 verifies. */
+  sourceId: text("source_id").notNull().default(""),
+  retrievalPermission: text("retrieval_permission").notNull().default("unknown"),
+  aiProcessingPermission: text("ai_processing_permission")
+    .notNull()
+    .default("unknown"),
+  retentionPolicy: text("retention_policy").notNull().default("unknown"),
 });
 
 export const rawArticles = pgTable(
@@ -349,8 +356,98 @@ export const horizonTrendEvents = pgTable("horizon_trend_events", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * Phase 4 — evidence packets (Agent 2 writes; Agent 4/5 read).
+ * Additive; does not replace story_analyses.
+ */
+export const evidencePackets = pgTable(
+  "evidence_packets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    packetId: text("packet_id").notNull(),
+    eventId: text("event_id").notNull(),
+    durableEventKey: text("durable_event_key").notNull().default(""),
+    clusterId: uuid("cluster_id").references(() => storyClusters.id),
+    editionId: uuid("edition_id").references(() => editions.id),
+    packetJson: jsonb("packet_json").notNull().default({}),
+    sufficiency: text("sufficiency").notNull().default("insufficient"),
+    coverageLabel: text("coverage_label").notNull().default("discovery_only"),
+    researchCostUsd: doublePrecision("research_cost_usd").notNull().default(0),
+    researchLatencyMs: doublePrecision("research_latency_ms").notNull().default(0),
+    cacheHit: boolean("cache_hit").notNull().default(false),
+    workflowVersion: text("workflow_version").notNull().default("phase4-v1"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("evidence_packets_packet_id_uidx").on(t.packetId)],
+);
+
+export const researchJobs = pgTable(
+  "research_jobs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    jobKey: text("job_key").notNull(),
+    eventId: text("event_id").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    status: text("status").notNull().default("pending"),
+    planJson: jsonb("plan_json").notNull().default({}),
+    iteration: integer("iteration").notNull().default(0),
+    cacheHit: boolean("cache_hit").notNull().default(false),
+    costUsd: doublePrecision("cost_usd").notNull().default(0),
+    latencyMs: doublePrecision("latency_ms").notNull().default(0),
+    error: text("error"),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("research_jobs_job_key_uidx").on(t.jobKey),
+    uniqueIndex("research_jobs_idempotency_uidx").on(t.idempotencyKey),
+  ],
+);
+
+/** Append-only stage ledger — never truncate existing llm_usage history. */
+export const costStageLedger = pgTable(
+  "cost_stage_ledger",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    entryId: text("entry_id").notNull(),
+    stage: text("stage").notNull(),
+    provider: text("provider").notNull().default("unknown"),
+    modelOrSku: text("model_or_sku"),
+    units: doublePrecision("units").notNull().default(0),
+    unitKind: text("unit_kind").notNull().default("usd_direct"),
+    estimatedUsd: doublePrecision("estimated_usd").notNull().default(0),
+    actualUsd: doublePrecision("actual_usd"),
+    billingStatus: text("billing_status").notNull().default("estimated"),
+    editionId: uuid("edition_id").references(() => editions.id),
+    eventId: text("event_id"),
+    jobKey: text("job_key"),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("cost_stage_ledger_entry_uidx").on(t.entryId)],
+);
+
+export const researchCache = pgTable(
+  "research_cache",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    cacheKey: text("cache_key").notNull(),
+    eventId: text("event_id").notNull().default(""),
+    workflowVersion: text("workflow_version").notNull().default("phase4-v1"),
+    providerConfigHash: text("provider_config_hash").notNull().default(""),
+    packetJson: jsonb("packet_json").notNull().default({}),
+    contentFingerprintsJson: jsonb("content_fingerprints_json").notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    invalidatedAt: timestamp("invalidated_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("research_cache_key_uidx").on(t.cacheKey)],
+);
+
 export type User = typeof users.$inferSelect;
 export type RawArticle = typeof rawArticles.$inferSelect;
 export type StoryCluster = typeof storyClusters.$inferSelect;
 export type Edition = typeof editions.$inferSelect;
 export type EditionItem = typeof editionItems.$inferSelect;
+export type EvidencePacketRow = typeof evidencePackets.$inferSelect;
+export type ResearchJobRow = typeof researchJobs.$inferSelect;

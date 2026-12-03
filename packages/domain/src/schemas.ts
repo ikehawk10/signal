@@ -512,6 +512,43 @@ export const PipelineMetricsSchema = z.object({
       remainingBudgetUsd: z.number().nonnegative().optional(),
     })
     .optional(),
+  /**
+   * Phase 4 research funnel — additive; siblings populate when research path is live.
+   * Shape mirrors DiagnosticsFunnel but stays optional for Phase 3.1 editions.
+   */
+  phase4: z
+    .object({
+      researchEnabled: z.boolean().default(false),
+      researchQueriesExecuted: z.number().int().nonnegative().default(0),
+      documentsRetrieved: z.number().int().nonnegative().default(0),
+      evidencePacketsBuilt: z.number().int().nonnegative().default(0),
+      verificationFailures: z.number().int().nonnegative().default(0),
+      primarySourceCoverageCount: z.number().int().nonnegative().default(0),
+      independentSourcesPerEventAvg: z.number().nonnegative().optional(),
+      costByStage: z
+        .array(
+          z.object({
+            stage: z.string(),
+            spentUsd: z.number().nonnegative(),
+            limitUsd: z.number().nonnegative().optional(),
+            remainingUsd: z.number().nonnegative().optional(),
+            calls: z.number().int().nonnegative().optional(),
+          }),
+        )
+        .default([]),
+      stageLatencyMs: z.record(z.number()).optional(),
+      editionCompletion: z
+        .enum(["pending", "running", "ok", "degraded", "failed"])
+        .optional(),
+      cacheHitRates: z
+        .object({
+          llm: z.number().optional(),
+          research: z.number().optional(),
+          embeddings: z.number().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   warnings: z.array(z.string()).default([]),
 });
 export type PipelineMetrics = z.infer<typeof PipelineMetricsSchema>;

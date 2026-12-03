@@ -15,3 +15,4 @@ export * from "./publishers.js";
 export * from "./identities.js";
 export * from "./security.js";
 export * from "./trust.js";
+export * from "./phase4/index.js";

@@ -124,6 +124,54 @@ export function DevPanel({
               ) : (
                 <li>Source health: fixture-only run</li>
               )}
+              {metrics.phase4 ? (
+                <li>
+                  Phase 4 funnel · research{" "}
+                  <code>{metrics.phase4.researchEnabled ? "on" : "off"}</code>
+                  {" · "}queries{" "}
+                  <code>{metrics.phase4.researchQueriesExecuted}</code>
+                  {" · "}docs <code>{metrics.phase4.documentsRetrieved}</code>
+                  {" · "}packets{" "}
+                  <code>{metrics.phase4.evidencePacketsBuilt}</code>
+                  {" · "}verify fails{" "}
+                  <code>{metrics.phase4.verificationFailures}</code>
+                  {" · "}primary{" "}
+                  <code>{metrics.phase4.primarySourceCoverageCount}</code>
+                  {typeof metrics.phase4.independentSourcesPerEventAvg ===
+                  "number" ? (
+                    <>
+                      {" · "}indep/event avg{" "}
+                      <code>
+                        {metrics.phase4.independentSourcesPerEventAvg.toFixed(1)}
+                      </code>
+                    </>
+                  ) : null}
+                  {metrics.phase4.editionCompletion ? (
+                    <>
+                      {" · "}edition{" "}
+                      <code>{metrics.phase4.editionCompletion}</code>
+                    </>
+                  ) : null}
+                  {metrics.phase4.costByStage?.length ? (
+                    <>
+                      {" · "}cost stages{" "}
+                      <code>
+                        {metrics.phase4.costByStage
+                          .map(
+                            (s) =>
+                              `${s.stage}:$${s.spentUsd.toFixed(4)}`,
+                          )
+                          .join(" · ")}
+                      </code>
+                    </>
+                  ) : null}
+                </li>
+              ) : (
+                <li>
+                  Phase 4 funnel: <code>not populated</code> (contracts ready;
+                  siblings fill when research path is live)
+                </li>
+              )}
             </ul>
           </div>
         ) : null}
