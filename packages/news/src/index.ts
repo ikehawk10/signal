@@ -5,3 +5,5 @@ export * from "./quality.js";
 export * from "./acquisition.js";
 export * from "./gdelt.js";
 export * from "./discovery.js";
+export * from "./fetch-guard.js";
+export * from "./registry-sync.js";

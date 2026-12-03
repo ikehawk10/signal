@@ -17,10 +17,21 @@ import {
   type SourceRegistryEntry,
 } from "./registry.js";
 import { ingestRegistry, type RegistryIngestResult } from "./ingest.js";
+import {
+  aiProcessingGate,
+  filterFetchableRegistryFeeds,
+  isAuthoritativeSafetyDisable,
+} from "./registry-sync.js";
 
 export interface DiscoveryRunResult {
   candidates: DiscoveryCandidate[];
+  /** Publishable / enrichable articles (RSS etc.) — may enter edition clustering. */
   articles: NormalizedArticle[];
+  /**
+   * Headline-only discovery metadata (e.g. GDELT) — not established factual news.
+   * Must not count as independent reporting until independently corroborated.
+   */
+  discoveryOnlyArticles: NormalizedArticle[];
   rejected: NormalizedArticle[];
   funnel: DiscoveryFunnelSnapshot;
   adapterHealth: DiscoveryAdapterHealth[];
@@ -95,14 +106,30 @@ export function applyAcquisitionTiers(
       sourceType: feed?.sourceType,
     });
     warnings.push(...acquired.warnings.map((w) => `${a.publisher}: ${w}`));
+    const aiGate = aiProcessingGate(feed?.aiProcessingPermission);
+    if (!aiGate.allowSnippetAnalysis) {
+      warnings.push(`${a.publisher}: ${aiGate.reason}`);
+    }
+    let body = acquired.body;
+    if (!aiGate.allowSnippetAnalysis) {
+      body = "";
+    } else if (!aiGate.allowFullTextRetention) {
+      // unknown / restricted AI permission: sanitized RSS fields only — not full retention.
+      body = body.slice(0, 600);
+      if (feed?.aiProcessingPermission === "unknown" || !feed?.aiProcessingPermission) {
+        warnings.push(`${a.publisher}: ${aiGate.reason}`);
+      }
+    }
     out.push({
       ...a,
-      snippet: acquired.body,
+      snippet: body,
       coverageMode: acquired.coverageMode,
       rawPayload: {
         ...(a.rawPayload ?? {}),
         acquisitionTier: acquired.tier,
         acquisitionCleaned: acquired.cleaned,
+        aiProcessingGate: aiGate,
+        retentionPolicy: feed?.retentionPolicy ?? "unknown",
       },
     });
   }
@@ -137,17 +164,34 @@ export async function runGlobalDiscovery(
   const warnings: string[] = [];
   const adapterHealth: DiscoveryAdapterHealth[] = [];
   const feeds = opts.feeds ?? enabledRssFeeds();
+  // feeds used after safety filter below
   const candidates: DiscoveryCandidate[] = [];
   let articles: NormalizedArticle[] = [];
+  const discoveryOnlyArticles: NormalizedArticle[] = [];
   let rejected: NormalizedArticle[] = [];
   let ingest: RegistryIngestResult | null = null;
   let deduped = 0;
   const seenUrls = new Set<string>();
 
-  if (feeds.length) {
-    ingest = await ingestRegistry(feeds, opts.ingestBounds);
+  // Never fetch prohibited / safety-disabled feeds even if caller passes them.
+  const safeFeeds = filterFetchableRegistryFeeds(feeds);
+  for (const f of feeds) {
+    if (!safeFeeds.some((s) => s.id === f.id)) {
+      warnings.push(
+        `Skipped prohibited retrieval: ${f.id} (${f.disabledReason ?? (isAuthoritativeSafetyDisable(f) ? "safety disable" : "not fetchable")})`,
+      );
+    }
+  }
+  if (!safeFeeds.length) {
+    warnings.push(
+      "No articles fabricated for empty/disabled discovery set — safety and permission gates blocked all feeds.",
+    );
+  }
+
+  if (safeFeeds.length) {
+    ingest = await ingestRegistry(safeFeeds, opts.ingestBounds);
     warnings.push(...ingest.warnings);
-    const tiered = applyAcquisitionTiers(ingest.articles, feeds);
+    const tiered = applyAcquisitionTiers(ingest.articles, safeFeeds);
     warnings.push(...tiered.warnings);
     articles = tiered.articles;
     rejected = ingest.rejected;
@@ -214,8 +258,10 @@ export async function runGlobalDiscovery(
         }
         seenUrls.add(url);
         candidates.push(c);
-        if (adapter.kind === "gdelt") {
-          articles.push(discoveryCandidateToArticle(c));
+        // GDELT (and similar) stay discovery-only — never enter publishable articles.
+        if (adapter.kind === "gdelt" || c.provenance?.adapter === "gdelt") {
+          const gdeltArticle = discoveryCandidateToArticle(c);
+          discoveryOnlyArticles.push(gdeltArticle);
         }
       }
     } catch (err) {
@@ -245,9 +291,16 @@ export async function runGlobalDiscovery(
     articlesDeduped: deduped,
   });
 
+  if (discoveryOnlyArticles.length) {
+    warnings.push(
+      `Held ${discoveryOnlyArticles.length} discovery-only item(s) (e.g. GDELT) out of edition clustering — headline metadata is not established factual news or independent corroboration.`,
+    );
+  }
+
   return {
     candidates,
     articles,
+    discoveryOnlyArticles,
     rejected,
     funnel,
     adapterHealth,

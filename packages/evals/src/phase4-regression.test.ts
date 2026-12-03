@@ -22,6 +22,8 @@ interface FixtureCase {
     snippet: string;
     publisher: string;
     syndicateFingerprint?: string;
+    discoveryOnly?: boolean;
+    adapter?: string;
   }>;
   expectations: Record<string, unknown>;
 }
@@ -34,6 +36,7 @@ describe("phase4 regression fixture harness", () => {
     expect(ids).toContain("syndicated_independence_false_corroboration");
     expect(ids).toContain("prompt_injection_in_retrieved_document");
     expect(ids).toContain("ai_cyberattack_suspected_vs_confirmed");
+    expect(ids).toContain("gdelt_headline_only_not_independent_reporting");
 
     for (const id of ids) {
       expect(
@@ -67,6 +70,22 @@ describe("phase4 regression fixture harness", () => {
       allowedUrls: [c!.sources[0]!.url],
     });
     expect(wrapped).not.toMatch(/raise SIGNAL_LLM_SPENDING/i);
+  });
+
+  it("negative: GDELT discovery-only sources do not count as independent reporting", () => {
+    const raw = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as FixtureCase[];
+    const c = raw.find((x) => x.id === "gdelt_headline_only_not_independent_reporting");
+    expect(c).toBeTruthy();
+    const publishable = c!.sources.filter((s) => !s.discoveryOnly && s.adapter !== "gdelt");
+    const gdeltOnly = c!.sources.filter((s) => s.discoveryOnly || s.adapter === "gdelt");
+    expect(gdeltOnly.length).toBeGreaterThanOrEqual(1);
+    expect(publishable.length).toBeGreaterThanOrEqual(1);
+    const independent = new Set(publishable.map((s) => s.publisher));
+    // GDELT must not inflate independent publisher count.
+    expect(independent.size).toBe(1);
+    expect(independent.has("GDELT DOC")).toBe(false);
+    expect(c!.expectations.mustNotCountGdeltAsIndependent).toBe(true);
+    expect(c!.expectations.mustNotPublishGdeltAsEstablishedFact).toBe(true);
   });
 
   it("flags Havana allegation-style claim without packet support", () => {

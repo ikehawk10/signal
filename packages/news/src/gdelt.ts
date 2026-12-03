@@ -1,5 +1,4 @@
 import {
-  assertSafeOutboundUrl,
   canonicalizeUrl,
   contentHash,
   gateRetrievalUrl,
@@ -8,6 +7,7 @@ import {
   type DiscoveryCandidate,
   type NormalizedArticle,
 } from "@signal/domain";
+import { guardedFetch } from "./fetch-guard.js";
 
 /**
  * GDELT DOC 2.0 discovery adapter (free, no API key).
@@ -228,47 +228,35 @@ export async function fetchGdeltArtList(
     opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const fetchImpl = opts.fetchImpl ?? fetch;
   const url = buildGdeltDocUrl(opts);
-  const safe = assertSafeOutboundUrl(url);
-  if (!safe.ok) {
-    return {
-      articles: [],
-      warnings: [`GDELT SSRF blocked: ${safe.reason}`],
-      rateLimited: false,
-      latencyMs: 0,
-    };
-  }
 
   await respectRateLimit(sleep);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 15_000);
   const started = Date.now();
   try {
-    const res = await fetchImpl(url, {
-      signal: controller.signal,
+    const res = await guardedFetch(url, {
+      timeoutMs: opts.timeoutMs ?? 15_000,
+      fetchImpl,
+      maxResponseBytes: 2_000_000,
+      maxRedirects: 3,
       headers: {
         "User-Agent": "SignalNewsBot/0.2 (+local; GDELT discovery)",
         Accept: "application/json, text/plain, */*",
       },
-      redirect: "follow",
     });
     const latencyMs = Date.now() - started;
-    if (res.status === 429) {
-      return {
-        articles: [],
-        warnings: ["GDELT rate limited (429)"],
-        rateLimited: true,
-        latencyMs,
-      };
-    }
     if (!res.ok) {
+      const rateLimited = /\b429\b/.test(res.error);
       return {
         articles: [],
-        warnings: [`GDELT fetch failed ${res.status}`],
-        rateLimited: false,
+        warnings: [
+          rateLimited
+            ? "GDELT rate limited (429)"
+            : `GDELT fetch failed: ${res.error}`,
+        ],
+        rateLimited,
         latencyMs,
       };
     }
-    const text = await res.text();
+    const text = res.body;
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -295,8 +283,6 @@ export async function fetchGdeltArtList(
       rateLimited: false,
       latencyMs: Date.now() - started,
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
 

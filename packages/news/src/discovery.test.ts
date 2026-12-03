@@ -89,6 +89,65 @@ describe("runGlobalDiscovery", () => {
       ).toBe(true);
       expect(result.warnings.every((w) => !/paid/i.test(w))).toBe(true);
       expect(result.funnel.sourcesEnabled).toBeGreaterThanOrEqual(1);
+      // GDELT stays discovery-only — not in publishable articles.
+      expect(result.discoveryOnlyArticles.length).toBeGreaterThanOrEqual(1);
+      expect(
+        result.articles.every(
+          (a) =>
+            a.rawPayload?.adapter !== "gdelt" &&
+            a.rawPayload?.discoveryOnly !== true,
+        ),
+      ).toBe(true);
+      expect(
+        result.discoveryOnlyArticles.every(
+          (a) => a.rawPayload?.discoveryOnly === true,
+        ),
+      ).toBe(true);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("negative: GDELT headline-only metadata is not independent corroboration", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("gdeltproject.org")) {
+        return new Response(
+          JSON.stringify({
+            articles: [
+              {
+                url: "https://www.example.com/gdelt-alone",
+                title: "Uncorroborated overseas headline from GDELT ArtList only",
+                domain: "example.com",
+                language: "English",
+                seendate: "20261203T120000Z",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    try {
+      const result = await runGlobalDiscovery({
+        feeds: [],
+        enableGdelt: true,
+        gdeltLimit: 3,
+        gdeltOptions: { sleep: async () => undefined },
+      });
+      expect(result.articles).toEqual([]);
+      expect(result.discoveryOnlyArticles.length).toBe(1);
+      expect(result.funnel.articlesAccepted).toBe(0);
+      expect(
+        result.warnings.some((w) => /discovery-only|not established/i.test(w)),
+      ).toBe(true);
+      // Independent reporting count from publishable articles remains 0.
+      const independentPublishers = new Set(
+        result.articles.map((a) => a.publisher),
+      );
+      expect(independentPublishers.size).toBe(0);
     } finally {
       globalThis.fetch = original;
     }
