@@ -79,13 +79,22 @@ export class HeuristicPreliminaryRanker implements PreliminaryRanker {
 
     scored.sort((a, b) => b.score - a.score);
     const maxShortlist = this.targets.researchCandidates.max;
-    // Never invent: only shortlist real inputs, capped at funnel max.
+    const qualityFloor = 0.42;
+    // Never invent / never pad: only shortlist candidates that clear the
+    // quality floor, capped at funnel max. Fewer than min is acceptable.
+    let shortlisted = 0;
     for (let i = 0; i < scored.length; i++) {
       const row = scored[i]!;
-      const shortlist =
-        i < maxShortlist &&
-        (row.score >= 0.42 || i < this.targets.researchCandidates.min);
-      scored[i] = { ...row, shortlist };
+      const clearsQuality = row.score >= qualityFloor;
+      const shortlist = clearsQuality && shortlisted < maxShortlist;
+      if (shortlist) shortlisted += 1;
+      const reasons = [...row.reasons];
+      if (!clearsQuality) {
+        reasons.push(
+          `Below research quality floor (${row.score.toFixed(2)} < ${qualityFloor}) — not padded to meet the ${this.targets.researchCandidates.min}–${this.targets.researchCandidates.max} operating target.`,
+        );
+      }
+      scored[i] = { ...row, shortlist, reasons };
     }
     return scored;
   }

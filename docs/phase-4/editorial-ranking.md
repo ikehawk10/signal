@@ -8,8 +8,8 @@ Implementations:
 | --- | --- |
 | `local-embeddings.ts` | Free hashed TF embeddings (no paid APIs) |
 | `clustering-engine.ts` | `ClusteringEngine` — same_event / narrative_development / unrelated_multi_subject / syndicate_reprint |
-| `preliminary-ranker.ts` | Pre-research shortlist; global significance dominates personal |
-| `source-independence.ts` | Syndicate fingerprint collapse; outlet count ≠ independence |
+| `preliminary-ranker.ts` | Pre-research shortlist; quality floor; **no padding** below min target |
+| `source-independence.ts` | Same-publisher + syndicate collapse; uncertain independence conservative |
 | `editorial-funnel.ts` | Operating targets (not quotas); never pad weak stories |
 | `relevance-placement.ts` | globally_important · personally_relevant · both · worth_discovering |
 
@@ -17,29 +17,28 @@ Implementations:
 
 Signals: title Jaccard, named entities, **local embeddings**, temporal proximity, location hints, topics/snippets, syndicate/content fingerprints.
 
+**Merge scan:** each article considers eligible cluster representatives in **descending similarity order**. Failing the merge guard on the top score does not reject lower-scoring eligible clusters (`try_all_eligible`). Legacy `clusterArticlesFirstBestOnly` retained for A/B corpus comparison only.
+
 Distinguish:
 
 - **same_event** — independent outlets on one factual development
 - **narrative_development** — follow-up / new_development relation
 - **syndicate_reprint** — shared syndicate fingerprint or wire copy
-- **unrelated_multi_subject** — roundups (e.g. Nvidia + Buffett) stay unmerged
+- **unrelated_multi_subject** — roundups excluded from event-level synthesis (`excludeFromEventSynthesis`); never invent unsupported split stories
 
-Durable event keys (`durableEventKey`) are entity + location + day hashed for cross-edition identity.
+### Durable identity (coordinate Agents 4 / 5)
 
-Do **not** merge unrelated events to inflate cluster ratios. Soften merge threshold only when entity + time + embedding (+ location when present) align.
+| Key | Stability | Use |
+| --- | --- | --- |
+| `durableNarrativeKey` / `stableKey` | Day + paraphrase stable (entity/topic) | Following / cross-edition continuity |
+| `durableEventKey` | Day-independent event signature | Event packet / development linkage |
+| `legacyDayScopedKey` | Old day-scoped hash | Migration alias — preserve prior Following links |
+
+Do **not** delete edition/Following rows. Tip integration (Agent 5) should dual-read `stableKey` + `legacyDayScopedKey` when remapping.
 
 ## Ranking (§14)
 
 Explainable dimensions in `RankingDimensionSchema`, including Phase 4 additives: `geographic_importance`, `policy_implications`, `material_change`.
-
-`explainInclusion` sets `relevancePlacement` so UI can avoid a universal “Relevant to you” badge:
-
-| Placement | Badge |
-| --- | --- |
-| personally_relevant / both | Relevant to you |
-| globally_important | Globally important |
-| worth_discovering | Worth discovering |
-| none | (none) |
 
 Personal relevance must not dominate global significance (prelim rank weight ~22% personal).
 
@@ -47,11 +46,14 @@ Personal relevance must not dominate global significance (prelim rank weight ~22
 
 `DEFAULT_EDITORIAL_FUNNEL_TARGETS`: research 10–15 · Briefing 5–10 · Horizon 3–5 · Discovery 1–3.
 
-These are **operating targets**, never quotas — `selectWithinFunnelTarget` caps without inventing rows.
+**Operating targets, never quotas.** Preliminary shortlist requires score ≥ quality floor; fewer than 10 research candidates is acceptable when evidence is weak — no automatic padding.
 
 ## Source independence (§16)
 
-`countIndependentSources` / `assessSourceIndependence`: shared syndicate fingerprints collapse to one independent group. Target 3–5 independent sources for major stories **when available**. Diversity axes note geographic / framing / context differences without manufacturing disagreement.
+- Multiple articles from the **same publisher** → one group
+- Shared syndicate/content fingerprints / near-identical wire copy → collapse
+- Uncertain shared copy → `uncertain_collapsed` (conservative; not claimed as verified independence)
+- `countVerifiedIndependentSources` for copy that asserts corroboration
 
 ## Experiences
 
@@ -59,4 +61,10 @@ Briefing 5–10 · Horizon 3–5 · Discovery 1–3 · Following continuity — 
 
 ## Status
 
-**Implemented (Agent 3)** — hooks fulfilled with heuristic engines; pipeline continues to call `clusterArticles` (improved in place). Tip integration may wire `ClusteringEngine` / `PreliminaryRanker` metrics into `PipelineMetrics.phase4`.
+**Implemented (Agent 3)** — review fixes for greedy merge, identity split, independence, roundups, shortlist padding, expanded regressions, fixture corpus comparison.
+
+### Remaining for Agent 5 tip
+
+- Dual-key Following remapping (`legacyDayScopedKey` → narrative `stableKey`)
+- DevPanel `phase4.clustering` metrics wiring
+- Optional Drizzle column for narrative key if persisted separately
