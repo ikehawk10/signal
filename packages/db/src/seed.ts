@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { PreferencesSchema } from "@signal/domain";
 import { SOURCE_REGISTRY } from "@signal/news";
 import { closeDb, getDb, schema } from "./client.js";
+import { syncRegistryToSourceFeeds } from "./registry-sync.js";
 import fixtureArticles from "./fixtures/articles.json" with { type: "json" };
 
 async function main() {
@@ -45,9 +46,18 @@ async function main() {
       SOURCE_REGISTRY.map((entry) => ({
         kind: entry.kind === "gdelt" ? "api" : entry.kind,
         name: entry.name,
-        configJson: entry.url
-          ? { url: entry.url, registryId: entry.id }
-          : { path: "fixtures/articles.json", registryId: entry.id },
+        configJson: {
+          ...(entry.url
+            ? { url: entry.url, registryId: entry.id }
+            : { path: "fixtures/articles.json", registryId: entry.id }),
+          ...(entry.kind === "gdelt" ? { discoveryOnly: true } : {}),
+          ...(entry.retrievalPermission === "prohibited"
+            ? {
+                safetyDisable: true,
+                safetyReason: entry.disabledReason,
+              }
+            : {}),
+        },
         enabled: entry.enabledByDefault,
         licenseNotes: entry.licenseNotes,
         topicsJson: entry.topics,
@@ -59,6 +69,12 @@ async function main() {
         aiProcessingPermission: entry.aiProcessingPermission ?? "unknown",
         retentionPolicy: entry.retentionPolicy ?? "unknown",
       })),
+    );
+  } else {
+    // Populated founder DBs: additive sync — never truncate; safety-disable Reuters etc.
+    const sync = await syncRegistryToSourceFeeds(db);
+    console.log(
+      `Registry sync: inserted=${sync.inserted} updated=${sync.updated} safetyDisabled=${sync.safetyDisabledIds.length} newlyEnabled=${sync.newlyEnabledRegistryIds.length}`,
     );
   }
 

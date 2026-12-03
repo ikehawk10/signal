@@ -1,10 +1,10 @@
 import { XMLParser } from "fast-xml-parser";
 import {
-  assertSafeOutboundUrl,
   canonicalizeUrl,
   contentHash,
   type NormalizedArticle,
 } from "@signal/domain";
+import { guardedFetch } from "./fetch-guard.js";
 
 export interface RssFetchResult {
   articles: NormalizedArticle[];
@@ -27,41 +27,37 @@ function textOf(node: unknown): string {
 
 export async function fetchRssFeed(
   url: string,
-  opts: { publisherHint?: string; timeoutMs?: number } = {},
+  opts: {
+    publisherHint?: string;
+    timeoutMs?: number;
+    maxResponseBytes?: number;
+    maxRedirects?: number;
+    fetchImpl?: typeof fetch;
+  } = {},
 ): Promise<RssFetchResult> {
   const warnings: string[] = [];
-  const safe = assertSafeOutboundUrl(url);
-  if (!safe.ok) {
-    return { articles: [], warnings: [`SSRF blocked ${url}: ${safe.reason}`] };
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 12_000);
   try {
-    const res = await fetch(url, {
-      signal: controller.signal,
+    const res = await guardedFetch(url, {
+      timeoutMs: opts.timeoutMs ?? 12_000,
+      maxResponseBytes: opts.maxResponseBytes,
+      maxRedirects: opts.maxRedirects,
+      fetchImpl: opts.fetchImpl,
       headers: {
         "User-Agent": "SignalNewsBot/0.2 (+local; personal RSS reader)",
         Accept: "application/rss+xml, application/xml, text/xml, */*",
       },
-      redirect: "follow",
     });
     if (!res.ok) {
       return {
         articles: [],
-        warnings: [`RSS fetch failed ${res.status} for ${url}`],
+        warnings: [
+          res.error.startsWith("SSRF") || /redirect|exceeds max|Too many/i.test(res.error)
+            ? `RSS blocked for ${url}: ${res.error}`
+            : `RSS fetch failed ${res.status ?? ""} for ${url}: ${res.error}`.trim(),
+        ],
       };
     }
-    // Refuse to follow redirects onto clearly private hosts (basic SSRF)
-    if (res.url) {
-      const redirected = assertSafeOutboundUrl(res.url);
-      if (!redirected.ok) {
-        return {
-          articles: [],
-          warnings: [`RSS redirect blocked for ${url}: ${redirected.reason}`],
-        };
-      }
-    }
-    const xml = await res.text();
+    const xml = res.body;
     const parser = new XMLParser({
       ignoreAttributes: false,
       attributeNamePrefix: "@_",
@@ -138,8 +134,6 @@ export async function fetchRssFeed(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return { articles: [], warnings: [`RSS error for ${url}: ${message}`] };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
