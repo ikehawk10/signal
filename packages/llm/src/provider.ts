@@ -23,6 +23,7 @@ import {
 } from "./tokens.js";
 import {
   clearUsageStoreForTests,
+  isTestEnvironment,
   readUsageStore,
   writeUsageStore,
   type UsageStoreSnapshot,
@@ -99,26 +100,46 @@ let sessionCachedInputTokens = 0;
 let sessionOutputTokens = 0;
 let sessionReasoningTokens = 0;
 let sessionCacheSavingsUsd = 0;
+let sessionCalls = 0;
 let hydrated = false;
+let usageStoreCorrupt = false;
+let usageStoreCorruptError: string | undefined;
 
 export { estimateTokens, estimateCostUsd, clearPersistentCacheForTests };
 
 function hydrateFromDisk(): void {
   if (hydrated) return;
   hydrated = true;
-  const snap = readUsageStore();
+  const result = readUsageStore();
+  if (!result.ok) {
+    // Fail closed: treat budget as exhausted and refuse paid dispatch.
+    usageStoreCorrupt = true;
+    usageStoreCorruptError = result.error;
+    spentUsd = getSpendingLimitUsd();
+    reservedUsd = 0;
+    console.error(
+      `[signal-llm] ${result.error} (path=${result.path}). Fail-closed: refusing further paid inference until the ledger is repaired.`,
+    );
+    return;
+  }
+  usageStoreCorrupt = false;
+  usageStoreCorruptError = undefined;
+  const snap = result.snapshot;
   spentUsd = snap.spentUsd;
-  reservedUsd = 0; // reservations do not survive process death
+  reservedUsd = 0; // in-flight reservations do not survive process death
   validationFailures = Math.max(validationFailures, snap.validationFailures);
   sessionInputTokens = snap.inputTokens;
   sessionCachedInputTokens = snap.cachedInputTokens;
   sessionOutputTokens = snap.outputTokens;
   sessionReasoningTokens = snap.reasoningTokens;
   sessionCacheSavingsUsd = snap.cacheSavingsUsd;
+  sessionCalls = snap.calls;
 }
 
 function persistUsage(): void {
   hydrateFromDisk();
+  // Never overwrite a corrupt ledger with zeros — keep evidence for repair.
+  if (usageStoreCorrupt) return;
   const snap: UsageStoreSnapshot = {
     spentUsd,
     reservedUsd,
@@ -126,7 +147,7 @@ function persistUsage(): void {
     cachedInputTokens: sessionCachedInputTokens,
     outputTokens: sessionOutputTokens,
     reasoningTokens: sessionReasoningTokens,
-    calls: ledger.filter((e) => !e.cacheHit && e.provider !== "cache").length,
+    calls: sessionCalls,
     validationFailures,
     cacheSavingsUsd: sessionCacheSavingsUsd,
     updatedAt: new Date().toISOString(),
@@ -175,6 +196,9 @@ export function getUsageTotals(): {
   cacheSavingsUsd: number;
   validationFailures: number;
   limitUsd: number;
+  calls: number;
+  ledgerCorrupt: boolean;
+  ledgerError?: string;
 } {
   hydrateFromDisk();
   return {
@@ -188,6 +212,58 @@ export function getUsageTotals(): {
     cacheSavingsUsd: sessionCacheSavingsUsd,
     validationFailures,
     limitUsd: getSpendingLimitUsd(),
+    calls: sessionCalls,
+    ledgerCorrupt: usageStoreCorrupt,
+    ledgerError: usageStoreCorruptError,
+  };
+}
+
+export function getUsageStoreHealth(): {
+  ok: boolean;
+  error?: string;
+} {
+  hydrateFromDisk();
+  if (usageStoreCorrupt) {
+    return { ok: false, error: usageStoreCorruptError };
+  }
+  return { ok: true };
+}
+
+/**
+ * Run-level metrics checkpoint for compare/smoke reporting.
+ * Does NOT reset persistent cumulative spend.
+ */
+export function beginRunMetrics(): { ledgerIndex: number } {
+  hydrateFromDisk();
+  return { ledgerIndex: ledger.length };
+}
+
+/** Entries recorded since a `beginRunMetrics` checkpoint (in-memory only). */
+export function getRunLedgerDelta(checkpoint: { ledgerIndex: number }): CostLedgerEntry[] {
+  return ledger.slice(checkpoint.ledgerIndex);
+}
+
+export function summarizeRunLedger(entries: CostLedgerEntry[]): {
+  costUsd: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  cacheSavingsUsd: number;
+  calls: number;
+  cacheHits: number;
+  latencyMs: number;
+} {
+  return {
+    costUsd: entries.reduce((s, e) => s + e.estimatedCostUsd, 0),
+    inputTokens: entries.reduce((s, e) => s + e.inputTokensEst, 0),
+    cachedInputTokens: entries.reduce((s, e) => s + (e.cachedInputTokens ?? 0), 0),
+    outputTokens: entries.reduce((s, e) => s + e.outputTokensEst, 0),
+    reasoningTokens: entries.reduce((s, e) => s + (e.reasoningTokens ?? 0), 0),
+    cacheSavingsUsd: entries.reduce((s, e) => s + (e.cacheSavingsUsd ?? 0), 0),
+    calls: entries.filter((e) => !e.cacheHit && e.provider !== "cache").length,
+    cacheHits: entries.filter((e) => e.cacheHit).length,
+    latencyMs: entries.reduce((s, e) => s + e.latencyMs, 0),
   };
 }
 
@@ -196,7 +272,16 @@ export function recordValidationFailure(): void {
   persistUsage();
 }
 
+/**
+ * Test-only reset. Throws outside Vitest / NODE_ENV=test so production CLIs
+ * (compare, smoke, benchmark, pipeline) cannot wipe the cumulative spend ledger.
+ */
 export function resetCostLedgerForTests(): void {
+  if (!isTestEnvironment()) {
+    throw new Error(
+      "resetCostLedgerForTests is test-only and must not run from production CLIs",
+    );
+  }
   spentUsd = 0;
   reservedUsd = 0;
   ledger.length = 0;
@@ -207,9 +292,30 @@ export function resetCostLedgerForTests(): void {
   sessionOutputTokens = 0;
   sessionReasoningTokens = 0;
   sessionCacheSavingsUsd = 0;
+  sessionCalls = 0;
+  usageStoreCorrupt = false;
+  usageStoreCorruptError = undefined;
   hydrated = true;
   clearUsageStoreForTests();
   clearPersistentCacheForTests();
+}
+
+/**
+ * Test-only: drop in-memory hydrate state and reload from disk
+ * (simulates process restart without wiping the ledger file).
+ */
+export function rehydrateUsageFromDiskForTests(): void {
+  if (!isTestEnvironment()) {
+    throw new Error(
+      "rehydrateUsageFromDiskForTests is test-only and must not run from production CLIs",
+    );
+  }
+  hydrated = false;
+  usageStoreCorrupt = false;
+  usageStoreCorruptError = undefined;
+  ledger.length = 0;
+  memoryCache.clear();
+  hydrateFromDisk();
 }
 
 function record(entry: CostLedgerEntry) {
@@ -222,6 +328,7 @@ function record(entry: CostLedgerEntry) {
     sessionOutputTokens += entry.outputTokensEst;
     sessionReasoningTokens += entry.reasoningTokens ?? 0;
     sessionCacheSavingsUsd += entry.cacheSavingsUsd ?? 0;
+    if (entry.provider !== "cache") sessionCalls += 1;
   }
   persistUsage();
 }
@@ -232,6 +339,7 @@ function record(entry: CostLedgerEntry) {
  */
 export function reserveBudgetUsd(amount: number): boolean {
   hydrateFromDisk();
+  if (usageStoreCorrupt) return false;
   if (amount <= 0) return true;
   if (spentUsd + reservedUsd + amount > getSpendingLimitUsd() + 1e-9) {
     return false;
@@ -340,6 +448,22 @@ async function completeOpenAi(input: {
       error:
         "OpenAI Responses path requires a strict JSON Schema (formatSchema). Refusing unstructured paid call.",
       failureClass: "validation",
+    };
+  }
+
+  const ledgerHealth = getUsageStoreHealth();
+  if (!ledgerHealth.ok) {
+    return {
+      content: null,
+      provider: "openai",
+      model: "usage-ledger-corrupt",
+      latencyMs: 0,
+      inputTokensEst: 0,
+      outputTokensEst: 0,
+      estimatedCostUsd: 0,
+      degraded: true,
+      error: `Usage ledger fail-closed: ${ledgerHealth.error ?? "unreadable"}. Refusing paid dispatch (will not reset spend to zero).`,
+      failureClass: "spending_limit",
     };
   }
 

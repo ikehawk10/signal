@@ -4,7 +4,6 @@ import { loadRootEnv } from "./load-env.js";
 import { checkOllamaHealth, ollamaChatJson } from "./ollama.js";
 import { STORY_ANALYSIS_OLLAMA_FORMAT } from "./analysis-json-schema.js";
 import { buildCompactAnalyzeSystem, buildCompactAnalyzeUser } from "./prompts.js";
-import { resetCostLedgerForTests } from "./provider.js";
 
 async function main() {
   loadRootEnv();
@@ -20,7 +19,7 @@ async function main() {
     process.exit(1);
   }
 
-  resetCostLedgerForTests();
+  // Do not reset persistent usage ledger — benchmark is local Ollama ($0 API).
   const system = buildCompactAnalyzeSystem("short");
   const user = buildCompactAnalyzeUser({
     clusterTitle: "Central banks hold rates as inflation cools",

@@ -94,13 +94,20 @@ Evaluate GPT-6.2 Sol vs Qwen3 4B on:
 ## Safety invariants
 
 - Paid inference requires explicit `SIGNAL_LLM_PROVIDER=openai` **and** `OPENAI_API_KEY`.
+  An API key alone never selects the paid provider.
 - Failures never silently fall back to heuristics or another paid model.
 - `SIGNAL_ALLOW_HEURISTIC_FALLBACK` defaults off for AI providers (example sets `false`).
+- Cumulative spend persists across compare rows, smoke tests, full editions, and process restarts.
+  Production CLIs must **not** call test-only ledger resets (`resetCostLedgerForTests`).
+  Compare reporting uses in-memory run-level ledger deltas only.
+- If `.data/signal/llm-usage.json` is corrupt or unreadable, Signal **fails closed**:
+  remaining budget is treated as `$0` and paid dispatch is refused (the corrupt file is not overwritten with zeros).
 - Agents must not initiate paid requests; CI uses mocks only.
 - Existing editions / narrative rows remain readable across provider swaps (edition versioning unchanged).
 
 ## Limitations
 
-- Budget ledger is process + disk file under `.data/signal/llm-usage.json` (not multi-machine atomic).
+- The local JSON usage ledger is a **soft single-user cap**, not a multi-process hard lock.
+  Concurrent workers sharing the same file can race; do not treat it as distributed accounting.
 - Reasoning tokens are reported when the API returns them; billed via output pricing.
 - Live commercial quality is founder-judged; agents do not fabricate scores.

@@ -3,6 +3,10 @@
  * Always runs deterministic heuristic baseline.
  * Optional live Ollama / OpenAI only when explicitly enabled — never fabricates live metrics.
  *
+ * Does NOT reset the persistent usage ledger — cumulative spend survives across
+ * compare rows, smoke tests, editions, and process restarts. Per-row cost uses
+ * in-memory run-level ledger deltas only.
+ *
  * Usage:
  *   pnpm llm:compare
  *   SIGNAL_COMPARE_OLLAMA=true SIGNAL_LLM_PROVIDER=ollama pnpm llm:compare
@@ -25,9 +29,10 @@ import {
   stripUngroundedQuoteSpans,
 } from "./prose.js";
 import {
-  getCostLedger,
+  beginRunMetrics,
+  getRunLedgerDelta,
   getUsageTotals,
-  resetCostLedgerForTests,
+  summarizeRunLedger,
 } from "./provider.js";
 
 /** Shared fixture — identical source material for all providers. */
@@ -113,6 +118,7 @@ function scoreAnalysis(
   fixture: AnalyzeInput,
   result: Awaited<ReturnType<typeof analyzeStory>>,
   wallMs: number,
+  runCost: ReturnType<typeof summarizeRunLedger>,
 ) {
   const a = result.analysis;
   const failed = a.warnings.some((w) => w.startsWith("AI_INFERENCE_FAILED"));
@@ -139,9 +145,7 @@ function scoreAnalysis(
       `${a.whatHappened} ${a.whyItMatters} ${a.implications}`,
     );
 
-  const usage = getUsageTotals();
-  const ledger = getCostLedger();
-  const costUsd = ledger.reduce((s, e) => s + e.estimatedCostUsd, 0);
+  const cumulative = getUsageTotals();
 
   return {
     label,
@@ -158,15 +162,20 @@ function scoreAnalysis(
     hasInsufficientWarning: a.warnings.some((w) =>
       /INSUFFICIENT_EVIDENCE/i.test(w),
     ),
-    costUsd: Number(costUsd.toFixed(6)),
-    usageSnapshot: {
-      inputTokens: usage.inputTokens,
-      cachedInputTokens: usage.cachedInputTokens,
-      outputTokens: usage.outputTokens,
-      reasoningTokens: usage.reasoningTokens,
-      cacheSavingsUsd: usage.cacheSavingsUsd,
-      validationFailures: usage.validationFailures,
+    /** This row only — from in-memory ledger delta (does not reset persistent spend). */
+    runCostUsd: Number(runCost.costUsd.toFixed(6)),
+    runUsage: {
+      inputTokens: runCost.inputTokens,
+      cachedInputTokens: runCost.cachedInputTokens,
+      outputTokens: runCost.outputTokens,
+      reasoningTokens: runCost.reasoningTokens,
+      cacheSavingsUsd: runCost.cacheSavingsUsd,
+      latencyMs: runCost.latencyMs,
     },
+    /** Cumulative soft ledger across compares / smokes / editions / restarts. */
+    cumulativeSpendUsd: Number(cumulative.spentUsd.toFixed(6)),
+    cumulativeRemainingUsd: Number(cumulative.remainingUsd.toFixed(6)),
+    ledgerCorrupt: cumulative.ledgerCorrupt,
     havanaRegression:
       fixture === HAVANA_FIXTURE
         ? {
@@ -187,10 +196,12 @@ async function runLabeled(
   fixture: AnalyzeInput = FIXTURE,
 ) {
   process.env.SIGNAL_LLM_PROVIDER = envProvider;
-  resetCostLedgerForTests();
+  // Intentionally do NOT reset persistent usage — budget must survive compare rows.
+  const checkpoint = beginRunMetrics();
   const started = Date.now();
   const result = await analyzeStory(fixture);
-  return scoreAnalysis(label, fixture, result, Date.now() - started);
+  const runCost = summarizeRunLedger(getRunLedgerDelta(checkpoint));
+  return scoreAnalysis(label, fixture, result, Date.now() - started, runCost);
 }
 
 async function main() {
@@ -203,6 +214,7 @@ async function main() {
       process.argv.includes("--havana"));
 
   const prev = process.env.SIGNAL_LLM_PROVIDER;
+  const spendBefore = getUsageTotals();
   rows.push(await runLabeled("heuristic", "heuristic"));
 
   if (process.env.SIGNAL_COMPARE_OLLAMA === "true") {
@@ -260,6 +272,8 @@ async function main() {
   if (prev === undefined) delete process.env.SIGNAL_LLM_PROVIDER;
   else process.env.SIGNAL_LLM_PROVIDER = prev;
 
+  const spendAfter = getUsageTotals();
+
   console.log(
     JSON.stringify(
       {
@@ -271,6 +285,15 @@ async function main() {
         criteria: EVAL_CRITERIA,
         reminder:
           "A stronger model does not remove the need for source material / evidence verification.",
+        budgetNote:
+          "Persistent usage ledger is not reset by this harness. Local JSON ledger is a soft single-user cap, not a multi-process hard lock.",
+        cumulativeSpend: {
+          beforeUsd: spendBefore.spentUsd,
+          afterUsd: spendAfter.spentUsd,
+          remainingUsd: spendAfter.remainingUsd,
+          limitUsd: spendAfter.limitUsd,
+          ledgerCorrupt: spendAfter.ledgerCorrupt,
+        },
         liveUnverifiedInAgentVm: true,
         rows,
       },

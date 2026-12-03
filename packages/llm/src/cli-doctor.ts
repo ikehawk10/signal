@@ -5,6 +5,7 @@ import { checkOpenAiAuthorization } from "./openai.js";
 import {
   getRemainingBudgetUsd,
   getSpendingLimitUsd,
+  getUsageStoreHealth,
   getUsageTotals,
 } from "./provider.js";
 
@@ -46,12 +47,23 @@ async function main() {
           reasoningTokens: usage.reasoningTokens,
           cacheSavingsUsd: usage.cacheSavingsUsd,
           validationFailures: usage.validationFailures,
+          calls: usage.calls,
+          ledger: getUsageStoreHealth(),
+          note: "Local JSON usage ledger is a soft single-user cap — not a multi-process hard lock.",
         },
       },
       null,
       2,
     ),
   );
+
+  const ledger = getUsageStoreHealth();
+  if (!ledger.ok) {
+    process.exitCode = 1;
+    console.error(
+      `\nFAIL-CLOSED: usage ledger unreadable — paid inference refused.\n  ${ledger.error}`,
+    );
+  }
 
   if (cfg.provider === "ollama" || process.argv.includes("--ollama")) {
     const health = await checkOllamaHealth(cfg);

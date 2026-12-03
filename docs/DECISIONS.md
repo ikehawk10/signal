@@ -229,7 +229,7 @@ Format inspired by lightweight ADRs without the ceremony.
 | | |
 | --- | --- |
 | **Context** | Local Qwen3 4B is useful but limited; need a controlled commercial-model quality experiment without widening product scope. |
-| **Decision** | (1) Primary commercial path = OpenAI Responses API + `gpt-6.2-sol` + strict JSON Schema structured outputs. (2) Reasoning effort configurable, default `medium`. (3) Ollama remains first-class local alternative. (4) Paid calls require explicit provider + API key. (5) Never silently fall back to heuristics or another paid model. (6) Enforce cumulative $10 experiment budget with pre-dispatch reservation and persistent usage accounting. (7) Agents/CI must not initiate paid requests; founder runs live smoke/compare/edition locally. |
+| **Decision** | (1) Primary commercial path = OpenAI Responses API + `gpt-6.2-sol` + strict JSON Schema structured outputs. (2) Reasoning effort configurable, default `medium`. (3) Ollama remains first-class local alternative. (4) Paid calls require explicit `SIGNAL_LLM_PROVIDER=openai` + API key — key alone never selects paid. (5) Never silently fall back to heuristics or another paid model. (6) Enforce cumulative $10 experiment budget with pre-dispatch reservation and persistent usage accounting; production CLIs must not reset the ledger; corrupt ledger fails closed. (7) Agents/CI must not initiate paid requests; founder runs live smoke/compare/edition locally. |
 | **Status** | Accepted for Phase 3.1 implementation |
 | **Live verification** | **Unverified** — requires founder `OPENAI_API_KEY` |
 

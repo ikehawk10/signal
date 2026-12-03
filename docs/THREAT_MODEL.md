@@ -27,7 +27,7 @@
 | Secrets in client bundle | Keys only in worker/server routes; `.env.example` documents | verified |
 | Ungated pipeline in prod | `SIGNAL_PIPELINE_TOKEN` required when not development | verified |
 | Paywall / full-text abuse | Coverage forced to excerpt/headline; never scrape full body | verified |
-| LLM cost abuse | Soft spending limit; cache by fingerprint | verified |
+| LLM cost abuse | Soft spending limit + pre-dispatch reservation; persistent usage ledger; fail-closed on corrupt ledger; explicit `SIGNAL_LLM_PROVIDER=openai` required (key alone insufficient); test resets gated out of production CLIs. Local JSON is **not** a multi-process hard cap. | verified (mocked) |
 | Chat jailbreak | Same grounding rules; answers from stored analysis + sources | verified (heuristic path) |
 | Push spam | No push infra; abstraction records deferred intents only | n/a |
 

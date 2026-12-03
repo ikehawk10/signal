@@ -88,8 +88,13 @@ export function resolveProvider(): LlmProviderId {
     );
     return "heuristic";
   }
-  // Back-compat only when unset: OpenAI key → openai.
-  if (process.env.OPENAI_API_KEY) return "openai";
+  // Never select a paid provider merely because OPENAI_API_KEY exists.
+  // Explicit SIGNAL_LLM_PROVIDER=openai is required for commercial inference.
+  if (process.env.OPENAI_API_KEY) {
+    console.warn(
+      "[signal-llm] OPENAI_API_KEY is set but SIGNAL_LLM_PROVIDER is unset — using heuristic. Set SIGNAL_LLM_PROVIDER=openai explicitly for paid inference.",
+    );
+  }
   return "heuristic";
 }
 
@@ -145,7 +150,7 @@ export function getLlmConfig(): LlmRuntimeConfig {
     allowHeuristicFallback:
       process.env.SIGNAL_ALLOW_HEURISTIC_FALLBACK === "true" ||
       provider === "heuristic",
-    // Paid OpenAI only when explicitly selected (or legacy key+unset provider).
+    // Paid OpenAI only when explicitly selected AND key present.
     openaiAuthorized:
       provider === "openai" && Boolean(process.env.OPENAI_API_KEY),
   };
