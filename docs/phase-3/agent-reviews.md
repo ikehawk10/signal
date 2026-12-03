@@ -6,7 +6,7 @@ Review date: 2026-12-02 (America/Chicago). Live Ollama **not** re-tested.
 
 1. **#9 (Agent 2) is on `main`** — #12 restacked onto that tip; D13–D17 preserved (no duplicate Agent 2 commits needed beyond merge).
 2. **#11 (Agent 3)** — merged into #12; ADR renumbered to **D18**.
-3. **#10 (Agent 4) @ a569c06** — merged into #12; ADR renumbered to **D19**; `pipeline.ts` kept both `persistHorizonTrends` and durable-key backfill (no blanket notification wipe).
+3. **#10 (Agent 4)** — merged into #12 through tip `7c9dd34`; ADR **D19**; chats detach/reattach across rebuilds (no delete); empty follow = none; auth scopes; `shouldNotifyMaterialUpdate`.
 4. **#13 (Agent 1)** — expanded editorial brief folded into #12 (`71a8b46`): registry/completeness/clustering/ranking/experience selection; schema additives (`ArticleCompleteness`, ranking dimension keys, PipelineMetrics funnel). Reuters stays disabled (not URL-swapped). `selectHorizon` name collision resolved: Agent 3 eligibility API owns package export; Agent 1 heuristic renamed `selectHorizonStories`.
 
 Remaining: keep #12 as integration tip; siblings rebase onto `main`/`#12` rather than stacking on closed #9.
