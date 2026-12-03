@@ -25,8 +25,21 @@ Schema: `EvidencePacketSchema` in `packages/domain/src/phase4/evidence-packet.ts
 - Empty/degraded packets use `emptyEvidencePacket()` — never invent evidence
 - Persistence: `evidence_packets` table (additive)
 
+## Population (Agent 2)
+
+`buildEvidencePacket()` in `packages/llm/src/research/packet.ts`:
+
+- Maps search results → documents + excerpts (source id + `location` when available)
+- Classifies primary vs secondary (gov hosts / fixture metadata)
+- Flags syndicate fingerprints (not independent corroboration)
+- Separates supporting vs conflicting vs historical spans by query objective
+- Sets `sufficiency` + `coverageLabel` (`fixture` for CI corpus)
+- Never invents evidence; empty path uses `emptyEvidencePacket()` semantics
+
+Persistence: `EvidencePacketStore` (memory for tests; DB `evidence_packets` ready).
+
 ## Owner notes
 
-- Agent 2: populate + cache
+- Agent 2: populate + cache — **done** in this PR
 - Agent 4: consume for synthesis / primary interpretation
 - Agent 5: schema + verification against packet

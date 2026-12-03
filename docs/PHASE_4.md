@@ -27,5 +27,6 @@ GLOBAL DISCOVERY → NORMALIZE/DEDUP → CLUSTER → PRELIM RANK → RESEARCH �
 | Domain contracts | Implemented |
 | DB scaffolding | Implemented (additive) |
 | DevPanel funnel hooks | Implemented (empty until siblings) |
-| Agent 1–4 features | Queued / parallel after baseline |
+| Agent 1–4 features | Parallel after baseline |
+| Agent 2 research | Implemented (fixture + Tavily/Exa adapters; mocked tests) |
 | Live paid validation | Blocked for agents — founder only |
