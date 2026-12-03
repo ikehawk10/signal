@@ -1,14 +1,14 @@
 export type LlmProviderId = "ollama" | "openai" | "heuristic";
 
 /** Bump when prompt text or expected output shape changes (invalidates cache). */
-export const ANALYZE_PROMPT_VERSION = "signal-analyze-v4-ollama-schema";
+export const ANALYZE_PROMPT_VERSION = "signal-analyze-v5-reasoning-depth";
 export const CHAT_PROMPT_VERSION = "signal-chat-v3-ollama-schema";
 
 /**
  * Cache schema version — bump when validation/normalization rules change so
  * previously cached invalid JSON cannot poison later attempts.
  */
-export const LLM_CACHE_SCHEMA_VERSION = "cache-schema-v2-zod-validated";
+export const LLM_CACHE_SCHEMA_VERSION = "cache-schema-v3-semantic-grounding";
 
 export interface LlmRuntimeConfig {
   provider: LlmProviderId;

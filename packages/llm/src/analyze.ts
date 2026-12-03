@@ -22,6 +22,12 @@ import {
   buildCompactAnalyzeUser,
 } from "./prompts.js";
 import {
+  cleanNarrativeProse,
+  focalPhraseFromTitle,
+  stripUngroundedQuoteSpans,
+  summarizeFromSources,
+} from "./prose.js";
+import {
   commitValidatedCache,
   completeJson,
   getCostLedger,
@@ -82,23 +88,26 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
   );
   const sourceLeans = input.sources.map((s) => lookupSourceLean(s.publisher));
 
-  const what = sanitizeUntrustedText(
-    `${primary.title}. ${primary.snippet}`.trim(),
-    500,
+  const short = input.depth === "short";
+  const what = summarizeFromSources(
+    primary.title,
+    primary.snippet,
+    short ? 280 : 480,
     allowedUrls,
   );
+  const quoteSpan = cleanNarrativeProse(primary.snippet, 160, allowedUrls);
   const claims = validateClaimCitations(
     [
       {
         id: "c1",
-        text: primary.title,
+        text: cleanNarrativeProse(primary.title, 200, allowedUrls),
         label: "fact" as const,
         citations: [
           {
             articleId: primary.articleId,
             url: primary.url,
             publisher: primary.publisher,
-            quoteSpan: sanitizeUntrustedText(primary.snippet, 180, allowedUrls),
+            ...(quoteSpan ? { quoteSpan } : {}),
             title: primary.title,
           },
         ],
@@ -106,7 +115,7 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
       },
       {
         id: "c2",
-        text: "Broader implications remain contingent on follow-on reporting and official confirmation.",
+        text: `Interpretation only: lasting effects of “${focalPhraseFromTitle(primary.title, 64)}” are not settled by these excerpts alone.`,
         label: "interpretation" as const,
         citations: filterGroundedCitations(
           input.sources.slice(0, 2).map((s) => ({
@@ -124,15 +133,16 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
     allowedUrls,
   );
 
-  const topicHint = input.topics[0] ?? "public affairs";
-  const short = input.depth === "short";
   const whyItMatters = whyItMattersFor(primary.title, input.topics, primary.snippet);
-  const implications = short
-    ? `Watch corroboration of the core claim; avoid extrapolating beyond snippets.`
-    : `Near-term: watch corroboration of “${primary.title.slice(0, 80)}”. Medium-term: effects on ${topicHint} depend on follow-through described in sources, not on unverified extrapolation.`;
+  const implications = implicationsFor(
+    primary.title,
+    input.topics,
+    primary.snippet,
+    short,
+  );
 
   const events = input.sources.map(
-    (s) => `${s.publisher}: ${sanitizeUntrustedText(s.title, 160, allowedUrls)}`,
+    (s) => `${s.publisher}: ${cleanNarrativeProse(s.title, 160, allowedUrls)}`,
   );
   const comparisonNotes =
     input.sources.length > 1
@@ -183,8 +193,10 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
   });
 
   const analysis = StoryAnalysisSchema.parse({
-    whatHappened: short ? what.slice(0, 280) : what,
-    whyItMatters: short ? whyItMatters.split(".")[0] + "." : whyItMatters,
+    whatHappened: what,
+    whyItMatters: short
+      ? cleanNarrativeProse(whyItMatters.split(".")[0] + ".", 220, allowedUrls)
+      : whyItMatters,
     implications,
     claims,
     framing,
@@ -403,8 +415,52 @@ function finalizeLlmAnalysis(
   },
 ): AnalyzeResult {
   const allowedUrls = input.sources.map((s) => s.url);
+  const depth = input.depth ?? "standard";
+  const maxWhat = depth === "short" ? 280 : 520;
+  const maxWhy = depth === "short" ? 220 : 420;
+  const maxImpl = depth === "short" ? 220 : 420;
+
+  analysis.whatHappened = cleanNarrativeProse(
+    analysis.whatHappened,
+    maxWhat,
+    allowedUrls,
+  );
+  analysis.whyItMatters = cleanNarrativeProse(
+    analysis.whyItMatters,
+    maxWhy,
+    allowedUrls,
+  );
+  analysis.implications = cleanNarrativeProse(
+    analysis.implications,
+    maxImpl,
+    allowedUrls,
+  );
+  if (analysis.discoveryAngle) {
+    analysis.discoveryAngle = {
+      ...analysis.discoveryAngle,
+      whyOverlooked: cleanNarrativeProse(
+        analysis.discoveryAngle.whyOverlooked,
+        280,
+        allowedUrls,
+      ),
+      curiosityHook: cleanNarrativeProse(
+        analysis.discoveryAngle.curiosityHook,
+        240,
+        allowedUrls,
+      ),
+      worldviewExpansion: analysis.discoveryAngle.worldviewExpansion
+        ? cleanNarrativeProse(
+            analysis.discoveryAngle.worldviewExpansion,
+            240,
+            allowedUrls,
+          )
+        : analysis.discoveryAngle.worldviewExpansion,
+    };
+  }
+
+  const grounded = stripUngroundedQuoteSpans(analysis.claims, input.sources);
   analysis.claims = validateClaimCitations(
-    analysis.claims.map((c) => ({
+    grounded.claims.map((c) => ({
       ...c,
       citations: filterGroundedCitations(c.citations, allowedUrls),
     })),
@@ -430,6 +486,11 @@ function finalizeLlmAnalysis(
     ...(analysis.warnings ?? []),
     `Provider ${meta.provider}:${meta.model}; prompt ${ANALYZE_PROMPT_VERSION}; single-pass checklist (not multi-call stages).`,
     "Citation validity ≠ semantic truth — URLs prove grounding, not correctness.",
+    ...(grounded.removedQuoteSpans
+      ? [
+          `SEMANTIC_GROUNDING: removed ${grounded.removedQuoteSpans} quoteSpan(s) not found in provided snippets (URL alone is not evidence).`,
+        ]
+      : []),
     ...(meta.cacheHit ? ["Served from persistent inference cache."] : []),
     ...(meta.repaired ? ["Bounded schema repair applied once after initial Zod failure."] : []),
   ];
@@ -626,42 +687,77 @@ export const analyzeStoryStaged = analyzeStory;
 export { heuristicAnalyze, getCostLedger };
 
 function whyItMattersFor(title: string, topics: string[], snippet: string): string {
+  const focal = focalPhraseFromTitle(title, 90);
   const t = `${title} ${snippet}`.toLowerCase();
   if (topics.includes("culture") || topics.includes("science")) {
     if (/manuscript|archive|museum|restoration|digitiz|notebook/.test(t) || topics.includes("culture")) {
-      return `Quiet cultural and knowledge infrastructure work rarely leads feeds, yet expands what the public can learn and reuse.`;
+      return `${focal} expands what the public can learn or reuse; cultural infrastructure rarely leads feeds but shapes knowledge access.`;
     }
   }
   if (topics.includes("climate") || /\b(climate|emission|reef|heat waves?|carbon|pavement)\b/.test(t)) {
-    return `Climate adaptation and mitigation choices compound over years; procedural or local results still change what is possible later.`;
+    return `${focal} sits in climate adaptation/mitigation choices that compound over years; even local or procedural results change later options.`;
   }
   if (topics.includes("business") || /\b(rate|inflation|bank|market|trade)\b/.test(t)) {
-    return `Policy and price signals here can reshape borrowing costs, hiring, and household budgets — worth tracking even without dramatic headlines.`;
+    return `${focal} can reshape borrowing costs, hiring, or household budgets — track the named policy/price signal, not just the headline drama.`;
   }
   if (
     topics.includes("security") ||
     /\b(conflict|border|security council|military|war)\b/.test(t)
   ) {
-    return `Escalation risk and civilian impact make this globally consequential; calm verification beats rumor velocity.`;
+    return `${focal} carries escalation and civilian-impact risk; verification of the reported facts beats rumor velocity.`;
   }
   if (topics.includes("health") || /\b(hospital|vaccine|health|medical)\b/.test(t)) {
-    return `Health-system and biomedical updates can affect care access and public risk communication; treat early claims cautiously.`;
+    return `${focal} can affect care access or public risk communication; treat early biomedical claims cautiously until corroborated.`;
   }
   if (topics.includes("technology") || /\b(chip|ai|cyber|software|tech)\b/.test(t)) {
-    return `Infrastructure and capability shifts in technology often precede visible consumer or security effects.`;
+    return `${focal} may precede visible consumer or security effects; infrastructure shifts often show up in snippets before products do.`;
   }
   if (/manuscript|archive|museum|restoration|digitiz/.test(t)) {
-    return `Quiet cultural and knowledge infrastructure work rarely leads feeds, yet expands what the public can learn and reuse.`;
+    return `${focal} expands what the public can learn or reuse; cultural infrastructure rarely leads feeds but shapes knowledge access.`;
   }
-  return `This item intersects ${topics.join(", ") || "current affairs"} enough to deserve a short, sourced look without sensational framing.`;
+  const topicBit = topics.length ? topics.join(", ") : "current affairs";
+  return `${focal} intersects ${topicBit} enough to deserve a short, sourced look without sensational framing.`;
+}
+
+function implicationsFor(
+  title: string,
+  topics: string[],
+  snippet: string,
+  short: boolean,
+): string {
+  const focal = focalPhraseFromTitle(title, 72);
+  const t = `${title} ${snippet}`.toLowerCase();
+  const topicHint = topics[0] ?? "the beat named in sources";
+
+  let near =
+    "Near-term: watch whether independent outlets repeat the same concrete claim with matching details.";
+  if (/\b(rate|inflation|cpi|fed|central bank)\b/.test(t)) {
+    near =
+      "Near-term: watch the next official inflation/rate communication and whether guidance matches this hold/cut signal.";
+  } else if (/\b(ceasefire|election|vote|bill|court|ruling)\b/.test(t)) {
+    near =
+      "Near-term: watch the next scheduled procedural step (vote, hearing, filing, or implementation date) named or implied in sources.";
+  } else if (/\b(breach|cyber|hack|leak)\b/.test(t)) {
+    near =
+      "Near-term: watch for confirmed scope, attribution, and whether affected institutions issue incident updates.";
+  } else if (/\b(climate|emission|storm|heat|flood)\b/.test(t)) {
+    near =
+      "Near-term: watch follow-on measurements, agency advisories, or funding/implementation moves tied to this report.";
+  }
+
+  if (short) {
+    return `${near} Do not extrapolate beyond excerpt evidence for “${focal}”.`;
+  }
+  return `${near} Medium-term: effects on ${topicHint} hinge on follow-through described in sources around “${focal}”, not on unverified extrapolation.`;
 }
 
 function predictionLinesFrom(sources: AnalyzeSource[]): string[] {
   const lines: string[] = [];
   for (const s of sources) {
     if (/predict|forecast|expected to|will likely/i.test(s.snippet)) {
+      const excerpt = cleanNarrativeProse(s.snippet, 140, [s.url]);
       lines.push(
-        `${s.publisher} snippet contains predictive language — treat as prediction, not fact: “${s.snippet.slice(0, 140)}”`,
+        `${s.publisher} snippet contains predictive language — treat as prediction, not fact: “${excerpt}”`,
       );
     }
   }
@@ -684,11 +780,12 @@ function discoveryAngleFor(
   const constructive = /restor|digitiz|recover|community|pilot|online for public|reflective/i.test(
     `${title} ${snippet}`,
   );
+  const hookDetail = cleanNarrativeProse(snippet || title, 160, []);
   return {
-    whyOverlooked: `“${title}” sits outside breaking-news tempo${topics.length ? ` (${topics.join(", ")})` : ""}, so aggregators under-weight it relative to conflict and markets.`,
+    whyOverlooked: `“${focalPhraseFromTitle(title, 100)}” sits outside breaking-news tempo${topics.length ? ` (${topics.join(", ")})` : ""}, so aggregators under-weight it relative to conflict and markets.`,
     curiosityHook: constructive
-      ? `Constructive detail worth noticing: ${snippet.slice(0, 160) || title}`
-      : `An under-covered angle: ${snippet.slice(0, 160) || title}`,
+      ? `Constructive detail worth noticing: ${hookDetail}`
+      : `An under-covered angle: ${hookDetail}`,
     positiveOrConstructive: constructive,
     worldviewExpansion: constructive
       ? "Shows constructive capacity outside the usual conflict/markets frame."

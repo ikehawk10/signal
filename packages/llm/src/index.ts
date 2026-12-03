@@ -7,5 +7,6 @@ export * from "./progress.js";
 export * from "./shortlist.js";
 export * from "./cache.js";
 export * from "./paths.js";
+export * from "./prose.js";
 export * from "./load-env.js";
 export * from "./analysis-json-schema.js";

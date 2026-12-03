@@ -157,6 +157,19 @@ Format inspired by lightweight ADRs without the ceremony.
 | D12 | 2026-12-02 | Fixture vs live ingest never silently mixed in one pipeline run | Phase 2 lead (review should-fix) |
 | D9 | 2026-12-02 | **Coverage modes** headline/excerpt only from RSS; refuse full/paywall bypass | Phase 2 lead |
 | D10 | 2026-12-02 | Story chat grounded + voice-ready schema; **no realtime voice** | Phase 2 lead |
+| D13 | 2026-12-02 | **AI reasoning depth:** narrative truncation hygiene (no ellipsis leakage); story-specific why/implications; semantic quoteSpan⊆snippet grounding (URL ≠ truth); validate-then-cache + one repair retained; live Ollama founder-only / unverified in agents | Phase 3 Agent 2 |
+
+---
+
+## D13 — AI reasoning quality (Phase 3 Agent 2)
+
+| | |
+| --- | --- |
+| **Context** | Briefings looked shallow: generic why/implications, RSS truncation (`…`) leaking into summaries, citations treated as true because URLs were allowlisted. Ollama structured output / Zod / repair / cache integrity already landed in #8. |
+| **Decision** | (1) Clean reader-facing prose at sentence/word boundaries without ellipsis artifacts. (2) Prompt + heuristic copy must name story-specific stakes/watchpoints. (3) Drop `quoteSpan` values not found in provided title/snippet before evidence integrity — URL allowlist ≠ semantic truth. (4) Keep no silent heuristic fallback; cache only Zod-validated content. (5) Never claim founder MacBook Ollama results from agent VMs. |
+| **Ownership** | `packages/llm/**` (Agent 2). Domain `evidence.ts` / schemas remain Agent 5 — LLM path calls existing validators and adds semantic quote checks locally. |
+| **Status** | Accepted for Phase 3 PR |
+| **Live verification** | **Unverified** on founder Ollama — agent environments cannot reach localhost:11434 |
 
 ---
 
