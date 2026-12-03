@@ -10,6 +10,13 @@ export interface RankableStory {
   previouslyReported?: boolean;
   materialUpdate?: boolean;
   discoveryScore?: number;
+  /** Optional publishers in the cluster — used for briefing source diversity. */
+  publishers?: string[];
+  /**
+   * Optional engagement/popularity proxy (clicks, shares). Editorial ranking
+   * must not prefer this over significance — used only as a soft demotion test aid.
+   */
+  popularityScore?: number;
 }
 
 const CATEGORY_KEYWORDS: Record<InterestCategory, string[]> = {
@@ -48,6 +55,7 @@ export function personalRelevance(
 /**
  * Rank for briefing: blend global importance with personal relevance.
  * Never zero out high globalImportance — consequential news stays visible.
+ * Popularity/engagement is intentionally ignored in the blend.
  */
 export function rankForBriefing(
   stories: RankableStory[],
@@ -59,6 +67,7 @@ export function rankForBriefing(
       const relevance = personalRelevance(s, prefs);
       const consequential = s.globalImportance >= floor;
       // Consequential stories get a hard priority band above ordinary personal matches.
+      // popularityScore is deliberately unused — editorial significance ≠ virality.
       const blended = consequential
         ? 1.0 + 0.5 * s.globalImportance + 0.2 * relevance
         : 0.4 * s.globalImportance + 0.6 * relevance;
@@ -67,13 +76,57 @@ export function rankForBriefing(
     .sort((a, b) => b.blended - a.blended);
 }
 
+function publisherKey(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+function storyPublishers(story: RankableStory): string[] {
+  return (story.publishers ?? []).map(publisherKey).filter(Boolean);
+}
+
+/**
+ * Greedy briefing selection: take editorial rank order, then enforce
+ * topic outsider + publisher diversity so one feed cannot monopolize the edition.
+ */
 export function selectBriefing(
   stories: RankableStory[],
   prefs: Preferences,
 ): Array<RankableStory & { relevance: number; blended: number }> {
   const ranked = rankForBriefing(stories, prefs);
   const n = prefs.briefingLength;
-  const selected = ranked.slice(0, n);
+  const selected: Array<RankableStory & { relevance: number; blended: number }> =
+    [];
+  const publisherCounts = new Map<string, number>();
+  // Soft cap: prefer not to take more than ~half the briefing from one publisher
+  // when alternatives exist.
+  const maxPerPublisher = Math.max(2, Math.ceil(n / 2));
+
+  for (const story of ranked) {
+    if (selected.length >= n) break;
+    const pubs = storyPublishers(story);
+    const wouldExceed =
+      pubs.length > 0 &&
+      pubs.every((p) => (publisherCounts.get(p) ?? 0) >= maxPerPublisher);
+    if (wouldExceed) {
+      // Skip for now; may fill later if we run short.
+      continue;
+    }
+    selected.push(story);
+    for (const p of pubs) {
+      publisherCounts.set(p, (publisherCounts.get(p) ?? 0) + 1);
+    }
+  }
+
+  // Backfill if diversity caps left us short.
+  if (selected.length < n) {
+    const have = new Set(selected.map((s) => s.id));
+    for (const story of ranked) {
+      if (selected.length >= n) break;
+      if (have.has(story.id)) continue;
+      selected.push(story);
+      have.add(story.id);
+    }
+  }
 
   // Diversity: ensure at least one story outside top personal categories when available
   const topCats = new Set(
@@ -88,7 +141,7 @@ export function selectBriefing(
   });
   if (!hasUnfamiliar) {
     const outsider = ranked
-      .slice(n)
+      .filter((s) => !selected.some((x) => x.id === s.id))
       .find((s) =>
         s.topics.every((t) => !topCats.has(t.toLowerCase() as InterestCategory)),
       );
@@ -96,6 +149,23 @@ export function selectBriefing(
       selected[selected.length - 1] = outsider;
     }
   }
+
+  // Publisher diversity: if the whole briefing is a single publisher and alternatives
+  // exist, swap the lowest-ranked slot for a different publisher.
+  const selectedPubs = selected.flatMap(storyPublishers);
+  const uniquePubs = new Set(selectedPubs);
+  if (uniquePubs.size === 1 && selected.length > 1) {
+    const monopoly = [...uniquePubs][0]!;
+    const replacement = ranked.find((s) => {
+      if (selected.some((x) => x.id === s.id)) return false;
+      const pubs = storyPublishers(s);
+      return pubs.length > 0 && pubs.every((p) => p !== monopoly);
+    });
+    if (replacement) {
+      selected[selected.length - 1] = replacement;
+    }
+  }
+
   return selected;
 }
 
