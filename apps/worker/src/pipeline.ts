@@ -51,8 +51,10 @@ import {
 } from "@signal/llm";
 import {
   SOURCE_REGISTRY,
-  ingestRegistry,
+  applyAcquisitionTiers,
+  enabledRssFeeds,
   normalizeFixtureArticle,
+  runGlobalDiscovery,
   type SourceRegistryEntry,
 } from "@signal/news";
 
@@ -148,6 +150,7 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
       const reg = SOURCE_REGISTRY.find(
         (r) =>
           r.id === (f.configJson as { registryId?: string }).registryId ||
+          r.id === f.sourceId ||
           r.name === f.name ||
           r.url === url,
       );
@@ -170,25 +173,60 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
           "RSS headline/excerpt fields only; no paywall bypass.",
         enabledByDefault: true,
         disabledReason: reg?.disabledReason,
+        retrievalPermission:
+          (f.retrievalPermission as SourceRegistryEntry["retrievalPermission"]) ||
+          reg?.retrievalPermission ||
+          "unknown",
+        aiProcessingPermission:
+          (f.aiProcessingPermission as SourceRegistryEntry["aiProcessingPermission"]) ||
+          reg?.aiProcessingPermission ||
+          "unknown",
+        retentionPolicy:
+          (f.retentionPolicy as SourceRegistryEntry["retentionPolicy"]) ||
+          reg?.retentionPolicy ||
+          "unknown",
+        sourceType: reg?.sourceType,
+        language: reg?.language ?? "en",
+        ownership: reg?.ownership,
       };
     })
     .filter((f) => Boolean(f.url));
 
-  const result = await ingestRegistry(registryFeeds, {
-    concurrency: 3,
-    maxArticlesPerFeed: 25,
-    maxRetries: 2,
+  // Prefer DB-enabled feeds; fall back to curated enabled registry if DB empty.
+  const feedsForRun =
+    registryFeeds.length > 0 ? registryFeeds : enabledRssFeeds();
+
+  const allowGdelt = process.env.SIGNAL_ALLOW_GDELT === "true";
+  const discovery = await runGlobalDiscovery({
+    feeds: feedsForRun,
+    enableGdelt: allowGdelt,
+    gdeltLimit: Number(process.env.SIGNAL_GDELT_LIMIT ?? "40"),
+    ingestBounds: {
+      concurrency: 3,
+      maxArticlesPerFeed: 25,
+      maxRetries: 2,
+    },
   });
-  warnings.push(...result.warnings);
+  warnings.push(...discovery.warnings);
+
+  // Re-apply acquisition tiers in case DB feed permissions differ from registry defaults.
+  const tiered = applyAcquisitionTiers(discovery.articles, feedsForRun);
+  warnings.push(...tiered.warnings);
 
   let inserted = 0;
-  for (const article of result.articles) {
+  for (const article of tiered.articles) {
     const existing = await db
       .select()
       .from(schema.rawArticles)
       .where(eq(schema.rawArticles.url, article.url));
     if (existing.length) continue;
-    const feed = dbFeeds.find((f) => f.name === article.provenance?.feedName);
+    const feed = dbFeeds.find(
+      (f) =>
+        f.name === article.provenance?.feedName ||
+        (f.configJson as { registryId?: string }).registryId ===
+          article.provenance?.feedId ||
+        f.sourceId === article.provenance?.feedId,
+    );
     await db.insert(schema.rawArticles).values({
       sourceFeedId: feed?.id,
       externalId: article.externalId,
@@ -214,7 +252,8 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
     inserted += 1;
   }
 
-  for (const h of result.health) {
+  const health = discovery.ingest?.health ?? [];
+  for (const h of health) {
     const feed = dbFeeds.find((f) => f.name === h.name);
     if (!feed) continue;
     const consecutiveFailures = h.ok
@@ -227,15 +266,30 @@ async function ingestLive(db: Awaited<ReturnType<typeof getDb>>) {
         lastSuccessAt: h.ok ? new Date() : feed.lastSuccessAt,
         lastError: h.ok ? null : (h.error ?? "error"),
         consecutiveFailures,
+        sourceId: feed.sourceId || (feed.configJson as { registryId?: string }).registryId || "",
       })
       .where(eq(schema.sourceFeeds.id, feed.id));
   }
 
+  const gdeltHealth = discovery.adapterHealth.find((h) => h.adapterId === "gdelt-doc");
+
   return {
     inserted,
     warnings,
-    health: result.health,
-    stats: result.stats,
+    health,
+    stats: discovery.ingest?.stats ?? {
+      seen: discovery.funnel.articlesDiscovered,
+      accepted: discovery.funnel.articlesAccepted,
+      rejected: discovery.funnel.articlesRejected,
+      deduped: discovery.funnel.articlesDeduped,
+    },
+    discoveryFunnel: discovery.funnel,
+    gdeltEnabled: allowGdelt,
+    gdeltArticles: gdeltHealth?.articlesReturned ?? 0,
+    discoveryLatencyMs: discovery.adapterHealth.reduce(
+      (s, h) => s + (h.latencyMs ?? 0),
+      0,
+    ),
   };
 }
 
@@ -1292,6 +1346,16 @@ async function main() {
   let articlesRejected = 0;
   let articlesDeduped = 0;
   let articlesSeenIngest = 0;
+  let discoveryPhase4: {
+    sourcesEnabled?: number;
+    sourcesHealthy?: number;
+    articlesDiscovered?: number;
+    articlesAccepted?: number;
+    articlesDeduped?: number;
+    gdeltEnabled?: boolean;
+    gdeltArticles?: number;
+    stageLatencyMs?: Record<string, number>;
+  } = {};
 
   try {
     const feeds = await db.select().from(schema.sourceFeeds);
@@ -1313,6 +1377,16 @@ async function main() {
       articlesSeenIngest = live.stats.seen;
       warnings.push(...live.warnings);
       health = live.health;
+      discoveryPhase4 = {
+        sourcesEnabled: live.discoveryFunnel.sourcesEnabled,
+        sourcesHealthy: live.discoveryFunnel.sourcesHealthy,
+        articlesDiscovered: live.discoveryFunnel.articlesDiscovered,
+        articlesAccepted: live.discoveryFunnel.articlesAccepted,
+        articlesDeduped: live.discoveryFunnel.articlesDeduped,
+        gdeltEnabled: live.gdeltEnabled,
+        gdeltArticles: live.gdeltArticles,
+        stageLatencyMs: { discovery: live.discoveryLatencyMs },
+      };
       console.log(
         `Ingested ${liveInserted} live RSS articles (seen=${live.stats.seen}, rejected=${live.stats.rejected}, deduped=${live.stats.deduped}).`,
       );
@@ -1437,6 +1511,11 @@ async function main() {
       analysesCompleted: analyzedCount,
       sourceHealth: health,
       llm: llmMetrics,
+      phase4: {
+        researchEnabled: false,
+        ...discoveryPhase4,
+        editionCompletion: "ok",
+      },
       warnings,
     });
 

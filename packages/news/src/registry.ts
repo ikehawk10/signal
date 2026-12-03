@@ -1,4 +1,12 @@
-import type { CoverageMode } from "@signal/domain";
+import {
+  PublisherRegistryEntrySchema,
+  type AiProcessingPermission,
+  type CoverageMode,
+  type EditorialLean,
+  type PublisherRegistryEntry,
+  type RetentionPolicy,
+  type RetrievalPermission,
+} from "@signal/domain";
 
 /** High-level editorial source categories for diversity + diagnostics. */
 export type SourceCategory =
@@ -13,11 +21,24 @@ export type SourceCategory =
   | "constructive"
   | "regional"
   | "primary"
+  | "politics"
   | "fixture";
+
+export type RegistrySourceType =
+  | "wire"
+  | "newspaper"
+  | "broadcast"
+  | "magazine"
+  | "trade"
+  | "ngo"
+  | "government"
+  | "academic"
+  | "dataset"
+  | "other";
 
 export interface SourceRegistryEntry {
   id: string;
-  kind: "rss" | "fixture" | "api";
+  kind: "rss" | "fixture" | "api" | "gdelt";
   name: string;
   /** Short publisher label used for lean lookup + diversity — never invent under another brand. */
   publisher: string;
@@ -35,6 +56,35 @@ export interface SourceRegistryEntry {
   disabledReason?: string;
   /** Optional integrator notes (DevPanel / ops — not consumer UI). */
   operationalNotes?: string;
+  /** Phase 4 publisher registry fields — unknown stays unknown. */
+  ownership?: string;
+  language?: string;
+  sourceType?: RegistrySourceType;
+  retrievalPermission?: RetrievalPermission;
+  aiProcessingPermission?: AiProcessingPermission;
+  retentionPolicy?: RetentionPolicy;
+  documentedOrientation?: EditorialLean;
+  orientationEvidence?: string[];
+  orientationAssessedAt?: string;
+  /** ISO date when feed URL was last live-verified by an agent/founder. */
+  feedVerifiedAt?: string;
+}
+
+function inferSourceType(
+  categories: SourceCategory[],
+  kind: SourceRegistryEntry["kind"],
+): RegistrySourceType {
+  if (kind === "fixture") return "other";
+  if (categories.includes("primary") && categories.includes("economics")) {
+    return "government";
+  }
+  if (categories.includes("primary")) return "government";
+  if (categories.includes("science") || categories.includes("medicine")) {
+    return "academic";
+  }
+  if (categories.includes("constructive")) return "ngo";
+  if (categories.includes("economics")) return "newspaper";
+  return "other";
 }
 
 function feed(
@@ -42,10 +92,24 @@ function feed(
     coverageLimitations?: string;
   },
 ): SourceRegistryEntry {
+  const enabled = partial.enabledByDefault;
+  const defaultRetrieval: RetrievalPermission = partial.disabledReason
+    ? "unknown"
+    : enabled
+      ? "rss_excerpt"
+      : "unknown";
   return {
     coverageLimitations:
       partial.coverageLimitations ??
       "RSS headline/excerpt fields only; no paywall bypass; link out for full article.",
+    // Permissions / orientation stay unknown unless explicitly documented.
+    language: "en",
+    sourceType: inferSourceType(partial.categories, partial.kind),
+    retrievalPermission: defaultRetrieval,
+    aiProcessingPermission: "unknown",
+    retentionPolicy: "unknown",
+    documentedOrientation: "unknown",
+    orientationEvidence: [],
     ...partial,
   };
 }
@@ -76,16 +140,20 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     kind: "rss",
     name: "Reuters World RSS",
     publisher: "Reuters",
+    ownership: "Thomson Reuters",
     url: "https://www.reutersagency.com/feed/?taxonomy=best-topics&post_type=best",
     topics: ["world", "business"],
     categories: ["global", "economics"],
+    sourceType: "wire",
     coverageMode: "excerpt",
     scheduleMinutes: 60,
     licenseNotes:
       "RSS metadata for personal non-substitutive use; link out; do not republish full text. No paywall bypass.",
     enabledByDefault: false,
+    retrievalPermission: "prohibited",
+    feedVerifiedAt: "2026-12-03",
     disabledReason:
-      "Verified broken 2026-12-02: agency URL 404 after redirect; reuters.com consumer RSS 401/bot-gated. Kept for provenance — do not fetch or invent stand-ins under the Reuters name.",
+      "Re-verified broken 2026-12-03: reutersagency.com/feed 404; reuters.com/rssFeed/worldNews 401. Kept for provenance — do not fetch or invent stand-ins under the Reuters name.",
   }),
 
   // —— Global affairs ——
@@ -230,7 +298,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     coverageMode: "excerpt",
     scheduleMinutes: 60,
     licenseNotes: "BBC Business RSS; link out; feed fields only.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Sectional duplicate — BBC already enabled via world/regional feeds; kept as candidate.",
   }),
   feed({
     id: "nyt-business",
@@ -243,7 +313,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     coverageMode: "excerpt",
     scheduleMinutes: 60,
     licenseNotes: "NYT Business RSS; snippets + link-out only.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Sectional duplicate — NYT already enabled via World; kept as candidate.",
   }),
   feed({
     id: "wsj-world",
@@ -302,7 +374,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     coverageMode: "excerpt",
     scheduleMinutes: 90,
     licenseNotes: "BBC Technology RSS; link out; feed fields only.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Sectional duplicate — BBC already enabled via world/regional feeds; kept as candidate.",
   }),
   feed({
     id: "guardian-tech",
@@ -315,7 +389,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     coverageMode: "excerpt",
     scheduleMinutes: 90,
     licenseNotes: "Guardian RSS technology section; snippets + links only.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Sectional duplicate — Guardian World already enabled; kept as candidate.",
   }),
   feed({
     id: "nyt-technology",
@@ -328,7 +404,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     coverageMode: "excerpt",
     scheduleMinutes: 90,
     licenseNotes: "NYT Technology RSS; snippets + link-out only.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Sectional duplicate — NYT World already enabled; kept as candidate.",
   }),
   feed({
     id: "ars-technica",
@@ -368,7 +446,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     coverageMode: "excerpt",
     scheduleMinutes: 120,
     licenseNotes: "NPR Technology RSS; attribution + link-back; snippets only.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Sectional duplicate — NPR News + Politics already enabled; kept as candidate.",
   }),
   feed({
     id: "sciencedaily-ai",
@@ -381,7 +461,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     coverageMode: "excerpt",
     scheduleMinutes: 180,
     licenseNotes: "ScienceDaily research summaries RSS; attribution; snippets.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Sectional duplicate — ScienceDaily Health already enabled; kept as candidate.",
   }),
   feed({
     id: "mit-ai-news",
@@ -409,7 +491,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     licenseNotes: "Company blog RSS — primary announcements; not independent journalism.",
     coverageLimitations:
       "Vendor primary source — treat as announcement, not independent corroboration.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Vendor announcement feed — kept as primary-source candidate; not default discovery.",
   }),
   feed({
     id: "google-blog",
@@ -424,7 +508,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     licenseNotes: "Company blog RSS — primary announcements; link out.",
     coverageLimitations:
       "Vendor primary source — treat as announcement, not independent corroboration.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Vendor announcement feed — kept as primary-source candidate; not default discovery.",
   }),
 
   // —— Science / medicine ——
@@ -439,7 +525,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     coverageMode: "excerpt",
     scheduleMinutes: 120,
     licenseNotes: "BBC RSS; link out; no full-body scrape.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Sectional duplicate — BBC world/regional already enabled; science covered via Nature/Science/Quanta.",
   }),
   feed({
     id: "guardian-science",
@@ -452,7 +540,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     coverageMode: "excerpt",
     scheduleMinutes: 120,
     licenseNotes: "Guardian Science RSS; snippets + links only.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Sectional duplicate — Guardian World already enabled; kept as candidate.",
   }),
   feed({
     id: "nyt-science",
@@ -465,7 +555,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     coverageMode: "excerpt",
     scheduleMinutes: 120,
     licenseNotes: "NYT Science RSS; snippets + link-out only.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Sectional duplicate — NYT World already enabled; science via Nature/Science/Quanta.",
   }),
   feed({
     id: "nyt-health",
@@ -478,7 +570,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     coverageMode: "excerpt",
     scheduleMinutes: 120,
     licenseNotes: "NYT Health RSS; snippets + link-out only.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Sectional duplicate — NYT World already enabled; health via WHO/ScienceDaily.",
   }),
   feed({
     id: "npr-science",
@@ -491,7 +585,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     coverageMode: "excerpt",
     scheduleMinutes: 120,
     licenseNotes: "NPR Science RSS; attribution + link-back.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Sectional duplicate — NPR News already enabled; kept as candidate.",
   }),
   feed({
     id: "sciencedaily-health",
@@ -548,7 +644,9 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     coverageMode: "excerpt",
     scheduleMinutes: 180,
     licenseNotes: "NYT Arts RSS; snippets + link-out only.",
-    enabledByDefault: true,
+    enabledByDefault: false,
+    disabledReason:
+      "Sectional duplicate — culture covered via Smithsonian; kept as candidate.",
   }),
 
   // —— Constructive developments ——
@@ -597,6 +695,415 @@ export const SOURCE_REGISTRY: SourceRegistryEntry[] = [
     licenseNotes: "BBC Asia RSS; link out; feed fields only.",
     enabledByDefault: true,
   }),
+
+  // —— Phase 4 candidate expansion (verified 2026-12-03; no invented URLs) ——
+  feed({
+    id: "pbs-newshour",
+    kind: "rss",
+    name: "PBS NewsHour Headlines RSS",
+    publisher: "PBS NewsHour",
+    ownership: "PBS / WETA",
+    url: "https://www.pbs.org/newshour/feeds/rss/headlines",
+    topics: ["world", "politics"],
+    categories: ["us", "global", "politics"],
+    sourceType: "broadcast",
+    coverageMode: "excerpt",
+    scheduleMinutes: 60,
+    licenseNotes: "PBS NewsHour RSS; attribution + link-out; feed fields only.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "dw-english",
+    kind: "rss",
+    name: "Deutsche Welle English RSS",
+    publisher: "Deutsche Welle",
+    ownership: "Federal Republic of Germany",
+    url: "https://rss.dw.com/xml/rss-en-all",
+    topics: ["world"],
+    categories: ["global", "regional"],
+    region: "Europe",
+    sourceType: "broadcast",
+    coverageMode: "excerpt",
+    scheduleMinutes: 60,
+    licenseNotes: "DW English RSS; attribution + link-out; feed fields only.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "france24-en",
+    kind: "rss",
+    name: "France 24 English RSS",
+    publisher: "France 24",
+    url: "https://www.france24.com/en/rss",
+    topics: ["world"],
+    categories: ["global", "regional"],
+    region: "Europe",
+    sourceType: "broadcast",
+    coverageMode: "excerpt",
+    scheduleMinutes: 60,
+    licenseNotes: "France 24 English RSS; attribution; snippets + links only.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "nikkei-asia",
+    kind: "rss",
+    name: "Nikkei Asia RSS",
+    publisher: "Nikkei Asia",
+    ownership: "Nikkei Inc.",
+    url: "https://asia.nikkei.com/rss/feed/nar",
+    topics: ["world", "business"],
+    categories: ["global", "economics", "regional"],
+    region: "Asia",
+    sourceType: "newspaper",
+    coverageMode: "excerpt",
+    scheduleMinutes: 90,
+    licenseNotes:
+      "Nikkei Asia RSS headlines; subscriber full text off-limits; no paywall bypass.",
+    coverageLimitations:
+      "RDF feed often headline-only; paywalled body never fetched.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "politico",
+    kind: "rss",
+    name: "Politico Politics RSS",
+    publisher: "Politico",
+    url: "https://rss.politico.com/politics-news.xml",
+    topics: ["politics"],
+    categories: ["us", "politics"],
+    sourceType: "newspaper",
+    coverageMode: "excerpt",
+    scheduleMinutes: 60,
+    licenseNotes: "Politico RSS; attribution + link-out; feed fields only.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "axios",
+    kind: "rss",
+    name: "Axios Feed RSS",
+    publisher: "Axios",
+    url: "https://api.axios.com/feed/",
+    topics: ["politics", "business", "technology"],
+    categories: ["us", "politics", "economics"],
+    sourceType: "newspaper",
+    coverageMode: "excerpt",
+    scheduleMinutes: 60,
+    licenseNotes: "Axios RSS; attribution + link-out; feed fields only.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "propublica",
+    kind: "rss",
+    name: "ProPublica Main RSS",
+    publisher: "ProPublica",
+    ownership: "ProPublica Inc. (nonprofit)",
+    url: "https://www.propublica.org/feeds/propublica/main",
+    topics: ["politics", "world"],
+    categories: ["us", "politics"],
+    sourceType: "ngo",
+    coverageMode: "excerpt",
+    scheduleMinutes: 120,
+    licenseNotes:
+      "ProPublica RSS; nonprofit investigative reporting; attribution + link-out.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "npr-politics",
+    kind: "rss",
+    name: "NPR Politics RSS",
+    publisher: "NPR",
+    url: "https://feeds.npr.org/1014/rss.xml",
+    topics: ["politics"],
+    categories: ["us", "politics"],
+    sourceType: "broadcast",
+    coverageMode: "excerpt",
+    scheduleMinutes: 60,
+    licenseNotes: "NPR Politics RSS; attribution + link-back; snippets only.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "cnbc-world",
+    kind: "rss",
+    name: "CNBC World RSS",
+    publisher: "CNBC",
+    ownership: "NBCUniversal / Comcast",
+    url: "https://www.cnbc.com/id/100727362/device/rss/rss.html",
+    topics: ["business", "world"],
+    categories: ["economics", "global"],
+    sourceType: "broadcast",
+    coverageMode: "excerpt",
+    scheduleMinutes: 60,
+    licenseNotes: "CNBC World RSS; feed fields only; no paywall bypass.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "ft-home",
+    kind: "rss",
+    name: "Financial Times Home RSS",
+    publisher: "Financial Times",
+    ownership: "Nikkei Inc.",
+    url: "https://www.ft.com/rss/home",
+    topics: ["business", "world"],
+    categories: ["economics", "global"],
+    sourceType: "newspaper",
+    coverageMode: "excerpt",
+    scheduleMinutes: 60,
+    licenseNotes:
+      "FT RSS headlines/snippets; subscriber content never scraped; no paywall bypass.",
+    coverageLimitations: "Paywalled publisher — RSS fields only.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "economist-finance",
+    kind: "rss",
+    name: "Economist Finance & Economics RSS",
+    publisher: "The Economist",
+    url: "https://www.economist.com/finance-and-economics/rss.xml",
+    topics: ["business"],
+    categories: ["economics"],
+    sourceType: "magazine",
+    coverageMode: "excerpt",
+    scheduleMinutes: 120,
+    licenseNotes:
+      "Economist RSS; subscriber full text off-limits; no paywall bypass.",
+    coverageLimitations: "Paywalled publisher — RSS fields only.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "wired",
+    kind: "rss",
+    name: "Wired RSS",
+    publisher: "Wired",
+    ownership: "Condé Nast",
+    url: "https://www.wired.com/feed/rss",
+    topics: ["technology"],
+    categories: ["technology", "ai"],
+    sourceType: "magazine",
+    coverageMode: "excerpt",
+    scheduleMinutes: 90,
+    licenseNotes: "Wired RSS; attribution + link-out; feed fields only.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "mit-technology-review",
+    kind: "rss",
+    name: "MIT Technology Review RSS",
+    publisher: "MIT Technology Review",
+    ownership: "MIT",
+    url: "https://www.technologyreview.com/feed/",
+    topics: ["technology", "science"],
+    categories: ["technology", "ai", "science"],
+    sourceType: "magazine",
+    coverageMode: "excerpt",
+    scheduleMinutes: 120,
+    licenseNotes:
+      "MIT Technology Review RSS; attribution + link-out; feed fields only.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "the-decoder",
+    kind: "rss",
+    name: "The Decoder RSS",
+    publisher: "The Decoder",
+    url: "https://the-decoder.com/feed/",
+    topics: ["technology"],
+    categories: ["ai", "technology"],
+    sourceType: "trade",
+    coverageMode: "excerpt",
+    scheduleMinutes: 120,
+    licenseNotes: "The Decoder RSS; AI industry coverage; link-out; snippets.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "ieee-spectrum",
+    kind: "rss",
+    name: "IEEE Spectrum RSS",
+    publisher: "IEEE Spectrum",
+    ownership: "IEEE",
+    url: "https://spectrum.ieee.org/feeds/feed.rss",
+    topics: ["technology", "science"],
+    categories: ["technology", "science"],
+    sourceType: "magazine",
+    coverageMode: "excerpt",
+    scheduleMinutes: 180,
+    licenseNotes: "IEEE Spectrum RSS; attribution + link-out; feed fields only.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "nature-current",
+    kind: "rss",
+    name: "Nature Current RSS",
+    publisher: "Nature",
+    ownership: "Springer Nature",
+    url: "https://www.nature.com/nature.rss",
+    topics: ["science"],
+    categories: ["science"],
+    sourceType: "academic",
+    coverageMode: "excerpt",
+    scheduleMinutes: 180,
+    licenseNotes:
+      "Nature RDF/RSS; academic publisher — feed fields only; no paywall bypass.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "science-news",
+    kind: "rss",
+    name: "Science Magazine News RSS",
+    publisher: "Science",
+    ownership: "AAAS",
+    url: "https://www.science.org/rss/news_current.xml",
+    topics: ["science"],
+    categories: ["science"],
+    sourceType: "academic",
+    coverageMode: "excerpt",
+    scheduleMinutes: 180,
+    licenseNotes:
+      "Science/AAAS RDF news feed; feed fields only; no paywall bypass.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "quanta-magazine",
+    kind: "rss",
+    name: "Quanta Magazine RSS",
+    publisher: "Quanta Magazine",
+    ownership: "Simons Foundation",
+    url: "https://api.quantamagazine.org/feed",
+    topics: ["science"],
+    categories: ["science"],
+    sourceType: "magazine",
+    coverageMode: "excerpt",
+    scheduleMinutes: 180,
+    licenseNotes: "Quanta Magazine RSS; attribution + link-out; snippets.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "smithsonian-science",
+    kind: "rss",
+    name: "Smithsonian Science & Nature RSS",
+    publisher: "Smithsonian Magazine",
+    ownership: "Smithsonian Institution",
+    url: "https://www.smithsonianmag.com/rss/science-nature/",
+    topics: ["science", "culture"],
+    categories: ["science", "culture"],
+    sourceType: "magazine",
+    coverageMode: "excerpt",
+    scheduleMinutes: 180,
+    licenseNotes:
+      "Smithsonian Magazine section RSS (verified); attribution + link-out.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "reasons-to-be-cheerful",
+    kind: "rss",
+    name: "Reasons to be Cheerful RSS",
+    publisher: "Reasons to be Cheerful",
+    url: "https://reasonstobecheerful.world/feed/",
+    topics: ["world", "culture"],
+    categories: ["constructive"],
+    sourceType: "ngo",
+    coverageMode: "excerpt",
+    scheduleMinutes: 180,
+    licenseNotes:
+      "Reasons to be Cheerful RSS; constructive journalism; attribution + link-out.",
+    coverageLimitations:
+      "Constructive editorial lens — useful for Discovery, not hard-news corroboration.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+  feed({
+    id: "our-world-in-data",
+    kind: "rss",
+    name: "Our World in Data Atom",
+    publisher: "Our World in Data",
+    ownership: "Global Change Data Lab",
+    url: "https://ourworldindata.org/atom.xml",
+    topics: ["science", "world", "health"],
+    categories: ["science", "constructive", "primary"],
+    sourceType: "dataset",
+    coverageMode: "excerpt",
+    scheduleMinutes: 360,
+    licenseNotes:
+      "OWID Atom feed; chart/essay metadata; dataset licensing varies by chart — link out.",
+    coverageLimitations:
+      "Structured/dataset publisher — treat as primary data context, not wire news.",
+    enabledByDefault: true,
+    feedVerifiedAt: "2026-12-03",
+  }),
+
+  // —— Candidates retained but not enabled (unverified / gated / no official feed) ——
+  feed({
+    id: "ap-news",
+    kind: "rss",
+    name: "Associated Press (candidate)",
+    publisher: "Associated Press",
+    ownership: "AP cooperative",
+    topics: ["world", "politics", "business"],
+    categories: ["global", "us", "politics"],
+    sourceType: "wire",
+    coverageMode: "excerpt",
+    scheduleMinutes: 60,
+    licenseNotes:
+      "AP has no verified free public RSS usable by Signal; do not invent a stand-in URL.",
+    enabledByDefault: false,
+    retrievalPermission: "unknown",
+    feedVerifiedAt: "2026-12-03",
+    disabledReason:
+      "Candidate only — no verified official public RSS (third-party mirrors rejected). Enable only after founder-approved official feed.",
+  }),
+  feed({
+    id: "lawfare",
+    kind: "rss",
+    name: "Lawfare (candidate)",
+    publisher: "Lawfare",
+    url: "https://www.lawfaremedia.org/feed",
+    topics: ["politics", "security"],
+    categories: ["politics", "us"],
+    sourceType: "other",
+    coverageMode: "excerpt",
+    scheduleMinutes: 180,
+    licenseNotes: "Lawfare candidate — feed URL present but bot-gated from agent VM.",
+    enabledByDefault: false,
+    retrievalPermission: "unknown",
+    feedVerifiedAt: "2026-12-03",
+    disabledReason:
+      "Candidate feed returned HTTP 403 from agent verification (2026-12-03). Not inventing alternate URLs; re-check from founder network before enabling.",
+  }),
+  feed({
+    id: "positive-news",
+    kind: "rss",
+    name: "Positive News (candidate)",
+    publisher: "Positive News",
+    url: "https://www.positive.news/feed/",
+    topics: ["world", "culture"],
+    categories: ["constructive"],
+    sourceType: "magazine",
+    coverageMode: "excerpt",
+    scheduleMinutes: 180,
+    licenseNotes: "Positive News candidate — constructive journalism.",
+    enabledByDefault: false,
+    retrievalPermission: "unknown",
+    feedVerifiedAt: "2026-12-03",
+    disabledReason:
+      "Candidate feed returned HTTP 403 from agent verification (2026-12-03). Re-check before enabling; no alternate URL invented.",
+  }),
 ];
 
 export function registryById(id: string): SourceRegistryEntry | undefined {
@@ -617,4 +1124,58 @@ export function fixtureRegistryEntries(): SourceRegistryEntry[] {
 
 export function listRegistry(): SourceRegistryEntry[] {
   return [...SOURCE_REGISTRY];
+}
+
+/** Map a registry row into the Agent 5 PublisherRegistryEntry contract. */
+export function toPublisherRegistryEntry(
+  entry: SourceRegistryEntry,
+): PublisherRegistryEntry {
+  const accessMethod =
+    entry.kind === "gdelt"
+      ? "gdelt"
+      : entry.kind === "api"
+        ? "news_api"
+        : entry.kind === "fixture"
+          ? "fixture"
+          : "rss";
+  return PublisherRegistryEntrySchema.parse({
+    sourceId: entry.id,
+    publisher: entry.publisher,
+    ownership: entry.ownership,
+    geographicFocus: entry.region ? [entry.region] : [],
+    language: entry.language ?? "en",
+    categories: entry.categories,
+    sourceType: entry.sourceType ?? "other",
+    accessMethod,
+    retrievalPermission: entry.retrievalPermission ?? "unknown",
+    aiProcessingPermission: entry.aiProcessingPermission ?? "unknown",
+    retentionPolicy: entry.retentionPolicy ?? "unknown",
+    documentedOrientation: entry.documentedOrientation ?? "unknown",
+    orientationEvidence: entry.orientationEvidence ?? [],
+    orientationAssessedAt: entry.orientationAssessedAt,
+    enabled: entry.enabledByDefault,
+    disabledReason: entry.disabledReason,
+    feedUrl: entry.url,
+    licenseNotes: entry.licenseNotes,
+  });
+}
+
+export function listPublisherRegistry(): PublisherRegistryEntry[] {
+  return SOURCE_REGISTRY.map(toPublisherRegistryEntry);
+}
+
+/** Candidate count helper for diagnostics / tests (includes disabled). */
+export function registryCandidateStats(): {
+  total: number;
+  enabledRss: number;
+  disabled: number;
+  withVerifiedFeedUrl: number;
+} {
+  const rssish = SOURCE_REGISTRY.filter((e) => e.kind !== "fixture");
+  return {
+    total: rssish.length,
+    enabledRss: enabledRssFeeds().length,
+    disabled: rssish.filter((e) => !e.enabledByDefault).length,
+    withVerifiedFeedUrl: rssish.filter((e) => Boolean(e.url)).length,
+  };
 }

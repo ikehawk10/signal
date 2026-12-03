@@ -128,6 +128,26 @@ export function DevPanel({
                 <li>
                   Phase 4 funnel · research{" "}
                   <code>{metrics.phase4.researchEnabled ? "on" : "off"}</code>
+                  {typeof metrics.phase4.sourcesEnabled === "number" ? (
+                    <>
+                      {" · "}sources{" "}
+                      <code>
+                        {metrics.phase4.sourcesHealthy ?? "?"}/
+                        {metrics.phase4.sourcesEnabled}
+                      </code>
+                    </>
+                  ) : null}
+                  {typeof metrics.phase4.articlesDiscovered === "number" ? (
+                    <>
+                      {" · "}discovered{" "}
+                      <code>{metrics.phase4.articlesDiscovered}</code>
+                    </>
+                  ) : null}
+                  {metrics.phase4.gdeltEnabled ? (
+                    <>
+                      {" · "}gdelt <code>{metrics.phase4.gdeltArticles ?? 0}</code>
+                    </>
+                  ) : null}
                   {" · "}queries{" "}
                   <code>{metrics.phase4.researchQueriesExecuted}</code>
                   {" · "}docs <code>{metrics.phase4.documentsRetrieved}</code>

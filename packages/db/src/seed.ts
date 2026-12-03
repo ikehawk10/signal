@@ -43,7 +43,7 @@ async function main() {
   if (feedExisting.length === 0) {
     await db.insert(schema.sourceFeeds).values(
       SOURCE_REGISTRY.map((entry) => ({
-        kind: entry.kind,
+        kind: entry.kind === "gdelt" ? "api" : entry.kind,
         name: entry.name,
         configJson: entry.url
           ? { url: entry.url, registryId: entry.id }
@@ -54,6 +54,10 @@ async function main() {
         coverageMode: entry.coverageMode,
         scheduleMinutes: entry.scheduleMinutes,
         healthJson: {},
+        sourceId: entry.id,
+        retrievalPermission: entry.retrievalPermission ?? "unknown",
+        aiProcessingPermission: entry.aiProcessingPermission ?? "unknown",
+        retentionPolicy: entry.retentionPolicy ?? "unknown",
       })),
     );
   }
