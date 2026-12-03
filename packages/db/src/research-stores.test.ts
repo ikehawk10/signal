@@ -1,7 +1,13 @@
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { afterEach, describe, expect, it } from "vitest";
-import { emptyEvidencePacket, ResearchJobSchema } from "@signal/domain";
+import {
+  buildPrimaryOnlyEvidencePacket,
+  candidateToPrimaryDocument,
+  discoverPrimary,
+  emptyEvidencePacket,
+  ResearchJobSchema,
+} from "@signal/domain";
 import { applyMigrations } from "./migrate.js";
 import * as schema from "./schema.js";
 import {
@@ -11,6 +17,10 @@ import {
   appendCostStageEntries,
   mergeClusterSignificance,
 } from "./research-stores.js";
+import { costLedgerLockPath } from "./cross-process-lock.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 let client: PGlite | null = null;
 
@@ -137,6 +147,93 @@ describe("Phase 4 Drizzle research stores", () => {
     const restarted = await store2.list();
     expect(restarted).toHaveLength(1);
     expect(restarted[0]!.estimatedUsd).toBe(0.25);
+  });
+
+  it("primary-only packets for unrelated events do not overwrite each other", async () => {
+    client = new PGlite();
+    await client.waitReady;
+    await applyMigrations(client);
+    const db = drizzle(client, { schema });
+    const packets = new DrizzleEvidencePacketStore(db);
+
+    const { candidates } = await discoverPrimary("federal_reserve", {
+      mode: "fixture",
+    });
+    const docs = candidates.map((c) => candidateToPrimaryDocument(c));
+    const pktA = buildPrimaryOnlyEvidencePacket({
+      durableEventKey: "evt_alpha_rates",
+      documents: docs,
+      coverageLabel: "fixture",
+    });
+    const pktB = buildPrimaryOnlyEvidencePacket({
+      durableEventKey: "evt_beta_housing",
+      documents: docs,
+      coverageLabel: "fixture",
+    });
+    expect(pktA.packetId).not.toBe(pktB.packetId);
+
+    await packets.upsert(pktA);
+    await packets.upsert(pktB);
+
+    const loadedA = await packets.getByPacketId(pktA.packetId);
+    const loadedB = await packets.getByPacketId(pktB.packetId);
+    expect(loadedA?.eventId).toBe("evt_alpha_rates");
+    expect(loadedB?.eventId).toBe("evt_beta_housing");
+    expect((await packets.listByEventId("evt_alpha_rates")).map((p) => p.packetId)).toEqual([
+      pktA.packetId,
+    ]);
+    expect((await packets.listByEventId("evt_beta_housing")).map((p) => p.packetId)).toEqual([
+      pktB.packetId,
+    ]);
+    expect(await packets.getByPacketId(pktA.packetId)).not.toBeNull();
+    // Shared connector docs must not collapse identities.
+    expect(loadedA?.packetId).not.toBe(loadedB?.packetId);
+  });
+
+  it("cross-process withLock serializes concurrent reserve-style appends", async () => {
+    client = new PGlite();
+    await client.waitReady;
+    await applyMigrations(client);
+    const db = drizzle(client, { schema });
+    const lockDir = fs.mkdtempSync(path.join(os.tmpdir(), "signal-ledger-lock-"));
+    const lockPath = costLedgerLockPath(lockDir);
+    const storeA = new DrizzleCostLedgerStore(db, { lockPath });
+    const storeB = new DrizzleCostLedgerStore(db, { lockPath });
+
+    const limitUsd = 0.5;
+    const attempt = async (store: DrizzleCostLedgerStore, id: string) => {
+      return store.withLock(async () => {
+        const entries = await store.list();
+        const reserved = entries
+          .filter((e) => e.stage === "search")
+          .reduce((s, e) => s + e.estimatedUsd, 0);
+        if (reserved + 0.4 > limitUsd) {
+          return { ok: false as const, id };
+        }
+        await store.append({
+          id,
+          stage: "search",
+          provider: "tavily",
+          estimatedUsd: 0.4,
+          billingStatus: "estimated",
+          units: 1,
+          unitKind: "usd_direct",
+          notes: "reservation:pending",
+          createdAt: new Date().toISOString(),
+        });
+        return { ok: true as const, id };
+      });
+    };
+
+    const results = await Promise.all([
+      attempt(storeA, "cost_race_a"),
+      attempt(storeB, "cost_race_b"),
+    ]);
+    const oks = results.filter((r) => r.ok);
+    expect(oks).toHaveLength(1);
+    const listed = await storeA.list();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.estimatedUsd).toBe(0.4);
   });
 
   it("mergeClusterSignificance preserves identity across consecutive ranking writes", () => {

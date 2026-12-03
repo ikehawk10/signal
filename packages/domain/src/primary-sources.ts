@@ -7,6 +7,7 @@
  * Paid discovery APIs are refused even if allowPaid is set here.
  */
 
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type {
   DiscoveryAdapter,
@@ -14,8 +15,11 @@ import type {
   DiscoveryCandidate,
 } from "./phase4/discovery.js";
 import { DiscoveryCandidateSchema } from "./phase4/discovery.js";
-import type { EvidenceDocument } from "./phase4/evidence-packet.js";
-import { EvidenceDocumentSchema } from "./phase4/evidence-packet.js";
+import type { EvidenceDocument, EvidencePacket } from "./phase4/evidence-packet.js";
+import {
+  EvidenceDocumentSchema,
+  EvidencePacketSchema,
+} from "./phase4/evidence-packet.js";
 
 export const PrimaryDomainSchema = z.enum([
   "economics",
@@ -217,7 +221,237 @@ export function candidateToPrimaryDocument(
     independenceGroup: `primary:${candidate.publisher}`,
     coverageMode,
     permissionNotes: candidate.provenance?.attribution,
+    isFixture: candidate.isFixture === true ? true : undefined,
   });
+}
+
+/** Shared live-primary flag — accepts 1/true/yes/on (not only `"1"`). */
+export function isPrimaryLiveEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const v = (env.SIGNAL_PRIMARY_LIVE ?? "").trim().toLowerCase();
+  return v === "1" || v === "true" || v === "yes" || v === "on";
+}
+
+const STOP_TOKENS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "from",
+  "that",
+  "this",
+  "into",
+  "over",
+  "under",
+  "about",
+  "after",
+  "before",
+  "against",
+  "between",
+  "through",
+  "their",
+  "there",
+  "have",
+  "has",
+  "had",
+  "were",
+  "was",
+  "are",
+  "is",
+  "a",
+  "an",
+  "of",
+  "to",
+  "in",
+  "on",
+  "at",
+  "by",
+  "or",
+  "as",
+  "it",
+  "its",
+  "be",
+  "not",
+]);
+
+function tokenizeForRelevance(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const raw of text.toLowerCase().split(/[^a-z0-9]+/g)) {
+    if (!raw || raw.length < 3) continue;
+    if (STOP_TOKENS.has(raw)) continue;
+    out.add(raw);
+  }
+  return out;
+}
+
+export type PrimaryEventRelevanceInput = {
+  title: string;
+  summary?: string;
+  entities?: string[];
+  topics?: string[];
+};
+
+/**
+ * Institution / publisher boilerplate. Sharing only these tokens (e.g. both
+ * mention FOMC) must never clear the relevance gate — a Fed release about a
+ * different decision is still the wrong evidence.
+ */
+const INSTITUTION_TOKENS = new Set([
+  "fomc",
+  "federal",
+  "reserve",
+  "fed",
+  "edgar",
+  "sec",
+  "arxiv",
+  "congress",
+  "senate",
+  "house",
+  "committee",
+  "open",
+  "market",
+  "government",
+  "official",
+  "press",
+  "release",
+  "statement",
+  "fixture",
+]);
+
+const INSTITUTION_ENTITY_RE =
+  /\b(federal reserve|fomc|u\.?s\.? securities and exchange|sec|arxiv|congress\.?gov|congress|senate|house of representatives)\b/i;
+
+function isInstitutionToken(token: string): boolean {
+  return INSTITUTION_TOKENS.has(token);
+}
+
+function isInstitutionEntity(entity: string): boolean {
+  const e = entity.trim();
+  if (!e) return true;
+  if (INSTITUTION_ENTITY_RE.test(e)) return true;
+  const tokens = tokenizeForRelevance(e);
+  return tokens.size > 0 && [...tokens].every(isInstitutionToken);
+}
+
+export type PrimaryRelevanceBreakdown = {
+  /** Overlapping non-institution tokens (decision/subject matter). */
+  contentOverlap: number;
+  /** Overlapping institution/publisher tokens (never sufficient alone). */
+  institutionOverlap: number;
+  /** Non-institution entity string hits inside the candidate. */
+  specificEntityHits: number;
+  /** Ranking aid = contentOverlap + specificEntityHits (institutions excluded). */
+  score: number;
+};
+
+/**
+ * Require event-specific relevance before attaching primary docs.
+ * Topic routing alone is not enough — a Fed release must not attach to an
+ * unrelated economics story just because both share a domain tag.
+ * Shared institution names (FOMC, Fed, SEC, …) never clear the bar alone.
+ */
+export function analyzePrimaryCandidateRelevance(
+  candidate: DiscoveryCandidate,
+  event: PrimaryEventRelevanceInput,
+): PrimaryRelevanceBreakdown {
+  const eventBlob = [
+    event.title,
+    event.summary ?? "",
+    ...(event.entities ?? []),
+    ...(event.topics ?? []),
+  ].join(" ");
+  const eventTokens = tokenizeForRelevance(eventBlob);
+  const candTokens = tokenizeForRelevance(
+    `${candidate.title} ${candidate.snippet ?? ""} ${candidate.publisher ?? ""}`,
+  );
+  if (!eventTokens.size || !candTokens.size) {
+    return {
+      contentOverlap: 0,
+      institutionOverlap: 0,
+      specificEntityHits: 0,
+      score: 0,
+    };
+  }
+
+  let contentOverlap = 0;
+  let institutionOverlap = 0;
+  for (const t of candTokens) {
+    if (!eventTokens.has(t)) continue;
+    if (isInstitutionToken(t)) institutionOverlap += 1;
+    else contentOverlap += 1;
+  }
+
+  const hay = `${candidate.title} ${candidate.snippet ?? ""}`.toLowerCase();
+  const specificEntityHits = (event.entities ?? []).reduce((n, ent) => {
+    const e = ent.trim();
+    if (e.length < 3 || isInstitutionEntity(e)) return n;
+    return hay.includes(e.toLowerCase()) ? n + 1 : n;
+  }, 0);
+
+  return {
+    contentOverlap,
+    institutionOverlap,
+    specificEntityHits,
+    score: contentOverlap + specificEntityHits,
+  };
+}
+
+/** Ranking score — institutions do not inflate relevance. */
+export function scorePrimaryCandidateForEvent(
+  candidate: DiscoveryCandidate,
+  event: PrimaryEventRelevanceInput,
+): number {
+  return analyzePrimaryCandidateRelevance(candidate, event).score;
+}
+
+/**
+ * Accept only with enough non-institution content overlap (default ≥2),
+ * or one content token plus a specific non-institution entity hit.
+ */
+export function isPrimaryCandidateRelevantForEvent(
+  candidate: DiscoveryCandidate,
+  event: PrimaryEventRelevanceInput,
+  opts?: { minContentOverlap?: number },
+): boolean {
+  const minContent = opts?.minContentOverlap ?? 2;
+  const b = analyzePrimaryCandidateRelevance(candidate, event);
+  if (b.contentOverlap >= minContent) return true;
+  if (b.contentOverlap >= 1 && b.specificEntityHits >= 1) return true;
+  return false;
+}
+
+export function filterPrimaryCandidatesForEvent(
+  candidates: DiscoveryCandidate[],
+  event: PrimaryEventRelevanceInput,
+  opts?: { minScore?: number; minContentOverlap?: number },
+): {
+  accepted: DiscoveryCandidate[];
+  rejected: DiscoveryCandidate[];
+  warnings: string[];
+} {
+  // minScore retained as alias for minContentOverlap for backward-compatible callers.
+  const minContentOverlap = opts?.minContentOverlap ?? opts?.minScore ?? 2;
+  const accepted: DiscoveryCandidate[] = [];
+  const rejected: DiscoveryCandidate[] = [];
+  for (const c of candidates) {
+    if (isPrimaryCandidateRelevantForEvent(c, event, { minContentOverlap })) {
+      accepted.push(c);
+    } else {
+      rejected.push(c);
+    }
+  }
+  const warnings: string[] = [];
+  if (candidates.length && !accepted.length) {
+    warnings.push(
+      `PRIMARY_RELEVANCE: rejected ${rejected.length} primary candidate(s) — no event-specific overlap with “${event.title.slice(0, 80)}”.`,
+    );
+  } else if (rejected.length) {
+    warnings.push(
+      `PRIMARY_RELEVANCE: attached ${accepted.length}, skipped ${rejected.length} weakly related primary candidate(s).`,
+    );
+  }
+  return { accepted, rejected, warnings };
 }
 
 function stripTags(xml: string): string {
@@ -495,8 +729,9 @@ export function createPrimaryConnectorAdapter(
           costUsd: 0,
         };
       }
-      const mode: PrimaryFetchMode =
-        process.env.SIGNAL_PRIMARY_LIVE === "1" ? "live" : defaultMode;
+      const mode: PrimaryFetchMode = isPrimaryLiveEnabled()
+        ? "live"
+        : defaultMode;
       const result = await discoverPrimary(id, {
         mode,
         limit: input.limit ?? 5,
@@ -539,4 +774,53 @@ export function interpretPrimaryDocument(doc: EvidenceDocument): {
       "Primary publication establishes what the author/institution stated — not open-world verification of every claim inside.",
     usableAs: doc.sourceClass === "dataset" ? "dataset_point" : usableAs,
   };
+}
+
+/** Stable per-event primary packet id — never keyed only on connector set. */
+export function primaryOnlyPacketId(durableEventKey: string): string {
+  const digest = createHash("sha256")
+    .update(`primary_only:${durableEventKey}`)
+    .digest("hex")
+    .slice(0, 12);
+  return `pkt_primary_${digest}`;
+}
+
+/**
+ * Build a primary-only evidence packet bound to a durable event identity.
+ * Two unrelated events that happen to use the same connectors must not share
+ * packetId/eventId (or they would overwrite each other in the packet store).
+ */
+export function buildPrimaryOnlyEvidencePacket(input: {
+  durableEventKey: string;
+  documents: EvidenceDocument[];
+  coverageLabel: "fixture" | "partial_research";
+}): EvidencePacket {
+  const durableEventKey = input.durableEventKey.trim();
+  if (!durableEventKey) {
+    throw new Error(
+      "buildPrimaryOnlyEvidencePacket requires a non-empty durableEventKey",
+    );
+  }
+  return EvidencePacketSchema.parse({
+    packetId: primaryOnlyPacketId(durableEventKey),
+    eventId: durableEventKey,
+    durableEventKey,
+    createdAt: new Date().toISOString(),
+    researchObjectives: [
+      "Attach permission-gated primary institutional sources",
+    ],
+    documents: input.documents,
+    supportingEvidence: input.documents
+      .map((d) => d.title)
+      .filter(Boolean)
+      .slice(0, 4),
+    unresolvedQuestions: [
+      "Primary connector docs evidence institutional publication — not independent verification of every claim.",
+    ],
+    sufficiency: "partial",
+    coverageLabel: input.coverageLabel,
+    workflowVersion: "phase4-primary",
+    primarySourceCoverage: true,
+    independentSourceCount: 0,
+  });
 }

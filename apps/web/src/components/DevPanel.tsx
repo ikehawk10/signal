@@ -114,16 +114,19 @@ export function DevPanel({
                   {metrics.llm.degraded ? " · DEGRADED" : ""}
                 </li>
               ) : null}
-              {metrics.sourceHealth?.length ? (
-                <li>
-                  Source health:{" "}
-                  {metrics.sourceHealth
+              <li>
+                <span className="kicker" style={{ display: "inline" }}>
+                  Registry / ingestion
+                </span>
+                {": "}
+                {metrics.sourceHealth?.length ? (
+                  metrics.sourceHealth
                     .map((s) => `${s.name}:${s.ok ? "ok" : "fail"}`)
-                    .join(" · ")}
-                </li>
-              ) : (
-                <li>Source health: fixture-only run</li>
-              )}
+                    .join(" · ")
+                ) : (
+                  <code>fixture-only run (no live feed health)</code>
+                )}
+              </li>
               {metrics.phase4 ? (
                 <li>
                   Phase 4 funnel · research{" "}

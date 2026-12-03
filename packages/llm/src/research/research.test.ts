@@ -3,6 +3,7 @@ import {
   BudgetEnvelopeSchema,
   CostLedgerEntrySchema,
   DEFAULT_BUDGET_ENVELOPE,
+  emptyEvidencePacket,
   EvidencePacketSchema,
   ResearchPlanSchema,
   ResearchProviderHealthSchema,
@@ -850,5 +851,38 @@ describe("research cache keys", () => {
       providerConfigHash: "p1",
     });
     expect(a).not.toBe(b);
+  });
+
+  it("isolates fixture vs live edition modes so cache cannot cross-contaminate", () => {
+    const base = {
+      eventId: "durable_evt_1",
+      objectives: ["Find primary source"],
+      providerConfigHash: "same_provider",
+      contentFingerprints: ["fp1"],
+    };
+    const fixtureKey = buildResearchCacheKey({ ...base, editionMode: "fixture" });
+    const liveKey = buildResearchCacheKey({ ...base, editionMode: "live" });
+    expect(fixtureKey).not.toBe(liveKey);
+
+    const cache = new MemoryResearchCacheStore();
+    cache.put({
+      cacheKey: fixtureKey,
+      eventId: base.eventId,
+      workflowVersion: "phase4-v1",
+      providerConfigHash: base.providerConfigHash,
+      packet: emptyEvidencePacket({
+        packetId: "pkt_fx",
+        eventId: base.eventId,
+        coverageLabel: "fixture",
+      }),
+      contentFingerprints: base.contentFingerprints,
+      createdAt: new Date().toISOString(),
+    });
+    expect(
+      cache.lookupLive({ ...base, editionMode: "fixture", freshnessWindowMs: 60_000 }),
+    ).not.toBeNull();
+    expect(
+      cache.lookupLive({ ...base, editionMode: "live", freshnessWindowMs: 60_000 }),
+    ).toBeNull();
   });
 });

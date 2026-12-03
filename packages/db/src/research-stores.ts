@@ -8,6 +8,10 @@ import {
   type ResearchJob,
 } from "@signal/domain";
 import type { SignalDb } from "./client.js";
+import {
+  costLedgerLockPath,
+  withCrossProcessLock,
+} from "./cross-process-lock.js";
 import * as schema from "./schema.js";
 
 /**
@@ -31,12 +35,19 @@ class AsyncMutex {
  * Shared, durable Drizzle cost ledger for ResearchBudgetTracker.
  * list() reads all historical rows (pending/confirmed/uncertain) so budget
  * math never infers remaining spend from the current job alone.
- * withLock serializes reserve/settle in-process; rows persist across restarts.
+ * withLock serializes reserve/settle in-process AND across processes via a
+ * SIGNAL_DATA_DIR lockfile (completes atomic budget reservations).
  */
 export class DrizzleCostLedgerStore {
   private readonly mutex = new AsyncMutex();
+  private readonly lockPath: string;
 
-  constructor(private readonly db: SignalDb) {}
+  constructor(
+    private readonly db: SignalDb,
+    opts?: { lockPath?: string },
+  ) {
+    this.lockPath = opts?.lockPath ?? costLedgerLockPath();
+  }
 
   private rowToEntry(
     row: typeof schema.costStageLedger.$inferSelect,
@@ -123,7 +134,7 @@ export class DrizzleCostLedgerStore {
   }
 
   withLock<T>(fn: () => Promise<T>): Promise<T> {
-    return this.mutex.run(fn);
+    return this.mutex.run(() => withCrossProcessLock(this.lockPath, fn));
   }
 }
 

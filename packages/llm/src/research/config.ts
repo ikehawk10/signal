@@ -52,9 +52,9 @@ export function resolveResearchProviderId(
   const parsed = ResearchProviderIdSchema.safeParse(v);
   if (parsed.success) return parsed.data;
   console.warn(
-    `[signal-research] Unknown SIGNAL_RESEARCH_PROVIDER="${v}" — using fixture.`,
+    `[signal-research] Unknown SIGNAL_RESEARCH_PROVIDER="${v}" — refusing silent fixture fallback (disabled).`,
   );
-  return "fixture";
+  return "none";
 }
 
 /**

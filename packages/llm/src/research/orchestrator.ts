@@ -63,6 +63,8 @@ export interface ResearchOrchestratorOptions {
   incomingFingerprints?: string[];
   freshnessWindowMs?: number;
   editionId?: string;
+  /** Fixture vs live — included in research cache keys to prevent cross-mode reuse. */
+  editionMode?: "fixture" | "live";
 }
 
 export interface ResearchOrchestrationResult {
@@ -190,6 +192,7 @@ export class ResearchOrchestrator {
   private readonly budget: ResearchBudgetTracker;
   private readonly incomingFingerprints: string[];
   private readonly freshnessWindowMs: number;
+  private readonly editionMode: "fixture" | "live";
 
   constructor(opts: ResearchOrchestratorOptions) {
     this.provider = opts.provider;
@@ -205,6 +208,7 @@ export class ResearchOrchestrator {
       );
     this.incomingFingerprints = opts.incomingFingerprints ?? [];
     this.freshnessWindowMs = opts.freshnessWindowMs ?? 0;
+    this.editionMode = opts.editionMode ?? "fixture";
   }
 
   async researchEvent(
@@ -221,6 +225,7 @@ export class ResearchOrchestrator {
       providerId: this.provider.id,
       searchEnabled: this.config.searchEnabled,
       searchLimitUsd: this.config.searchLimitUsd,
+      editionMode: this.editionMode,
     });
 
     let cacheInvalidated = false;
@@ -251,6 +256,7 @@ export class ResearchOrchestrator {
       workflowVersion: plan.workflowVersion,
       providerConfigHash,
       freshnessWindowMs: this.freshnessWindowMs,
+      editionMode: this.editionMode,
     };
     const cacheKey = buildResearchCacheKey(cacheKeyInput);
 

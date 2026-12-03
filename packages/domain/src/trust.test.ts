@@ -25,6 +25,22 @@ describe("trust helpers", () => {
     expect(consumer.join(" ")).not.toMatch(/reutersagency|404/);
   });
 
+  it("routes registry and ingestion diagnostics to DevPanel only", () => {
+    const { consumer, technical } = partitionWarnings([
+      "Registry sync: inserted=2 updated=1 safetyDisabled=0 newlyEnabled=0",
+      "Held 12 discovery-only (GDELT) item(s) out of raw_articles / clustering.",
+      "FIXTURE_MODE:federal_reserve — offline/CI primary samples; not live institutional content.",
+      "PRIMARY_SKIPPED:live_edition_without_SIGNAL_PRIMARY_LIVE — refusing fixture primary attachment on live edition.",
+      "DEGRADED: Fixture mode — heuristic/demo corpus. Not live news acquisition.",
+    ]);
+    expect(technical.some((w) => /Registry sync/i.test(w))).toBe(true);
+    expect(technical.some((w) => /GDELT|discovery-only/i.test(w))).toBe(true);
+    expect(technical.some((w) => /FIXTURE_MODE/i.test(w))).toBe(true);
+    expect(technical.some((w) => /PRIMARY_SKIPPED/i.test(w))).toBe(true);
+    expect(consumer.join(" ")).not.toMatch(/Registry sync|FIXTURE_MODE|PRIMARY_SKIPPED|GDELT/);
+    expect(consumer.some((w) => /DEGRADED|Fixture mode/i.test(w))).toBe(true);
+  });
+
   it("flags forecast language labeled as fact", () => {
     const bad = factClaimsSmuggleForecast([
       {

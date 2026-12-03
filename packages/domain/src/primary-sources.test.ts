@@ -1,14 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
+  analyzePrimaryCandidateRelevance,
+  buildPrimaryOnlyEvidencePacket,
   candidateToPrimaryDocument,
   createPrimaryConnectorAdapter,
   discoverAllPrimary,
   discoverPrimary,
+  filterPrimaryCandidatesForEvent,
   interpretPrimaryDocument,
+  isPrimaryCandidateRelevantForEvent,
+  isPrimaryLiveEnabled,
   parseFeedItems,
   PRIMARY_CONNECTOR_CATALOG,
   primaryConnectorsForTopics,
+  primaryOnlyPacketId,
+  scorePrimaryCandidateForEvent,
 } from "./primary-sources.js";
+import { DiscoveryCandidateSchema } from "./phase4/discovery.js";
 
 describe("primary-source connectors", () => {
   it("catalog prioritizes a small solid set", () => {
@@ -138,5 +146,145 @@ describe("primary-source connectors", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it("isPrimaryLiveEnabled accepts true/yes/on, not only 1", () => {
+    expect(isPrimaryLiveEnabled({ SIGNAL_PRIMARY_LIVE: "1" })).toBe(true);
+    expect(isPrimaryLiveEnabled({ SIGNAL_PRIMARY_LIVE: "true" })).toBe(true);
+    expect(isPrimaryLiveEnabled({ SIGNAL_PRIMARY_LIVE: "yes" })).toBe(true);
+    expect(isPrimaryLiveEnabled({ SIGNAL_PRIMARY_LIVE: "on" })).toBe(true);
+    expect(isPrimaryLiveEnabled({ SIGNAL_PRIMARY_LIVE: "" })).toBe(false);
+    expect(isPrimaryLiveEnabled({})).toBe(false);
+  });
+
+  it("preserves isFixture on primary EvidenceDocuments", async () => {
+    const { candidates } = await discoverPrimary("federal_reserve", {
+      mode: "fixture",
+    });
+    const doc = candidateToPrimaryDocument(candidates[0]!);
+    expect(doc.isFixture).toBe(true);
+    expect(doc.sourceClass).toBe("primary");
+  });
+
+  it("requires event-specific relevance before attaching primary docs", async () => {
+    const { candidates } = await discoverPrimary("federal_reserve", {
+      mode: "fixture",
+    });
+    const fed = candidates[0]!;
+    const related = filterPrimaryCandidatesForEvent([fed], {
+      title: "Federal Reserve holds rates after FOMC meeting",
+      summary: "The Fed kept the federal funds target range unchanged.",
+      entities: ["Federal Reserve", "FOMC"],
+      topics: ["economics"],
+    });
+    expect(related.accepted).toHaveLength(1);
+
+    const unrelated = filterPrimaryCandidatesForEvent([fed], {
+      title: "Eurozone factory PMI rises on export rebound",
+      summary: "Manufacturing output improved across the currency bloc.",
+      entities: ["Eurozone"],
+      topics: ["economics"],
+    });
+    expect(unrelated.accepted).toHaveLength(0);
+    expect(unrelated.warnings.some((w) => /PRIMARY_RELEVANCE/i.test(w))).toBe(
+      true,
+    );
+    const relatedScore = analyzePrimaryCandidateRelevance(fed, {
+      title: "Federal Reserve holds rates after FOMC meeting",
+      summary: "The Fed kept the federal funds target range unchanged.",
+      entities: ["Federal Reserve", "FOMC"],
+    });
+    const unrelatedScore = analyzePrimaryCandidateRelevance(fed, {
+      title: "Eurozone factory PMI rises on export rebound",
+      summary: "Manufacturing output improved across the currency bloc.",
+    });
+    expect(relatedScore.contentOverlap).toBeGreaterThan(
+      unrelatedScore.contentOverlap,
+    );
+    expect(relatedScore.score).toBeGreaterThan(unrelatedScore.score);
+    expect(scorePrimaryCandidateForEvent(fed, {
+      title: "Federal Reserve holds rates after FOMC meeting",
+      summary: "The Fed kept the federal funds target range unchanged.",
+    })).toBeGreaterThan(0);
+  });
+
+  it("does not accept a different Fed decision that only shares FOMC/institution terms", () => {
+    const otherDecision = DiscoveryCandidateSchema.parse({
+      externalId: "fed-other-decision",
+      url: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240320a.htm",
+      title: "FOMC announces balance-sheet runoff pace adjustment",
+      snippet:
+        "The Federal Open Market Committee will slow Treasury runoff and revise reinvestment caps.",
+      publisher: "Federal Reserve",
+      sourceId: "primary:federal_reserve",
+      retrievedAt: new Date().toISOString(),
+      language: "en",
+      coverageMode: "excerpt",
+      topics: ["economics"],
+      isFixture: true,
+      provenance: {
+        adapter: "primary_connector",
+        rawRef: "https://www.federalreserve.gov/feeds/press_all.xml",
+      },
+    });
+
+    // Event is about holding the funds rate — not QT/runoff.
+    const event = {
+      title: "Federal Reserve holds rates after FOMC meeting",
+      summary: "Officials maintained the target range for the federal funds rate.",
+      entities: ["FOMC", "Federal Reserve"],
+      topics: ["economics"],
+    };
+
+    const breakdown = analyzePrimaryCandidateRelevance(otherDecision, event);
+    expect(breakdown.institutionOverlap).toBeGreaterThan(0);
+    expect(breakdown.contentOverlap).toBeLessThan(2);
+    expect(isPrimaryCandidateRelevantForEvent(otherDecision, event)).toBe(
+      false,
+    );
+
+    const institutionOnly = DiscoveryCandidateSchema.parse({
+      ...otherDecision,
+      externalId: "fed-institution-only",
+      title: "FOMC statement",
+      snippet: "Federal Reserve press release from the Committee.",
+    });
+    expect(
+      isPrimaryCandidateRelevantForEvent(institutionOnly, {
+        title: "FOMC officials meet in Washington",
+        entities: ["FOMC"],
+        topics: ["economics"],
+      }),
+    ).toBe(false);
+
+    const { accepted } = filterPrimaryCandidatesForEvent(
+      [otherDecision, institutionOnly],
+      event,
+    );
+    expect(accepted).toEqual([]);
+  });
+
+  it("primary-only packets are keyed by durable event identity, not connector set", async () => {
+    const { candidates } = await discoverPrimary("federal_reserve", {
+      mode: "fixture",
+    });
+    const docs = candidates.map((c) => candidateToPrimaryDocument(c));
+    const a = buildPrimaryOnlyEvidencePacket({
+      durableEventKey: "evt_rates_hold_2024",
+      documents: docs,
+      coverageLabel: "fixture",
+    });
+    const b = buildPrimaryOnlyEvidencePacket({
+      durableEventKey: "evt_unrelated_housing_2024",
+      documents: docs,
+      coverageLabel: "fixture",
+    });
+    expect(a.eventId).toBe("evt_rates_hold_2024");
+    expect(b.eventId).toBe("evt_unrelated_housing_2024");
+    expect(a.durableEventKey).toBe("evt_rates_hold_2024");
+    expect(a.packetId).toBe(primaryOnlyPacketId("evt_rates_hold_2024"));
+    expect(a.packetId).not.toBe(b.packetId);
+    expect(a.packetId).not.toMatch(/primary_enrichment/);
+    expect(a.eventId).not.toBe("primary_enrichment");
   });
 });
