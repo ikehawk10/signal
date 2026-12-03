@@ -93,12 +93,33 @@ describe("narrative-memory", () => {
     expect(notificationDedupeKey("n1", decision.dedupeKey)).toContain("nar:n1:");
   });
 
-  it("respects followedNarrativeIds when provided", () => {
+  it("respects followedNarrativeIds; empty means none, undefined means all", () => {
     const all = [
       { id: "a", title: "A", topics: [] },
       { id: "b", title: "B", topics: [] },
     ];
     expect(activeNarratives(all, ["b"]).map((n) => n.id)).toEqual(["b"]);
-    expect(activeNarratives(all, []).map((n) => n.id)).toEqual(["a", "b"]);
+    expect(activeNarratives(all, []).map((n) => n.id)).toEqual([]);
+    expect(activeNarratives(all, undefined).map((n) => n.id)).toEqual(["a", "b"]);
+  });
+
+  it("populates knownStableKeys from non-title dedupe keys", () => {
+    const knowledge = buildNarrativeKnowledge("n1", [
+      {
+        kind: "material_update",
+        summary: "Material update: Border talks escalate after strikes",
+        dedupeKey: "sk-border-stable",
+      },
+    ]);
+    expect(knowledge.knownStableKeys.has("sk-border-stable")).toBe(true);
+    const again = classifyNarrativeChange(knowledge, {
+      clusterId: "brand-new-cluster",
+      title: "Border talks escalate after strikes",
+      topics: ["security"],
+      stableKey: "sk-border-stable",
+      body: "Same stable development restated under a new cluster id.",
+    });
+    expect(again.skipPersist).toBe(true);
+    expect(again.notify).toBe(false);
   });
 });
