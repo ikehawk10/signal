@@ -211,7 +211,7 @@ export function lookupSourceLean(publisher: string): SourceLeanIndicator {
   return {
     publisher: display,
     lean: hit.lean,
-    reliabilityNote: `${hit.factualReliabilityNote} Methodology: ${hit.methodology} Uncertainty: ${hit.uncertainty}`,
+    reliabilityNote: `Political lean is not a proxy for factual reliability. ${hit.factualReliabilityNote} Methodology: ${hit.methodology} Uncertainty: ${hit.uncertainty}`,
     evidence: hit.evidence,
     documented: true,
   };
