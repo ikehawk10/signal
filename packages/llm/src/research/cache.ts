@@ -8,6 +8,8 @@ import { contentHash } from "@signal/domain";
 import { ensureDir, signalDataDir } from "../paths.js";
 import { RESEARCH_WORKFLOW_VERSION } from "./config.js";
 
+export type ResearchEditionMode = "fixture" | "live";
+
 export interface ResearchCacheKeyInput {
   eventId: string;
   objectives: string[];
@@ -15,6 +17,11 @@ export interface ResearchCacheKeyInput {
   providerConfigHash: string;
   contentFingerprints?: string[];
   freshnessWindowMs?: number;
+  /**
+   * Isolate fixture vs live cache namespaces so a fixture research packet
+   * can never be reused as a live edition cache hit.
+   */
+  editionMode?: ResearchEditionMode;
 }
 
 export interface ResearchCacheEntry {
@@ -34,6 +41,7 @@ export function buildResearchCacheKey(input: ResearchCacheKeyInput): string {
     ...(input.objectives ?? []).slice().sort(),
     input.workflowVersion ?? RESEARCH_WORKFLOW_VERSION,
     input.providerConfigHash,
+    input.editionMode ?? "unspecified",
     ...(input.contentFingerprints ?? []).slice().sort(),
   ]);
 }
@@ -42,11 +50,13 @@ export function hashProviderConfig(parts: {
   providerId: string;
   searchEnabled: boolean;
   searchLimitUsd: number;
+  editionMode?: ResearchEditionMode;
 }): string {
   return contentHash([
     parts.providerId,
     parts.searchEnabled ? "1" : "0",
     String(parts.searchLimitUsd),
+    parts.editionMode ?? "unspecified",
   ]);
 }
 

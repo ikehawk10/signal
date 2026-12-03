@@ -54,6 +54,8 @@ export const EvidenceDocumentSchema = z.object({
   contentFingerprint: z.string().optional(),
   provider: ResearchProviderIdSchema.optional(),
   permissionNotes: z.string().optional(),
+  /** True when the document came from a labeled fixture/demo connector corpus. */
+  isFixture: z.boolean().optional(),
 });
 export type EvidenceDocument = z.infer<typeof EvidenceDocumentSchema>;
 

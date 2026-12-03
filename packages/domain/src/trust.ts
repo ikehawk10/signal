@@ -11,12 +11,16 @@ export const UNTRUSTED_CONTENT_POLICY =
 const TECH_DIAGNOSTIC_RE =
   /\b(RSS|HTTP|fetch|ECONN|ENOTFOUND|abort|timeout|SSRF|pipeline|Ollama|openai|validation fail|cache hit|latency|tok\/s|TTFT|stack|errno|status\s*[45]\d\d)\b/i;
 
+/** Registry sync, ingest health, connector ops — DevPanel only, never banner. */
+const REGISTRY_INGEST_DIAG_RE =
+  /\b(Registry sync|Authoritative safety disable|Skipped discovery-only|AI processing prohibited|Held \d+ discovery-only|GDELT|source health|Source health|FIXTURE_MODE|LIVE_FETCH_|LIVE_PARSE_|CONNECTOR_FAILED|PRIMARY_SKIPPED|PRIMARY_RELEVANCE|Primary connector|research_cache|Ingested \d+|articlesSeen|maxArticlesPerFeed|consecutiveFailures|safetyDisabled|newlyEnabled|discovery-only storage)\b/i;
+
 const CONSUMER_TRUST_RE =
   /\b(DEGRADED|heuristic|fixture|no llm|live rss skipped|mixed corpus|coverage|excerpt|insufficient evidence|AI_INFERENCE_FAILED|sources unavailable)\b/i;
 
 /**
  * Split pipeline/edition warnings into calm consumer copy vs DevPanel diagnostics.
- * Raw feed/HTTP/provider strings must not appear in the reading banner.
+ * Raw feed/HTTP/provider/registry/ingest strings must not appear in the reading banner.
  */
 export function partitionWarnings(warnings: string[]): {
   consumer: string[];
@@ -29,6 +33,10 @@ export function partitionWarnings(warnings: string[]): {
   for (const raw of warnings) {
     const w = raw.trim();
     if (!w) continue;
+    if (REGISTRY_INGEST_DIAG_RE.test(w)) {
+      technical.push(w);
+      continue;
+    }
     if (TECH_DIAGNOSTIC_RE.test(w) && !CONSUMER_TRUST_RE.test(w)) {
       technical.push(w);
       continue;
@@ -43,14 +51,19 @@ export function partitionWarnings(warnings: string[]): {
       }
       continue;
     }
-    if (CONSUMER_TRUST_RE.test(w) || w.length < 140) {
+    if (CONSUMER_TRUST_RE.test(w)) {
       if (!seenConsumer.has(w)) {
         seenConsumer.add(w);
         consumer.push(w);
       }
-    } else {
-      technical.push(w);
+      continue;
     }
+    // Short non-trust strings used to leak into the banner — route to DevPanel.
+    if (w.length < 140) {
+      technical.push(w);
+      continue;
+    }
+    technical.push(w);
   }
 
   return { consumer, technical };

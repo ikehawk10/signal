@@ -20,6 +20,7 @@
 | [evaluation-methodology.md](./evaluation-methodology.md) | Eval layers + acceptance targets | Agent 5 |
 | [phase-3-1-vs-phase-4.md](./phase-3-1-vs-phase-4.md) | Controlled comparison plan | Agent 5 |
 | [founder-validation.md](./founder-validation.md) | Exact founder commands | Agent 5 |
+| [founder-controlled-paid-research.md](./founder-controlled-paid-research.md) | Controlled Tavily+$1 search / OpenAI+$10 inference live edition | Founder |
 | [stacking.md](./stacking.md) | How Agents 1–4 stack onto baseline | Agent 5 |
 | [orchestration-retrospective.md](./orchestration-retrospective.md) | Multi-agent tip fold learnings | Agent 5 |
 | [../PHASE_4.md](../PHASE_4.md) | Compact phase overview | Agent 5 |

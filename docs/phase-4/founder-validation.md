@@ -47,23 +47,21 @@ pnpm llm:doctor -- --openai
 pnpm llm:smoke:openai
 ```
 
-## Research-enabled editions (after Agent 2 lands)
+## Research-enabled editions
 
 ```bash
-# Fixture research edition (mocked providers)
-# SIGNAL_RESEARCH_ENABLED=true pnpm pipeline:fixture
+# Fixture research edition (mocked providers — safe for agents/CI)
+SIGNAL_RESEARCH_ENABLED=true pnpm pipeline:fixture
 
-# Live research-enabled edition — founder authorized only
-# SIGNAL_RESEARCH_ENABLED=true SIGNAL_ALLOW_PAID_SEARCH=true \
-#   SIGNAL_LLM_PROVIDER=openai SIGNAL_ALLOW_LIVE_RSS=true pnpm pipeline
+# Controlled Tavily + OpenAI live edition ($1 search / $10 inference) — founder only:
+# see founder-controlled-paid-research.md (do not run from agents)
 ```
 
 ## Controlled Phase 3.1 vs Phase 4 comparison
 
 ```bash
-# Same events + same model; vary evidence packet richness (Agent 2/5 harness)
+# Same events + same model; vary evidence packet richness
 pnpm llm:compare:commercial
-# Future: pnpm llm:compare:phase4-evidence   # when Agent 2 ships
 ```
 
 ## Diagnostics
@@ -71,7 +69,8 @@ pnpm llm:compare:commercial
 ```bash
 pnpm dev
 # Open briefing → Developer panel · pipeline diagnostics
-# Confirm Phase 4 funnel row (populated once siblings wire metrics)
+# Registry sync / source health / research cost stages live under DevPanel
+# (not the reader EditionBanner)
 ```
 
 ## Evaluations
@@ -83,6 +82,14 @@ pnpm eval
 # pnpm eval:openai
 ```
 
-## Primary-source smoke (Agent 4)
+## Primary-source smoke
 
-Documented when primary connectors land — until then use fixture packets only.
+```bash
+# Fixture connectors (CI)
+pnpm test -- packages/domain/src/primary-sources.test.ts
+
+# Live primary (founder) — fail-closed, no fixture substitute on error:
+# SIGNAL_PRIMARY_LIVE=true SIGNAL_DATA_MODE=live SIGNAL_ALLOW_LIVE_RSS=true pnpm pipeline:live
+```
+
+Paid live research command: [founder-controlled-paid-research.md](./founder-controlled-paid-research.md).

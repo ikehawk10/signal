@@ -4,10 +4,13 @@ import {
   createPrimaryConnectorAdapter,
   discoverAllPrimary,
   discoverPrimary,
+  filterPrimaryCandidatesForEvent,
   interpretPrimaryDocument,
+  isPrimaryLiveEnabled,
   parseFeedItems,
   PRIMARY_CONNECTOR_CATALOG,
   primaryConnectorsForTopics,
+  scorePrimaryCandidateForEvent,
 } from "./primary-sources.js";
 
 describe("primary-source connectors", () => {
@@ -138,5 +141,56 @@ describe("primary-source connectors", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it("isPrimaryLiveEnabled accepts true/yes/on, not only 1", () => {
+    expect(isPrimaryLiveEnabled({ SIGNAL_PRIMARY_LIVE: "1" })).toBe(true);
+    expect(isPrimaryLiveEnabled({ SIGNAL_PRIMARY_LIVE: "true" })).toBe(true);
+    expect(isPrimaryLiveEnabled({ SIGNAL_PRIMARY_LIVE: "yes" })).toBe(true);
+    expect(isPrimaryLiveEnabled({ SIGNAL_PRIMARY_LIVE: "on" })).toBe(true);
+    expect(isPrimaryLiveEnabled({ SIGNAL_PRIMARY_LIVE: "" })).toBe(false);
+    expect(isPrimaryLiveEnabled({})).toBe(false);
+  });
+
+  it("preserves isFixture on primary EvidenceDocuments", async () => {
+    const { candidates } = await discoverPrimary("federal_reserve", {
+      mode: "fixture",
+    });
+    const doc = candidateToPrimaryDocument(candidates[0]!);
+    expect(doc.isFixture).toBe(true);
+    expect(doc.sourceClass).toBe("primary");
+  });
+
+  it("requires event-specific relevance before attaching primary docs", async () => {
+    const { candidates } = await discoverPrimary("federal_reserve", {
+      mode: "fixture",
+    });
+    const fed = candidates[0]!;
+    const related = filterPrimaryCandidatesForEvent([fed], {
+      title: "Federal Reserve holds rates after FOMC meeting",
+      summary: "The Fed kept the federal funds target range unchanged.",
+      entities: ["Federal Reserve", "FOMC"],
+      topics: ["economics"],
+    });
+    expect(related.accepted).toHaveLength(1);
+
+    const unrelated = filterPrimaryCandidatesForEvent([fed], {
+      title: "Eurozone factory PMI rises on export rebound",
+      summary: "Manufacturing output improved across the currency bloc.",
+      entities: ["Eurozone"],
+      topics: ["economics"],
+    });
+    expect(unrelated.accepted).toHaveLength(0);
+    expect(unrelated.warnings.some((w) => /PRIMARY_RELEVANCE/i.test(w))).toBe(
+      true,
+    );
+    expect(scorePrimaryCandidateForEvent(fed, {
+      title: "Federal Reserve holds rates after FOMC meeting",
+      entities: ["FOMC"],
+    })).toBeGreaterThan(
+      scorePrimaryCandidateForEvent(fed, {
+        title: "Eurozone factory PMI rises on export rebound",
+      }),
+    );
   });
 });

@@ -217,7 +217,159 @@ export function candidateToPrimaryDocument(
     independenceGroup: `primary:${candidate.publisher}`,
     coverageMode,
     permissionNotes: candidate.provenance?.attribution,
+    isFixture: candidate.isFixture === true ? true : undefined,
   });
+}
+
+/** Shared live-primary flag — accepts 1/true/yes/on (not only `"1"`). */
+export function isPrimaryLiveEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const v = (env.SIGNAL_PRIMARY_LIVE ?? "").trim().toLowerCase();
+  return v === "1" || v === "true" || v === "yes" || v === "on";
+}
+
+const STOP_TOKENS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "from",
+  "that",
+  "this",
+  "into",
+  "over",
+  "under",
+  "about",
+  "after",
+  "before",
+  "against",
+  "between",
+  "through",
+  "their",
+  "there",
+  "have",
+  "has",
+  "had",
+  "were",
+  "was",
+  "are",
+  "is",
+  "a",
+  "an",
+  "of",
+  "to",
+  "in",
+  "on",
+  "at",
+  "by",
+  "or",
+  "as",
+  "it",
+  "its",
+  "be",
+  "not",
+]);
+
+function tokenizeForRelevance(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const raw of text.toLowerCase().split(/[^a-z0-9]+/g)) {
+    if (!raw || raw.length < 3) continue;
+    if (STOP_TOKENS.has(raw)) continue;
+    out.add(raw);
+  }
+  return out;
+}
+
+export type PrimaryEventRelevanceInput = {
+  title: string;
+  summary?: string;
+  entities?: string[];
+  topics?: string[];
+};
+
+/**
+ * Require event-specific relevance before attaching primary docs.
+ * Topic routing alone is not enough — a Fed release must not attach to an
+ * unrelated economics story just because both share a domain tag.
+ */
+export function scorePrimaryCandidateForEvent(
+  candidate: DiscoveryCandidate,
+  event: PrimaryEventRelevanceInput,
+): number {
+  const eventBlob = [
+    event.title,
+    event.summary ?? "",
+    ...(event.entities ?? []),
+    ...(event.topics ?? []),
+  ].join(" ");
+  const eventTokens = tokenizeForRelevance(eventBlob);
+  const candTokens = tokenizeForRelevance(
+    `${candidate.title} ${candidate.snippet ?? ""} ${candidate.publisher ?? ""}`,
+  );
+  if (!eventTokens.size || !candTokens.size) return 0;
+
+  let overlap = 0;
+  for (const t of candTokens) {
+    if (eventTokens.has(t)) overlap += 1;
+  }
+
+  // Strong institutional anchors when both sides mention them.
+  const anchors = [
+    "fomc",
+    "federal",
+    "reserve",
+    "fed",
+    "edgar",
+    "sec",
+    "arxiv",
+    "congress",
+    "senate",
+    "house",
+  ];
+  let anchorHits = 0;
+  for (const a of anchors) {
+    if (eventTokens.has(a) && candTokens.has(a)) anchorHits += 1;
+  }
+
+  const entityHits = (event.entities ?? []).reduce((n, ent) => {
+    const e = ent.trim().toLowerCase();
+    if (e.length < 3) return n;
+    const hay = `${candidate.title} ${candidate.snippet ?? ""}`.toLowerCase();
+    return hay.includes(e) ? n + 1 : n;
+  }, 0);
+
+  return overlap + anchorHits * 2 + entityHits * 2;
+}
+
+export function filterPrimaryCandidatesForEvent(
+  candidates: DiscoveryCandidate[],
+  event: PrimaryEventRelevanceInput,
+  opts?: { minScore?: number },
+): {
+  accepted: DiscoveryCandidate[];
+  rejected: DiscoveryCandidate[];
+  warnings: string[];
+} {
+  const minScore = opts?.minScore ?? 2;
+  const accepted: DiscoveryCandidate[] = [];
+  const rejected: DiscoveryCandidate[] = [];
+  for (const c of candidates) {
+    const score = scorePrimaryCandidateForEvent(c, event);
+    if (score >= minScore) accepted.push(c);
+    else rejected.push(c);
+  }
+  const warnings: string[] = [];
+  if (candidates.length && !accepted.length) {
+    warnings.push(
+      `PRIMARY_RELEVANCE: rejected ${rejected.length} primary candidate(s) — no event-specific overlap with “${event.title.slice(0, 80)}”.`,
+    );
+  } else if (rejected.length) {
+    warnings.push(
+      `PRIMARY_RELEVANCE: attached ${accepted.length}, skipped ${rejected.length} weakly related primary candidate(s).`,
+    );
+  }
+  return { accepted, rejected, warnings };
 }
 
 function stripTags(xml: string): string {
@@ -495,8 +647,9 @@ export function createPrimaryConnectorAdapter(
           costUsd: 0,
         };
       }
-      const mode: PrimaryFetchMode =
-        process.env.SIGNAL_PRIMARY_LIVE === "1" ? "live" : defaultMode;
+      const mode: PrimaryFetchMode = isPrimaryLiveEnabled()
+        ? "live"
+        : defaultMode;
       const result = await discoverPrimary(id, {
         mode,
         limit: input.limit ?? 5,

@@ -18,7 +18,8 @@ Canonical module: `packages/domain/src/primary-sources.ts`.
 - Prefer a few solid integrations over many stubs.
 - Primary sources evidence what authors published/stated — **not** automatic proof of every claim.
 - No paid APIs from agents. Adapters refuse `allowPaid: true`.
-- Live fetches never invent fills; on failure, fall back to labeled fixtures.
+- Live fetches never invent fills; on failure, return empty + explicit `LIVE_*` / `CONNECTOR_FAILED` warnings — **no fixture substitute**.
+- Live editions never attach fixture primary docs; fixture connectors run only on fixture/demo editions (or when explicitly requested).
 - Implements `DiscoveryAdapter` with `kind: "primary_connector"` for Agent 1 coordination without rewriting ingest adapters.
 
 ```ts

@@ -32,8 +32,10 @@ import {
   durableNarrativeKey,
   EvidencePacketSchema,
   explainInclusion,
+  filterPrimaryCandidatesForEvent,
   HORIZON_ENTRY_MAX,
   inferLifecycleFromEvidence,
+  isPrimaryLiveEnabled,
   legacyDayScopedEventKey,
   makeNarrativeDurableKey,
   matchStoryToNarrative,
@@ -57,12 +59,14 @@ import {
   analyzeStory,
   createResearchProvider,
   estimateOperatingCosts,
+  buildResearchCacheKey,
   FileResearchCacheStore,
   getCostLedger,
   getLlmConfig,
   getResearchConfig,
   getUsageTotals,
   getValidationFailureCount,
+  hashProviderConfig,
   loadRootEnv,
   ResearchBudgetTracker,
   ResearchOrchestrator,
@@ -712,18 +716,35 @@ function clusterIdentity(cluster: {
 
 /**
  * Enrich an evidence packet with permission-gated primary connector docs.
- * Live failures are reported explicitly — never silently replaced with fixtures.
+ * Live editions never attach synthetic fixture primaries. Live fetch failures
+ * are reported explicitly — never silently replaced with fixtures.
  */
 async function attachPrimarySourceEvidence(
   packet: EvidencePacket | null,
   topics: string[],
   warningsOut: string[],
+  opts: {
+    fixtureOnly: boolean;
+    event: {
+      title: string;
+      summary?: string;
+      entities?: string[];
+    };
+  },
 ): Promise<EvidencePacket | null> {
   const ids = primaryConnectorsForTopics(topics);
   if (!ids.length) return packet;
 
-  const live = envFlag("SIGNAL_PRIMARY_LIVE");
-  const mode = live ? "live" : "fixture";
+  const livePrimary = isPrimaryLiveEnabled();
+  // Live editions: require SIGNAL_PRIMARY_LIVE. Never fall back to fixture docs.
+  if (!opts.fixtureOnly && !livePrimary) {
+    warningsOut.push(
+      "PRIMARY_SKIPPED:live_edition_without_SIGNAL_PRIMARY_LIVE — refusing fixture primary attachment on live edition.",
+    );
+    return packet;
+  }
+
+  const mode = livePrimary ? ("live" as const) : ("fixture" as const);
   const discovered = await discoverAllPrimary({
     mode,
     ids,
@@ -736,9 +757,29 @@ async function attachPrimarySourceEvidence(
     );
   }
 
-  const primaryDocs = discovered.candidates.map((c) =>
-    candidateToPrimaryDocument(c),
-  );
+  const relevance = filterPrimaryCandidatesForEvent(discovered.candidates, {
+    title: opts.event.title,
+    summary: opts.event.summary,
+    entities: opts.event.entities,
+    topics,
+  });
+  warningsOut.push(...relevance.warnings);
+
+  // Live editions must never merge isFixture documents even if somehow present.
+  const attachable = opts.fixtureOnly
+    ? relevance.accepted
+    : relevance.accepted.filter((c) => !c.isFixture);
+  if (
+    !opts.fixtureOnly &&
+    relevance.accepted.some((c) => c.isFixture) &&
+    attachable.length < relevance.accepted.length
+  ) {
+    warningsOut.push(
+      "PRIMARY_SKIPPED:refused_fixture_primary_docs_on_live_edition",
+    );
+  }
+
+  const primaryDocs = attachable.map((c) => candidateToPrimaryDocument(c));
   if (!primaryDocs.length) return packet;
 
   if (!packet) {
@@ -765,11 +806,18 @@ async function attachPrimarySourceEvidence(
     });
   }
 
+  // Never contaminate a non-fixture packet with fixture primary docs.
+  const docsForMerge =
+    packet.coverageLabel === "fixture"
+      ? primaryDocs
+      : primaryDocs.filter((d) => !d.isFixture);
+
   const seen = new Set(packet.documents.map((d) => d.url));
   const mergedDocs = [
     ...packet.documents,
-    ...primaryDocs.filter((d) => d.url && !seen.has(d.url)),
+    ...docsForMerge.filter((d) => d.url && !seen.has(d.url)),
   ];
+  if (mergedDocs.length === packet.documents.length) return packet;
   return {
     ...packet,
     documents: mergedDocs,
@@ -814,9 +862,13 @@ async function analyzeClusters(
     researchCfg.allowPaidSearchNetwork &&
     (researchCfg.providerId === "tavily" || researchCfg.providerId === "exa");
   // Never open paid search from the worker unless founder opt-in flags are set.
+  // Live editions must not inject FixtureResearchProvider synthetic evidence.
   const researchProviderId = paidResearchAllowed
     ? researchCfg.providerId
-    : "fixture";
+    : opts.fixtureOnly
+      ? "fixture"
+      : "none";
+  const editionMode = opts.fixtureOnly ? ("fixture" as const) : ("live" as const);
   const allClusters = await db.select().from(schema.storyClusters);
   const inScope = allClusters.filter((c) => clusterIds.includes(c.id));
   // Align shortlist with the same selection used when building the edition,
@@ -917,6 +969,7 @@ async function analyzeClusters(
         jobStore,
         budgetTracker: sharedBudgetTracker,
         freshnessWindowMs,
+        editionMode,
       })
     : null;
 
@@ -1005,16 +1058,26 @@ async function analyzeClusters(
         researchLatencySamples.push(latency);
         researchWarnings.push(...researchResult.warnings);
 
-        // Mirror file cache entry into DB (soft; preserves history).
+        // Mirror file cache entry into DB using the same key formula as the
+        // orchestrator so audit rows cannot collide across edition modes.
+        const mirrorProviderHash = hashProviderConfig({
+          providerId: researchProvider.id,
+          searchEnabled: paidResearchAllowed,
+          searchLimitUsd: paidResearchAllowed ? researchCfg.searchLimitUsd : 0,
+          editionMode,
+        });
         await upsertResearchCacheRow(db, {
-          cacheKey: contentHash([
-            durableResearchEventId,
-            researchResult.packet.workflowVersion,
-            researchProvider.id,
-          ]),
+          cacheKey: buildResearchCacheKey({
+            eventId: durableResearchEventId,
+            objectives: researchResult.packet.researchObjectives ?? [],
+            workflowVersion: researchResult.packet.workflowVersion,
+            providerConfigHash: mirrorProviderHash,
+            contentFingerprints: fingerprints,
+            editionMode,
+          }),
           eventId: durableResearchEventId,
           workflowVersion: researchResult.packet.workflowVersion,
-          providerConfigHash: researchProvider.id,
+          providerConfigHash: mirrorProviderHash,
           packet: researchResult.packet,
           contentFingerprints: fingerprints,
         });
@@ -1027,12 +1090,21 @@ async function analyzeClusters(
       }
     }
 
-    // Primary-source connectors (permission-gated). Fixture mode in CI; live
-    // only when SIGNAL_PRIMARY_LIVE is set — never silent fixture substitute.
+    // Primary-source connectors (permission-gated). Fixture editions may use
+    // labeled fixtures; live editions require SIGNAL_PRIMARY_LIVE and never
+    // attach synthetic primary evidence.
     evidencePacket = await attachPrimarySourceEvidence(
       evidencePacket,
       (cluster.primaryTopics as string[]) ?? [],
       researchWarnings,
+      {
+        fixtureOnly: opts.fixtureOnly,
+        event: {
+          title: cluster.canonicalTitle,
+          summary: articles.map((a) => a.snippet).join(" ").slice(0, 800),
+          entities: ((cluster.entitiesJson as string[]) ?? []).slice(0, 12),
+        },
+      },
     );
     if (evidencePacket?.primarySourceCoverage) {
       researchMetrics.primarySourceCoverageCount += 1;
