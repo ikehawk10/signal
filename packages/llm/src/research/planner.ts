@@ -10,6 +10,11 @@ import { contentHash } from "@signal/domain";
 import { RESEARCH_WORKFLOW_VERSION } from "./config.js";
 
 export interface ResearchEventInput {
+  /**
+   * Durable research cache / continuity identity.
+   * Prefer durableEventKey (not ephemeral cluster UUID) so consecutive
+   * editions and restarts share the same research continuity key.
+   */
   eventId: string;
   /** Short event / cluster title. */
   title: string;
@@ -22,6 +27,11 @@ export interface ResearchEventInput {
   /** When true, force counterevidence objectives. */
   disputed?: boolean;
   durableEventKey?: string;
+  /**
+   * Incoming article content fingerprints for material-change cache
+   * invalidation across editions. Prefer article hashes over document hashes.
+   */
+  contentFingerprints?: string[];
 }
 
 export interface PlanResearchOptions {

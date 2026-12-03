@@ -224,14 +224,18 @@ export class ResearchOrchestrator {
     });
 
     let cacheInvalidated = false;
+    const incomingFingerprints =
+      event.contentFingerprints?.length
+        ? event.contentFingerprints
+        : this.incomingFingerprints;
 
     // Material-change invalidation against prior cache snapshots for this event
-    if (this.incomingFingerprints.length > 0) {
+    if (incomingFingerprints.length > 0) {
       for (const prior of this.cache.listForEvent(event.eventId)) {
         if (
           shouldInvalidateForMaterialChange({
             cachedFingerprints: prior.contentFingerprints,
-            incomingFingerprints: this.incomingFingerprints,
+            incomingFingerprints,
           })
         ) {
           this.cache.invalidate(prior.cacheKey, "material_development");
@@ -615,9 +619,14 @@ export class ResearchOrchestrator {
     await this.jobStore.update(job);
     await this.packetStore.upsert(packet);
 
-    const fingerprints = packet.documents
-      .map((d) => d.contentFingerprint)
-      .filter((x): x is string => Boolean(x));
+    // Prefer durable incoming article fingerprints for cross-edition invalidation;
+    // fall back to retrieved document fingerprints when articles are unavailable.
+    const fingerprints =
+      incomingFingerprints.length > 0
+        ? incomingFingerprints
+        : packet.documents
+            .map((d) => d.contentFingerprint)
+            .filter((x): x is string => Boolean(x));
 
     // Only cache non-empty successful-ish packets; still soft-write degraded empty for audit? skip empty.
     if (packet.documents.length > 0) {

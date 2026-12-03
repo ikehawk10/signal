@@ -309,14 +309,19 @@ async function fetchLive(
     });
     clearTimeout(timer);
     if (!res.ok) {
-      warnings.push(`LIVE_FETCH_FAILED:${id}:HTTP_${res.status} — falling back to fixtures.`);
-      return fixtureResult(id, limit, warnings);
+      // Never silently substitute fixtures for a failed live request.
+      warnings.push(
+        `LIVE_FETCH_FAILED:${id}:HTTP_${res.status} — no fixture substitute; connector failed explicitly.`,
+      );
+      return { candidates: [], warnings, mode: "live", costUsd: 0 };
     }
     const xml = await res.text();
     const items = parseFeedItems(xml, { limit });
     if (!items.length) {
-      warnings.push(`LIVE_PARSE_EMPTY:${id} — falling back to fixtures.`);
-      return fixtureResult(id, limit, warnings);
+      warnings.push(
+        `LIVE_PARSE_EMPTY:${id} — no fixture substitute; connector returned no parseable items.`,
+      );
+      return { candidates: [], warnings, mode: "live", costUsd: 0 };
     }
     const candidates = items.map((item, i) =>
       toCandidate(
@@ -338,9 +343,9 @@ async function fetchLive(
     return { candidates, warnings, mode: "live", costUsd: 0 };
   } catch (err) {
     warnings.push(
-      `LIVE_FETCH_ERROR:${id}:${err instanceof Error ? err.message : "unknown"} — fixtures used.`,
+      `LIVE_FETCH_ERROR:${id}:${err instanceof Error ? err.message : "unknown"} — no fixture substitute; connector failed explicitly.`,
     );
-    return fixtureResult(id, limit, warnings);
+    return { candidates: [], warnings, mode: "live", costUsd: 0 };
   }
 }
 
@@ -378,6 +383,39 @@ export async function discoverPrimary(
   return fixtureResult(id, limit);
 }
 
+/**
+ * Map story topics to primary connector ids. Empty when no connector applies —
+ * callers must not invent a catch-all primary source.
+ */
+export function primaryConnectorsForTopics(
+  topics: string[],
+): PrimaryConnectorId[] {
+  const set = new Set<PrimaryConnectorId>();
+  const normalized = topics.map((t) => t.toLowerCase());
+  const has = (...needles: string[]) =>
+    normalized.some((t) => needles.some((n) => t.includes(n)));
+
+  if (has("econom", "macro", "monetary", "fed", "rates", "inflation")) {
+    set.add("federal_reserve");
+  }
+  if (has("business", "market", "financ", "sec", "earning", "filing")) {
+    set.add("sec_edgar");
+  }
+  if (has("tech", "ai", "science", "research", "arxiv", "ml")) {
+    set.add("arxiv");
+  }
+  if (has("politic", "policy", "congress", "legislat", "govern")) {
+    set.add("congress_gov");
+  }
+  if (has("international", "world", "diplomacy") && set.size === 0) {
+    // Soft international coverage via official economic/policy primaries only
+    // when no stronger domain match exists.
+    set.add("federal_reserve");
+    set.add("congress_gov");
+  }
+  return [...set];
+}
+
 export async function discoverAllPrimary(opts?: {
   mode?: PrimaryFetchMode;
   limitPerConnector?: number;
@@ -387,25 +425,40 @@ export async function discoverAllPrimary(opts?: {
   candidates: DiscoveryCandidate[];
   warnings: string[];
   primaryDocumentCount: number;
+  /** Connectors that returned zero candidates in live mode (explicit failures). */
+  failedConnectors: PrimaryConnectorId[];
 }> {
   const ids = opts?.ids ?? PRIMARY_CONNECTOR_CATALOG.map((c) => c.id);
+  const mode = opts?.mode ?? "fixture";
   const byConnector = {} as Record<PrimaryConnectorId, PrimaryDiscoverResult>;
   const candidates: DiscoveryCandidate[] = [];
   const warnings: string[] = [];
+  const failedConnectors: PrimaryConnectorId[] = [];
   for (const id of ids) {
     const result = await discoverPrimary(id, {
-      mode: opts?.mode ?? "fixture",
+      mode,
       limit: opts?.limitPerConnector ?? 3,
     });
     byConnector[id] = result;
     candidates.push(...result.candidates);
     warnings.push(...result.warnings);
+    if (
+      mode === "live" &&
+      result.candidates.length === 0 &&
+      result.warnings.some((w) => /LIVE_FETCH_|LIVE_PARSE_/i.test(w))
+    ) {
+      failedConnectors.push(id);
+      warnings.push(
+        `CONNECTOR_FAILED:${id} — live request failed; no fixture substitute applied.`,
+      );
+    }
   }
   return {
     byConnector,
     candidates,
     warnings,
     primaryDocumentCount: candidates.length,
+    failedConnectors,
   };
 }
 

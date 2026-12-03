@@ -1,21 +1,6 @@
-# Evaluation results — Phase 4 tip (fixture / heuristic)
+# Evaluation results — Phase 3
 
-Generated: 2026-12-03T17:31:28.316Z
-
-Phase 4 regression structural checks run via unit harness (`phase4-regression.test.ts`). Live retrieval / commercial validation: **Blocked** for agents.
-
-### Agent 2 research (unit)
-
-- `packages/llm/src/research/research.test.ts` — fixture + mocked Tavily/Exa; atomic budget reserve; shared ledger concurrency; cache/idempotency freshness; disabled-provider (no fixture fallback); conservative sufficiency; conflict markers; HTTP SSRF/size gates.
-- Live paid search: **Blocked**.
-
-### Agent 3 clustering (unit)
-
-- `clustering-engine.test.ts` + `clustering-corpus.compare.test.ts` — greedy try-all merge, narrative/event identity, independence, roundups, shortlist non-padding, fixture corpus A/B (not live).
-
-### Agent 3 clustering (unit)
-
-- `clustering-engine.test.ts` + `clustering-corpus.compare.test.ts` — greedy try-all merge, narrative/event identity, independence, roundups, shortlist non-padding, fixture corpus A/B (not live).
+Generated: 2026-12-03T17:43:33.157Z
 
 ## Overall (fixture / heuristic — deterministic)
 

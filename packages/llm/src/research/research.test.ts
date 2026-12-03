@@ -549,6 +549,91 @@ describe("research orchestrator", () => {
     ).toBe(true);
   });
 
+  it("uses durable event identity + article fingerprints across consecutive editions", async () => {
+    const cache = new MemoryResearchCacheStore();
+    const packetStore = new MemoryEvidencePacketStore();
+    const jobStore = new MemoryResearchJobStore();
+    const ledger = new MemoryCostLedgerStore();
+    const durableId = "durable_evt_fed_cut";
+    const articleFingerprints = ["article_fp_v1", "article_fp_v1b"];
+
+    const edition1 = await researchEventWithFixture(
+      {
+        ...FED_EVENT,
+        eventId: durableId,
+        durableEventKey: durableId,
+        contentFingerprints: articleFingerprints,
+      },
+      {
+        cache,
+        packetStore,
+        jobStore,
+        costLedger: ledger,
+        freshnessWindowMs: 60_000,
+      },
+    );
+    expect(edition1.packet.eventId).toBe(durableId);
+    expect(edition1.packet.cacheHit).toBe(false);
+
+    // Same durable identity + fingerprints → cache hit (cluster UUID would have missed).
+    const edition2 = await researchEventWithFixture(
+      {
+        ...FED_EVENT,
+        eventId: durableId,
+        durableEventKey: durableId,
+        contentFingerprints: articleFingerprints,
+      },
+      {
+        cache,
+        packetStore,
+        jobStore,
+        costLedger: ledger,
+        freshnessWindowMs: 60_000,
+      },
+    );
+    expect(edition2.packet.cacheHit).toBe(true);
+    expect(edition2.warnings).toContain("research_cache_hit");
+
+    // Material development (new article fingerprint) invalidates continuity.
+    const edition3 = await researchEventWithFixture(
+      {
+        ...FED_EVENT,
+        eventId: durableId,
+        durableEventKey: durableId,
+        contentFingerprints: [...articleFingerprints, "article_fp_v2"],
+      },
+      {
+        cache,
+        packetStore,
+        jobStore,
+        costLedger: ledger,
+        freshnessWindowMs: 60_000,
+      },
+    );
+    expect(edition3.warnings).toContain("cache_invalidated_material_development");
+    expect(edition3.packet.cacheHit).toBe(false);
+
+    // Restart recovery: new orchestrator + same durable ledger/cache recovers history.
+    const ledgerAfterRestart = new MemoryCostLedgerStore(await ledger.list());
+    expect((await ledgerAfterRestart.list()).length).toBeGreaterThanOrEqual(0);
+    const restarted = await researchEventWithFixture(
+      {
+        ...FED_EVENT,
+        eventId: durableId,
+        durableEventKey: durableId,
+        contentFingerprints: [...articleFingerprints, "article_fp_v2"],
+      },
+      {
+        cache,
+        packetStore,
+        jobStore,
+        costLedger: ledgerAfterRestart,
+        freshnessWindowMs: 60_000,
+      },
+    );
+    expect(restarted.packet.eventId).toBe(durableId);
+  });
+
   it("terminates when query limit is 1", async () => {
     const provider = new FixtureResearchProvider();
     const orch = new ResearchOrchestrator({

@@ -7,6 +7,7 @@ import {
   interpretPrimaryDocument,
   parseFeedItems,
   PRIMARY_CONNECTOR_CATALOG,
+  primaryConnectorsForTopics,
 } from "./primary-sources.js";
 
 describe("primary-source connectors", () => {
@@ -80,5 +81,62 @@ describe("primary-source connectors", () => {
     const health = await adapter.health();
     expect(health.ok).toBe(true);
     expect(health.articlesReturned).toBeGreaterThan(0);
+  });
+
+  it("maps topics to connectors without inventing catch-alls", () => {
+    expect(primaryConnectorsForTopics(["economics", "rates"])).toContain(
+      "federal_reserve",
+    );
+    expect(primaryConnectorsForTopics(["business"])).toContain("sec_edgar");
+    expect(primaryConnectorsForTopics(["technology", "ai"])).toContain("arxiv");
+    expect(primaryConnectorsForTopics(["politics"])).toContain("congress_gov");
+    expect(primaryConnectorsForTopics(["sports", "local"])).toEqual([]);
+  });
+
+  it("live fetch failure does not silently substitute fixtures", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response("gone", { status: 503 })) as typeof fetch;
+    try {
+      const result = await discoverPrimary("federal_reserve", {
+        mode: "live",
+        limit: 2,
+      });
+      expect(result.mode).toBe("live");
+      expect(result.candidates).toEqual([]);
+      expect(result.candidates.every((c) => !c.isFixture)).toBe(true);
+      expect(result.warnings.some((w) => /LIVE_FETCH_FAILED/i.test(w))).toBe(
+        true,
+      );
+      expect(result.warnings.some((w) => /no fixture substitute/i.test(w))).toBe(
+        true,
+      );
+      expect(result.warnings.some((w) => /falling back to fixtures/i.test(w))).toBe(
+        false,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("discoverAllPrimary reports failed live connectors explicitly", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error("network down");
+    }) as typeof fetch;
+    try {
+      const all = await discoverAllPrimary({
+        mode: "live",
+        ids: ["arxiv"],
+        limitPerConnector: 1,
+      });
+      expect(all.candidates).toEqual([]);
+      expect(all.failedConnectors).toContain("arxiv");
+      expect(
+        all.warnings.some((w) => /CONNECTOR_FAILED:arxiv/i.test(w)),
+      ).toBe(true);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

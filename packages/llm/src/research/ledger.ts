@@ -12,8 +12,8 @@ import { ensureDir, signalDataDir } from "../paths.js";
  * Preserves history — never truncate or rewrite past spend away.
  * Shared across concurrent research jobs in-process via mutex.
  *
- * DB `cost_stage_ledger` wiring remains Agent 5 tip-integration work;
- * this file-backed store is the durable bridge until then.
+ * File-backed store for local/CI; production workers share
+ * DrizzleCostLedgerStore (`cost_stage_ledger`) via ResearchBudgetTracker.
  */
 
 export interface CostLedgerStore {
@@ -85,16 +85,41 @@ export class FileCostLedgerStore implements CostLedgerStore {
   }
 
   private readAll(): CostLedgerEntry[] {
+    let rawText: string;
     try {
-      const raw = JSON.parse(fs.readFileSync(this.filePath, "utf8")) as unknown;
-      if (!Array.isArray(raw)) return [];
-      return raw.map((e) => CostLedgerEntrySchema.parse(e));
-    } catch {
-      // Corrupt ledger: fail closed by preserving file and returning empty spend
-      // would under-count — instead rethrow via empty and let callers see 0 with warning.
-      // Prefer preserving bytes: do not truncate.
-      return [];
+      rawText = fs.readFileSync(this.filePath, "utf8");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Cost ledger unreadable (fail-closed): cannot read ${this.filePath}: ${message}`,
+      );
     }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(rawText) as unknown;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      // Preserve corrupt bytes on disk — never truncate to [] (that under-counts spend).
+      throw new Error(
+        `Cost ledger unreadable (fail-closed): malformed JSON in ${this.filePath}: ${message}`,
+      );
+    }
+    if (!Array.isArray(raw)) {
+      throw new Error(
+        `Cost ledger unreadable (fail-closed): root must be an array in ${this.filePath}`,
+      );
+    }
+    const entries: CostLedgerEntry[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const parsed = CostLedgerEntrySchema.safeParse(raw[i]);
+      if (!parsed.success) {
+        throw new Error(
+          `Cost ledger unreadable (fail-closed): entry[${i}] malformed in ${this.filePath}: ${parsed.error.message}`,
+        );
+      }
+      entries.push(parsed.data);
+    }
+    return entries;
   }
 
   private writeAll(entries: CostLedgerEntry[]): void {

@@ -15,6 +15,146 @@ import * as schema from "./schema.js";
  * Append-only cost ledger; never truncates llm_usage or prior packets/jobs.
  */
 
+class AsyncMutex {
+  private chain: Promise<void> = Promise.resolve();
+  run<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+}
+
+/**
+ * Shared, durable Drizzle cost ledger for ResearchBudgetTracker.
+ * list() reads all historical rows (pending/confirmed/uncertain) so budget
+ * math never infers remaining spend from the current job alone.
+ * withLock serializes reserve/settle in-process; rows persist across restarts.
+ */
+export class DrizzleCostLedgerStore {
+  private readonly mutex = new AsyncMutex();
+
+  constructor(private readonly db: SignalDb) {}
+
+  private rowToEntry(
+    row: typeof schema.costStageLedger.$inferSelect,
+  ): CostLedgerEntry {
+    return CostLedgerEntrySchema.parse({
+      id: row.entryId,
+      stage: row.stage,
+      provider: row.provider,
+      modelOrSku: row.modelOrSku ?? undefined,
+      units: row.units,
+      unitKind: row.unitKind,
+      estimatedUsd: row.estimatedUsd,
+      actualUsd: row.actualUsd ?? undefined,
+      billingStatus: row.billingStatus,
+      eventId: row.eventId ?? undefined,
+      jobKey: row.jobKey ?? undefined,
+      notes: row.notes ?? undefined,
+      createdAt: row.createdAt.toISOString(),
+    });
+  }
+
+  async list(): Promise<CostLedgerEntry[]> {
+    const rows = await this.db.select().from(schema.costStageLedger);
+    return rows.map((r) => this.rowToEntry(r));
+  }
+
+  async append(entry: CostLedgerEntry): Promise<void> {
+    const parsed = CostLedgerEntrySchema.parse(entry);
+    const existing = await this.db
+      .select({ id: schema.costStageLedger.id })
+      .from(schema.costStageLedger)
+      .where(eq(schema.costStageLedger.entryId, parsed.id))
+      .limit(1);
+    if (existing[0]) return;
+    await this.db.insert(schema.costStageLedger).values({
+      entryId: parsed.id,
+      stage: parsed.stage,
+      provider: parsed.provider,
+      modelOrSku: parsed.modelOrSku ?? null,
+      units: parsed.units,
+      unitKind: parsed.unitKind,
+      estimatedUsd: parsed.estimatedUsd,
+      actualUsd: parsed.actualUsd ?? null,
+      billingStatus: parsed.billingStatus,
+      eventId: parsed.eventId ?? null,
+      jobKey: parsed.jobKey ?? null,
+      notes: parsed.notes ?? null,
+      createdAt: new Date(parsed.createdAt),
+    });
+  }
+
+  async updateEntry(entry: CostLedgerEntry): Promise<void> {
+    const parsed = CostLedgerEntrySchema.parse(entry);
+    const existing = await this.db
+      .select({ id: schema.costStageLedger.id })
+      .from(schema.costStageLedger)
+      .where(eq(schema.costStageLedger.entryId, parsed.id))
+      .limit(1);
+    const row = {
+      stage: parsed.stage,
+      provider: parsed.provider,
+      modelOrSku: parsed.modelOrSku ?? null,
+      units: parsed.units,
+      unitKind: parsed.unitKind,
+      estimatedUsd: parsed.estimatedUsd,
+      actualUsd: parsed.actualUsd ?? null,
+      billingStatus: parsed.billingStatus,
+      eventId: parsed.eventId ?? null,
+      jobKey: parsed.jobKey ?? null,
+      notes: parsed.notes ?? null,
+    };
+    if (existing[0]) {
+      await this.db
+        .update(schema.costStageLedger)
+        .set(row)
+        .where(eq(schema.costStageLedger.entryId, parsed.id));
+    } else {
+      await this.db.insert(schema.costStageLedger).values({
+        entryId: parsed.id,
+        ...row,
+        createdAt: new Date(parsed.createdAt),
+      });
+    }
+  }
+
+  withLock<T>(fn: () => Promise<T>): Promise<T> {
+    return this.mutex.run(fn);
+  }
+}
+
+/** Identity fields that must survive ranking / edition rebuilds. */
+export const CLUSTER_IDENTITY_KEYS = [
+  "durableNarrativeKey",
+  "durableEventKey",
+  "legacyDayScopedKey",
+] as const;
+
+export function mergeClusterSignificance(
+  existing: unknown,
+  rankingPatch: Record<string, unknown>,
+): Record<string, unknown> {
+  const prev =
+    existing && typeof existing === "object" && !Array.isArray(existing)
+      ? { ...(existing as Record<string, unknown>) }
+      : {};
+  const identity: Record<string, unknown> = {};
+  for (const key of CLUSTER_IDENTITY_KEYS) {
+    if (typeof prev[key] === "string" && prev[key]) {
+      identity[key] = prev[key];
+    }
+  }
+  return {
+    ...prev,
+    ranking: rankingPatch,
+    ...identity,
+  };
+}
+
 export class DrizzleEvidencePacketStore {
   constructor(
     private readonly db: SignalDb,
