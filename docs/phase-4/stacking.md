@@ -16,13 +16,15 @@ Delivers:
 
 ```
 main
- └─ Agent 5 baseline          ← merge first
-      ├─ Agent 1 discovery      (branch from baseline or main+rebase)
-      ├─ Agent 2 research       (needs evidence packet + cost stages)
-      ├─ Agent 3 editorial      (needs clustering hooks)
-      └─ Agent 4 analytical     (needs packets + verification classes)
-           └─ Agent 5 tip integration PR
+ └─ Agent 5 baseline (#15)          ← merge first (or via tip)
+      ├─ Agent 1 discovery (#19)
+      ├─ Agent 2 research (#18)
+      ├─ Agent 3 editorial (#16)
+      └─ Agent 4 analytical (#20)
+           └─ Agent 5 tip integration (#21+)  ← fold siblings + pipeline wire
 ```
+
+**Tip branch:** `cursor/phase-4-agent5-tip-integration-50c9` merges #19/#16/#18/#20 onto #15, wires Drizzle packet/job stores + research stage in `pipeline.ts`, then opens a tip PR to `main`. After tip lands, do **not** independently merge the absorbed sibling PRs.
 
 ## Merge discipline
 
@@ -31,6 +33,7 @@ main
 - If two agents touch `pipeline.ts`, tip integration reconciles
 - Conflict on Zod shapes → Agent 5 decides; prefer additive optional fields
 - No public deploy; no Lucent rename
+- Research stage: fixture provider by default on fixture editions; paid search requires `SIGNAL_SEARCH_ENABLED` + `SIGNAL_ALLOW_PAID_SEARCH_NETWORK` + key
 
 ## Sibling checklist before coding
 

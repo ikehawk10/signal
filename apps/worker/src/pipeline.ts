@@ -1,10 +1,14 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import {
+  appendCostStageEntries,
   closeDb,
+  DrizzleEvidencePacketStore,
+  DrizzleResearchJobStore,
   fixtureArticles,
   getDb,
   schema,
   touchDbRefresh,
+  upsertResearchCacheRow,
 } from "@signal/db";
 import {
   PreferencesSchema,
@@ -33,6 +37,7 @@ import {
   shouldNotifyMaterialUpdate,
   stableTrendKey,
   suggestNarrativeLink,
+  type EvidencePacket,
   type HorizonEntry,
   type Preferences,
   type RankingExplanation,
@@ -40,14 +45,19 @@ import {
 } from "@signal/domain";
 import {
   analyzeStory,
+  createResearchProvider,
   estimateOperatingCosts,
+  FileResearchCacheStore,
   getCostLedger,
   getLlmConfig,
+  getResearchConfig,
   getUsageTotals,
   getValidationFailureCount,
   loadRootEnv,
+  ResearchOrchestrator,
   shortlistClusterIds,
   writeProgress,
+  type ResearchOrchestrationResult,
 } from "@signal/llm";
 import {
   SOURCE_REGISTRY,
@@ -484,14 +494,66 @@ type EditionTargets = {
   discovery: Array<{ id: string; relevance?: number }>;
 };
 
+type Phase4ResearchMetrics = {
+  researchEnabled: boolean;
+  researchQueriesExecuted: number;
+  documentsRetrieved: number;
+  evidencePacketsBuilt: number;
+  verificationFailures: number;
+  primarySourceCoverageCount: number;
+  independentSourcesPerEventAvg?: number;
+  costByStage: Array<{
+    stage: string;
+    spentUsd: number;
+    limitUsd?: number;
+    remainingUsd?: number;
+    calls?: number;
+  }>;
+  stageLatencyMs?: Record<string, number>;
+  cacheHitRates?: { llm?: number; research?: number; embeddings?: number };
+};
+
+function envFlag(name: string): boolean {
+  const v = (process.env[name] ?? "").trim().toLowerCase();
+  return v === "1" || v === "true" || v === "yes" || v === "on";
+}
+
+/**
+ * Research stage enablement:
+ * - Explicit SIGNAL_RESEARCH_ENABLED=true → on
+ * - Explicit false/0/off → off
+ * - Default: on for fixture/demo runs (fixture provider only — never paid)
+ */
+function shouldRunResearchStage(fixtureOnly: boolean): boolean {
+  const raw = (process.env.SIGNAL_RESEARCH_ENABLED ?? "").trim().toLowerCase();
+  if (raw === "0" || raw === "false" || raw === "off" || raw === "no") {
+    return false;
+  }
+  if (raw === "1" || raw === "true" || raw === "yes" || raw === "on") {
+    return true;
+  }
+  return fixtureOnly;
+}
+
 async function analyzeClusters(
   db: Awaited<ReturnType<typeof getDb>>,
   clusterIds: string[],
   depth: "short" | "standard",
   userId: string,
   prefs: Preferences,
+  opts: { fixtureOnly: boolean } = { fixtureOnly: true },
 ) {
   const cfg = getLlmConfig();
+  const researchOn = shouldRunResearchStage(opts.fixtureOnly);
+  const researchCfg = getResearchConfig();
+  const paidResearchAllowed =
+    researchCfg.searchEnabled &&
+    researchCfg.allowPaidSearchNetwork &&
+    (researchCfg.providerId === "tavily" || researchCfg.providerId === "exa");
+  // Never open paid search from the worker unless founder opt-in flags are set.
+  const researchProviderId = paidResearchAllowed
+    ? researchCfg.providerId
+    : "fixture";
   const allClusters = await db.select().from(schema.storyClusters);
   const inScope = allClusters.filter((c) => clusterIds.includes(c.id));
   // Align shortlist with the same selection used when building the edition,
@@ -558,8 +620,50 @@ async function analyzeClusters(
     ]),
   ];
   console.log(
-    `Analyzing ${toAnalyze.length}/${clusterIds.length} shortlisted clusters (provider=${cfg.provider}).`,
+    `Analyzing ${toAnalyze.length}/${clusterIds.length} shortlisted clusters (provider=${cfg.provider}; research=${researchOn ? researchProviderId : "off"}).`,
   );
+
+  const eventIdByCluster = new Map(
+    toAnalyze.map((id) => [id, id] as const),
+  );
+  const packetStore = new DrizzleEvidencePacketStore(db, eventIdByCluster);
+  const jobStore = new DrizzleResearchJobStore(db);
+  const researchCache = new FileResearchCacheStore();
+  const researchProvider = createResearchProvider({
+    config: researchCfg,
+    providerId: researchProviderId,
+  });
+  const orchestrator = researchOn
+    ? new ResearchOrchestrator({
+        provider: researchProvider,
+        config: {
+          ...researchCfg,
+          providerId: researchProviderId,
+          // Fixture path never enables paid search envelope.
+          searchEnabled: paidResearchAllowed,
+          allowPaidSearchNetwork: paidResearchAllowed,
+        },
+        cache: researchCache,
+        packetStore,
+        jobStore,
+      })
+    : null;
+
+  const researchMetrics: Phase4ResearchMetrics = {
+    researchEnabled: researchOn,
+    researchQueriesExecuted: 0,
+    documentsRetrieved: 0,
+    evidencePacketsBuilt: 0,
+    verificationFailures: 0,
+    primarySourceCoverageCount: 0,
+    costByStage: [],
+  };
+  const independentCounts: number[] = [];
+  const researchLatencySamples: number[] = [];
+  let researchCacheHits = 0;
+  let researchCacheMisses = 0;
+  const costEntriesToPersist: Parameters<typeof appendCostStageEntries>[1] = [];
+  const researchWarnings: string[] = [];
 
   const modelInfos = new Set<string>();
   let idx = 0;
@@ -573,8 +677,8 @@ async function analyzeClusters(
     )[0]!;
     writeProgress({
       status: "running",
-      phase: "analyze",
-      message: `Analyzing ${idx}/${toAnalyze.length}: ${cluster.canonicalTitle.slice(0, 80)}`,
+      phase: researchOn ? "research" : "analyze",
+      message: `${researchOn ? "Research+analyze" : "Analyzing"} ${idx}/${toAnalyze.length}: ${cluster.canonicalTitle.slice(0, 80)}`,
       current: idx,
       total: toAnalyze.length,
       provider: cfg.provider,
@@ -593,6 +697,75 @@ async function analyzeClusters(
           .where(inArray(schema.rawArticles.id, articleIds))
       : [];
 
+    let evidencePacket: EvidencePacket | null = null;
+    if (orchestrator) {
+      try {
+        const fingerprints = articles.map((a) => a.contentHash).filter(Boolean);
+        const researchStarted = Date.now();
+        const researchResult: ResearchOrchestrationResult =
+          await orchestrator.researchEvent({
+            eventId: clusterId,
+            title: cluster.canonicalTitle,
+            summary: articles.map((a) => a.snippet).join(" ").slice(0, 800),
+            topics: (cluster.primaryTopics as string[]) ?? [],
+            entities: ((cluster.entitiesJson as string[]) ?? []).slice(0, 12),
+            durableEventKey: cluster.stableKey || undefined,
+          });
+        evidencePacket = researchResult.packet;
+        researchMetrics.researchQueriesExecuted +=
+          researchResult.diagnostics.researchQueriesExecuted;
+        researchMetrics.documentsRetrieved +=
+          researchResult.diagnostics.documentsRetrieved;
+        researchMetrics.evidencePacketsBuilt += 1;
+        if (researchResult.packet.primarySourceCoverage) {
+          researchMetrics.primarySourceCoverageCount += 1;
+        }
+        independentCounts.push(researchResult.packet.independentSourceCount);
+        if (researchResult.packet.cacheHit) researchCacheHits += 1;
+        else researchCacheMisses += 1;
+        const latency =
+          researchResult.diagnostics.stageLatencyMs?.research ??
+          Date.now() - researchStarted;
+        researchLatencySamples.push(latency);
+
+        if (researchResult.job.costUsd > 0) {
+          costEntriesToPersist.push({
+            id: `cost_${researchResult.job.jobKey}`,
+            stage: "search",
+            provider: researchProvider.id,
+            estimatedUsd: researchResult.job.costUsd,
+            actualUsd: researchResult.job.costUsd,
+            billingStatus: "estimated",
+            units: 1,
+            unitKind: "usd_direct",
+            eventId: clusterId,
+            jobKey: researchResult.job.jobKey,
+            createdAt: new Date().toISOString(),
+          });
+        }
+
+        // Mirror file cache entry into DB (soft; preserves history).
+        await upsertResearchCacheRow(db, {
+          cacheKey: contentHash([
+            clusterId,
+            researchResult.packet.workflowVersion,
+            researchProvider.id,
+          ]),
+          eventId: clusterId,
+          workflowVersion: researchResult.packet.workflowVersion,
+          providerConfigHash: researchProvider.id,
+          packet: researchResult.packet,
+          contentFingerprints: fingerprints,
+        });
+      } catch (err) {
+        researchWarnings.push(
+          `Research degraded for cluster ${clusterId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        // Failed research must not destroy the edition — continue discovery-only.
+        evidencePacket = null;
+      }
+    }
+
     const result = await analyzeStory({
       clusterTitle: cluster.canonicalTitle,
       topics: (cluster.primaryTopics as string[]) ?? [],
@@ -608,8 +781,16 @@ async function analyzeClusters(
         horizon: horizonTargetIds.has(clusterId),
         discovery: (cluster.discoveryScore ?? 0) > 0.75,
       },
+      evidencePacket,
     });
     modelInfos.add(result.modelInfo);
+    if (
+      result.analysis.evidenceIntegrity &&
+      result.analysis.evidenceIntegrity.unsupportedClaimCount > 0
+    ) {
+      researchMetrics.verificationFailures +=
+        result.analysis.evidenceIntegrity.unsupportedClaimCount;
+    }
     const projectedNotes = result.analysis.horizonNotes
       ? projectHorizonNotes(result.analysis)
       : undefined;
@@ -678,10 +859,52 @@ async function analyzeClusters(
 
   await revisitOpenForecasts(db, userId);
 
+  if (costEntriesToPersist.length) {
+    await appendCostStageEntries(db, costEntriesToPersist);
+  }
+
+  if (independentCounts.length) {
+    researchMetrics.independentSourcesPerEventAvg =
+      independentCounts.reduce((a, b) => a + b, 0) / independentCounts.length;
+  }
+  const researchCalls = researchCacheHits + researchCacheMisses;
+  if (researchCalls > 0) {
+    researchMetrics.cacheHitRates = {
+      research: researchCacheHits / researchCalls,
+    };
+  }
+  if (researchLatencySamples.length) {
+    researchMetrics.stageLatencyMs = {
+      research: Math.round(
+        researchLatencySamples.reduce((a, b) => a + b, 0) /
+          researchLatencySamples.length,
+      ),
+    };
+  }
+  researchMetrics.costByStage = [
+    {
+      stage: "search",
+      spentUsd: costEntriesToPersist.reduce(
+        (s, e) => s + (e.actualUsd ?? e.estimatedUsd),
+        0,
+      ),
+      limitUsd: paidResearchAllowed ? researchCfg.searchLimitUsd : 0,
+      calls: costEntriesToPersist.length,
+    },
+    {
+      stage: "inference",
+      spentUsd: 0,
+      limitUsd: 10,
+      calls: 0,
+    },
+  ];
+
   return {
     modelInfos: [...modelInfos],
     analyzedCount: toAnalyze.length,
     editionTargets,
+    researchMetrics,
+    researchWarnings,
   };
 }
 
@@ -1429,13 +1652,16 @@ async function main() {
     });
     console.log(`Built ${clusterIds.length} clusters from ${articleCount} articles.`);
 
-    const { modelInfos, analyzedCount, editionTargets } = await analyzeClusters(
-      db,
-      clusterIds,
-      prefs.depth,
-      user.id,
-      prefs,
-    );
+    const {
+      modelInfos,
+      analyzedCount,
+      editionTargets,
+      researchMetrics,
+      researchWarnings,
+    } = await analyzeClusters(db, clusterIds, prefs.depth, user.id, prefs, {
+      fixtureOnly: fixtureOnly || !allowLive,
+    });
+    warnings.push(...researchWarnings);
     const modelInfo = modelInfos.join(",") || "heuristic-v2-single-pass";
 
     const ledger = getCostLedger();
@@ -1512,8 +1738,13 @@ async function main() {
       sourceHealth: health,
       llm: llmMetrics,
       phase4: {
-        researchEnabled: false,
+        ...researchMetrics,
         ...discoveryPhase4,
+        // Preserve research stageLatencyMs while merging discovery latency.
+        stageLatencyMs: {
+          ...(researchMetrics.stageLatencyMs ?? {}),
+          ...(discoveryPhase4.stageLatencyMs ?? {}),
+        },
         editionCompletion: "ok",
       },
       warnings,
