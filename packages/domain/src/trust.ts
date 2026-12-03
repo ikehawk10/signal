@@ -129,12 +129,18 @@ export function horizonDistinctFromBriefing(
     horizonNotes.aiAnalysis.length +
     horizonNotes.uncertainty.length +
     horizonNotes.competingPerspectives.length +
+    (horizonNotes.emergingTrends?.length ?? 0) +
+    (horizonNotes.structuralChanges?.length ?? 0) +
+    (horizonNotes.competingScenarios?.length ?? 0) +
+    (horizonNotes.monitoringSignals?.length ?? 0) +
     (horizonNotes.forecasts?.length ?? 0);
   if (layers < 2) return false;
   const blob = [
     ...horizonNotes.facts,
     ...horizonNotes.aiAnalysis,
     ...horizonNotes.expertPredictions,
+    ...(horizonNotes.emergingTrends ?? []),
+    ...(horizonNotes.structuralChanges ?? []),
   ]
     .join(" ")
     .toLowerCase()

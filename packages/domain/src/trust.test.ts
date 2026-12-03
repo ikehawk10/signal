@@ -65,24 +65,32 @@ describe("trust helpers", () => {
   });
 
   it("requires horizon layers distinct from briefing lead", () => {
+    const emptyLayers = {
+      facts: [] as string[],
+      expertPredictions: [] as string[],
+      aiAnalysis: [] as string[],
+      competingPerspectives: [] as string[],
+      uncertainty: [] as string[],
+      emergingTrends: [] as string[],
+      structuralChanges: [] as string[],
+      competingScenarios: [] as string[],
+      monitoringSignals: [] as string[],
+      forecasts: [] as [],
+    };
     expect(
       horizonDistinctFromBriefing("Banks hold rates.", {
+        ...emptyLayers,
         facts: ["Banks hold rates."],
-        expertPredictions: [],
-        aiAnalysis: [],
-        competingPerspectives: [],
-        uncertainty: [],
-        forecasts: [],
       }),
     ).toBe(false);
     expect(
       horizonDistinctFromBriefing("Banks hold rates.", {
+        ...emptyLayers,
         facts: ["Policy rate unchanged in latest decision."],
         expertPredictions: ["Some desks expect cuts later this year."],
         aiAnalysis: ["Trajectory depends on incoming inflation prints."],
-        competingPerspectives: [],
         uncertainty: ["Snippet-level only."],
-        forecasts: [],
+        emergingTrends: ["Policy remains data-dependent across major desks."],
       }),
     ).toBe(true);
   });
