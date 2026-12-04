@@ -1,0 +1,1439 @@
+/**
+ * Briefing Lab — isolated experimental editorial workflow (domain contracts).
+ * Additive: does not change production Briefing selection or synthesis.
+ */
+import { z } from "zod";
+import { EvidencePacketSchema, type EvidencePacket } from "./phase4/evidence-packet.js";
+import {
+  PreferencesSchema,
+  type Preferences,
+  type StoryAnalysis,
+} from "./schemas.js";
+import { sanitizeReaderProse, stripPublisherPrefix } from "./editorial-synthesis.js";
+
+/** Target candidate-card pool for Lab editorial judgment. */
+export const LAB_CANDIDATE_POOL = { min: 100, max: 150 } as const;
+export const LAB_BRIEFING_STORIES = { min: 5, max: 10 } as const;
+
+export const LabExperimentSchema = z.enum(["cached", "fresh"]);
+export type LabExperiment = z.infer<typeof LabExperimentSchema>;
+
+export const LabResearchObjectiveSchema = z.enum([
+  "development",
+  "historical_context",
+  "competing_perspectives",
+  "evidence_gaps",
+  "primary_source",
+]);
+export type LabResearchObjective = z.infer<typeof LabResearchObjectiveSchema>;
+
+export const LabCandidateCardSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  topics: z.array(z.string()).default([]),
+  publishers: z.array(z.string()).default([]),
+  sourceCount: z.number().int().positive().default(1),
+  globalImportance: z.number().min(0).max(1).default(0.5),
+  discoveryScore: z.number().min(0).max(1).default(0.3),
+  snippet: z.string().default(""),
+  previouslyReported: z.boolean().default(false),
+  materialUpdate: z.boolean().default(false),
+  inProductionBriefing: z.boolean().default(false),
+  stratum: z
+    .enum([
+      "importance",
+      "consequential",
+      "diversity",
+      "personal",
+      "production_anchor",
+    ])
+    .default("importance"),
+});
+export type LabCandidateCard = z.infer<typeof LabCandidateCardSchema>;
+
+export const LabSlateItemSchema = z.object({
+  id: z.string().min(1),
+  rank: z.number().int().positive(),
+  groupId: z.string().optional(),
+  theme: z.string().optional(),
+  whySelected: z.string().min(1),
+  personalVsGlobal: z.enum(["global", "personal", "both"]).default("global"),
+  researchObjectives: z.array(LabResearchObjectiveSchema).default([]),
+});
+export type LabSlateItem = z.infer<typeof LabSlateItemSchema>;
+
+export const LabSlateSchema = z.object({
+  selected: z.array(LabSlateItemSchema).min(0).max(LAB_BRIEFING_STORIES.max),
+  deferred: z
+    .array(
+      z.object({
+        id: z.string(),
+        reason: z.string(),
+      }),
+    )
+    .default([]),
+  groups: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        memberIds: z.array(z.string()),
+      }),
+    )
+    .default([]),
+  omissionsNote: z.string().default(""),
+});
+export type LabSlate = z.infer<typeof LabSlateSchema>;
+
+export const LabEvidenceStatusSchema = z.enum([
+  "verified",
+  "unsupported",
+  "insufficient_evidence",
+]);
+export type LabEvidenceStatus = z.infer<typeof LabEvidenceStatusSchema>;
+
+export const LabFactualClaimSchema = z.object({
+  text: z.string().min(1),
+  /** Document ids / publishers / urls from the evidence allowlist. */
+  sourceIds: z.array(z.string().min(1)).default([]),
+});
+export type LabFactualClaim = z.infer<typeof LabFactualClaimSchema>;
+
+export const LabStorySchema = z.object({
+  id: z.string().min(1),
+  rank: z.number().int().positive(),
+  headline: z.string().min(1),
+  facts: z.string().min(1),
+  interpretation: z.string().min(1),
+  uncertainty: z.string().default(""),
+  implications: z.string().min(1),
+  theme: z.string().optional(),
+  groupId: z.string().optional(),
+  whyIncluded: z.string().default(""),
+  sourcesUsed: z.array(z.string()).default([]),
+  /** Explicit evidence-linked claims when the synthesizer provides them. */
+  factualClaims: z.array(LabFactualClaimSchema).default([]),
+  packetId: z.string().optional(),
+  /**
+   * Evidence grounding status — publication requires `verified`.
+   * This is not a claim of human fact-checking.
+   */
+  evidenceStatus: LabEvidenceStatusSchema.default("insufficient_evidence"),
+  /**
+   * Publication gate derived from evidenceStatus (+ hard blockers).
+   * Fail blocks publication; not an averaged rubric score.
+   */
+  accuracyGate: z.enum(["pass", "fail"]).default("fail"),
+  accuracyGateReasons: z.array(z.string()).default([]),
+  /**
+   * Keyword/structure plausibility only — NOT factual verification.
+   * Invented statistics can still fail evidenceStatus while overlapping vocabulary.
+   */
+  plausibility: z.enum(["pass", "fail"]).default("fail"),
+  plausibilityReasons: z.array(z.string()).default([]),
+  removedByEditionReview: z.boolean().default(false),
+  removalReason: z.string().optional(),
+});
+export type LabStory = z.infer<typeof LabStorySchema>;
+
+export const LabRubricScoresSchema = z.object({
+  significance: z.number().min(1).max(5),
+  accuracy: z.number().min(1).max(5),
+  depth: z.number().min(1).max(5),
+  informationGain: z.number().min(1).max(5),
+  readability: z.number().min(1).max(5),
+  diversity: z.number().min(1).max(5).optional(),
+  personalization: z.number().min(1).max(5).optional(),
+  notes: z.string().default(""),
+  /** Who produced these scores. */
+  judge: z.enum(["structural", "llm", "human", "heuristic"]).default("structural"),
+});
+export type LabRubricScores = z.infer<typeof LabRubricScoresSchema>;
+
+export const LabEditionReviewSchema = z.object({
+  keptIds: z.array(z.string()),
+  removed: z
+    .array(
+      z.object({
+        id: z.string(),
+        reason: z.string(),
+      }),
+    )
+    .default([]),
+  redundancyNotes: z.array(z.string()).default([]),
+  balanceNotes: z.array(z.string()).default([]),
+  coherenceNotes: z.array(z.string()).default([]),
+  significanceNotes: z.array(z.string()).default([]),
+  overallNote: z.string().default(""),
+});
+export type LabEditionReview = z.infer<typeof LabEditionReviewSchema>;
+
+export const LabCompareReportSchema = z.object({
+  productionBriefingIds: z.array(z.string()),
+  labBriefingIds: z.array(z.string()),
+  sharedIds: z.array(z.string()),
+  labOnlyIds: z.array(z.string()),
+  productionOnlyIds: z.array(z.string()),
+  sharedCount: z.number().int().nonnegative(),
+  labCount: z.number().int().nonnegative(),
+  productionCount: z.number().int().nonnegative(),
+});
+export type LabCompareReport = z.infer<typeof LabCompareReportSchema>;
+
+export const LabStageMethodSchema = z.object({
+  method: z.enum(["heuristic", "llm", "skipped", "failed"]),
+  model: z.string().default("none"),
+  promptVersion: z.string().optional(),
+});
+export type LabStageMethod = z.infer<typeof LabStageMethodSchema>;
+
+export const LabCostReportSchema = z.object({
+  inference: z.object({
+    authorized: z.boolean(),
+    actualUsd: z.number().nonnegative().default(0),
+    reservedUsd: z.number().nonnegative().default(0),
+    cacheSavingsUsd: z.number().nonnegative().default(0),
+    inputTokens: z.number().int().nonnegative().default(0),
+    outputTokens: z.number().int().nonnegative().default(0),
+    calls: z.number().int().nonnegative().default(0),
+    cacheHits: z.number().int().nonnegative().default(0),
+  }),
+  search: z.object({
+    authorized: z.boolean(),
+    /** Renewable per-Lab-run / per-edition cap (SIGNAL_EDITION_RESEARCH_LIMIT_USD). */
+    editionCapUsd: z.number().nonnegative().default(0),
+    /** Cumulative founder-authorized ceiling (SIGNAL_SEARCH_LIMIT_USD). */
+    cumulativeLimitUsd: z.number().nonnegative().default(0),
+    /** Historical search spend loaded from the durable ledger at run start. */
+    historicalSpentUsd: z.number().nonnegative().default(0),
+    /**
+     * Actual new search spend this Lab run (never clamped to remaining budget).
+     * Overage vs edition/cumulative caps is reported in budgetViolations.
+     */
+    actualUsd: z.number().nonnegative().default(0),
+    /** Total durable ledger search spend after this run (history + this run). */
+    ledgerSpentUsd: z.number().nonnegative().default(0),
+    skippedDueToBudget: z.number().int().nonnegative().default(0),
+    editionOverageUsd: z.number().nonnegative().default(0),
+    cumulativeOverageUsd: z.number().nonnegative().default(0),
+    budgetViolations: z.array(z.string()).default([]),
+    /** Durable ledger path or "memory:test" / "memory:unpaid". */
+    ledgerSource: z.string().default("none"),
+  }),
+  totalActualUsd: z.number().nonnegative().default(0),
+});
+export type LabCostReport = z.infer<typeof LabCostReportSchema>;
+
+export const LabCorpusProvenanceSchema = z.object({
+  /** Historical edition the Lab is comparing against. */
+  editionSnapshot: z.object({
+    editionId: z.string().optional(),
+    editionDate: z.string().optional(),
+    version: z.number().optional(),
+    publishedClusterCount: z.number().int().nonnegative().default(0),
+  }),
+  /**
+   * Candidate corpus source. `edition_scoped_legacy` = old exports without
+   * full_preselection. `live_db_at_export` includes current DB rows that may
+   * post-date the edition and is NOT a faithful same-day replay.
+   */
+  corpusKind: z.enum([
+    "synthetic",
+    "edition_scoped_legacy",
+    "live_db_at_export",
+  ]),
+  corpusScope: z.string().default("unknown"),
+  corpusClusterCount: z.number().int().nonnegative().default(0),
+  /** When the export was taken (ISO). */
+  exportCutoffAt: z.string().optional(),
+  /** True when corpus may include articles/analyses/packets after the edition. */
+  mayIncludePostEditionMaterial: z.boolean().default(true),
+  faithfulSameDayReplay: z.boolean().default(false),
+  note: z.string().default(""),
+});
+export type LabCorpusProvenance = z.infer<typeof LabCorpusProvenanceSchema>;
+
+export const LabResultSchema = z.object({
+  _meta: z.object({
+    label: z.literal("briefing-lab"),
+    experiment: LabExperimentSchema,
+    provider: z.string(),
+    noPaidCalls: z.boolean(),
+    synthetic: z.boolean().default(false),
+    candidatePoolSize: z.number().int().nonnegative(),
+    generatedAt: z.string(),
+    /** @deprecated Prefer `costs` — kept for older consumers. */
+    costEstimateUsd: z
+      .object({
+        inference: z.number().nonnegative().default(0),
+        search: z.number().nonnegative().default(0),
+        total: z.number().nonnegative().default(0),
+      })
+      .default({ inference: 0, search: 0, total: 0 }),
+    costs: LabCostReportSchema,
+    corpusProvenance: LabCorpusProvenanceSchema,
+    stageMethods: z.object({
+      slate: LabStageMethodSchema,
+      synthesis: z.record(z.string(), LabStageMethodSchema).default({}),
+      review: LabStageMethodSchema,
+    }),
+  }),
+  slate: LabSlateSchema,
+  stories: z.array(LabStorySchema),
+  publishedStories: z.array(LabStorySchema),
+  editionReview: LabEditionReviewSchema,
+  compare: LabCompareReportSchema,
+  rubric: z
+    .object({
+      slate: LabRubricScoresSchema.optional(),
+      stories: z.record(z.string(), LabRubricScoresSchema).default({}),
+    })
+    .default({ stories: {} }),
+  evaluations: z.object({
+    structural: z.array(z.string()).default([]),
+    llm: z.array(z.string()).default([]),
+    human: z.array(z.string()).default([]),
+  }),
+  markdown: z.string(),
+});
+export type LabResult = z.infer<typeof LabResultSchema>;
+
+/** Edition export shape consumed by Briefing Lab (corpus-aware). */
+export type BriefingLabDump = {
+  _meta?: {
+    synthetic?: boolean;
+    corpusScope?: string;
+    corpusClusterCount?: number;
+    publishedClusterCount?: number;
+    exportedAt?: string;
+    corpusKind?: string;
+    mayIncludePostEditionMaterial?: boolean;
+    faithfulSameDayReplay?: boolean;
+    editionCutoffAt?: string;
+    note?: string;
+  };
+  edition?: {
+    id?: string;
+    editionDate?: string;
+    version?: number;
+    isFixture?: boolean;
+    metricsJson?: unknown;
+  };
+  prefs?: unknown;
+  briefingIds?: string[];
+  stories?: Array<{
+    id: string;
+    title: string;
+    topics?: string[];
+    globalImportance?: number;
+    discoveryScore?: number;
+    summary?: string;
+    sourceCount?: number;
+    publishers?: string[];
+    previouslyReported?: boolean;
+    materialUpdate?: boolean;
+    representative?: {
+      title?: string;
+      snippet?: string;
+      url?: string;
+      publisher?: string;
+    } | null;
+  }>;
+  corpus?: {
+    clusterCount?: number;
+    articleCount?: number;
+    clusters?: Array<{
+      id: string;
+      title: string;
+      topics?: string[];
+      globalImportance?: number;
+      discoveryScore?: number;
+      summary?: string;
+      sourceCount?: number;
+      publishers?: string[];
+      previouslyReported?: boolean;
+      materialUpdate?: boolean;
+      inPublishedEdition?: boolean;
+      representative?: {
+        title?: string;
+        snippet?: string;
+        url?: string;
+        publisher?: string;
+      } | null;
+    }>;
+    articlesByCluster?: Record<
+      string,
+      Array<{
+        id: string;
+        title: string;
+        snippet: string;
+        url: string;
+        publisher: string;
+      }>
+    >;
+  };
+  analyses?: Record<string, unknown>;
+  evidencePackets?: Array<{
+    packetId?: string;
+    clusterId?: string | null;
+    eventId?: string;
+    packetJson?: unknown;
+    sufficiency?: string;
+    coverageLabel?: string;
+  }>;
+};
+
+export function corpusClustersFromDump(dump: BriefingLabDump): NonNullable<
+  NonNullable<BriefingLabDump["corpus"]>["clusters"]
+> {
+  if (dump.corpus?.clusters?.length) return dump.corpus.clusters;
+  // Legacy export: only edition-scoped stories — Lab still runs, but pool is thin.
+  return (dump.stories ?? []).map((s) => ({
+    ...s,
+    inPublishedEdition: true,
+  }));
+}
+
+export function exportHasFullCorpus(dump: BriefingLabDump): boolean {
+  return (
+    dump._meta?.corpusScope === "full_preselection" ||
+    (dump.corpus?.clusterCount ?? 0) >
+      (dump.briefingIds?.length ?? dump.stories?.length ?? 0)
+  );
+}
+
+/**
+ * Build a stratified candidate pool of 100–150 compact cards when the corpus
+ * is large enough; otherwise take the full available corpus (no invented rows).
+ */
+export function sampleLabCandidatePool(
+  dump: BriefingLabDump,
+  prefs: Preferences,
+  opts: { min?: number; max?: number } = {},
+): { cards: LabCandidateCard[]; warnings: string[] } {
+  const min = opts.min ?? LAB_CANDIDATE_POOL.min;
+  const max = opts.max ?? LAB_CANDIDATE_POOL.max;
+  const warnings: string[] = [];
+  const briefingIds = new Set(dump.briefingIds ?? []);
+  const clusters = corpusClustersFromDump(dump);
+
+  if (!exportHasFullCorpus(dump) && clusters.length <= (briefingIds.size || 10)) {
+    warnings.push(
+      "CORPUS_THIN: export lacks full_preselection corpus — candidate pool may equal published edition items. Re-export with updated edition:export.",
+    );
+  }
+
+  const topCats = [...prefs.categories]
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, 3)
+    .map((c) => c.category);
+
+  type Row = {
+    cluster: (typeof clusters)[number];
+    card: LabCandidateCard;
+  };
+
+  const rows: Row[] = clusters.map((c) => {
+    const snippet =
+      c.representative?.snippet ||
+      c.summary ||
+      "";
+    return {
+      cluster: c,
+      card: LabCandidateCardSchema.parse({
+        id: c.id,
+        title: c.title,
+        topics: c.topics ?? [],
+        publishers: c.publishers ?? [],
+        sourceCount: c.sourceCount ?? 1,
+        globalImportance: c.globalImportance ?? 0.5,
+        discoveryScore: c.discoveryScore ?? 0.3,
+        snippet: sanitizeReaderProse(snippet, 280),
+        previouslyReported: Boolean(c.previouslyReported),
+        materialUpdate: Boolean(c.materialUpdate),
+        inProductionBriefing: briefingIds.has(c.id),
+        stratum: "importance",
+      }),
+    };
+  });
+
+  const byImportance = [...rows].sort(
+    (a, b) => b.card.globalImportance - a.card.globalImportance,
+  );
+  const selected = new Map<string, LabCandidateCard>();
+
+  const take = (
+    list: Row[],
+    n: number,
+    stratum: LabCandidateCard["stratum"],
+    pred?: (r: Row) => boolean,
+  ) => {
+    let added = 0;
+    for (const r of list) {
+      if (selected.size >= max) break;
+      if (pred && !pred(r)) continue;
+      if (selected.has(r.card.id)) continue;
+      selected.set(r.card.id, { ...r.card, stratum });
+      added += 1;
+      if (added >= n) break;
+    }
+  };
+
+  // Always anchor production briefing ids.
+  take(
+    rows.filter((r) => briefingIds.has(r.card.id)),
+    briefingIds.size || LAB_BRIEFING_STORIES.max,
+    "production_anchor",
+  );
+
+  const importanceSlots = Math.ceil(max * 0.5);
+  const consequentialSlots = Math.ceil(max * 0.15);
+  const diversitySlots = Math.ceil(max * 0.2);
+  const personalSlots = Math.ceil(max * 0.15);
+
+  take(byImportance, importanceSlots, "importance");
+  take(
+    byImportance,
+    consequentialSlots,
+    "consequential",
+    (r) =>
+      r.card.materialUpdate ||
+      r.card.globalImportance >= 0.72 ||
+      r.card.sourceCount >= 3,
+  );
+
+  // Diversity: underrepresented topics / publishers.
+  const topicCounts = new Map<string, number>();
+  const pubCounts = new Map<string, number>();
+  for (const c of selected.values()) {
+    for (const t of c.topics) topicCounts.set(t, (topicCounts.get(t) ?? 0) + 1);
+    for (const p of c.publishers) pubCounts.set(p, (pubCounts.get(p) ?? 0) + 1);
+  }
+  const diversityRanked = [...rows].sort((a, b) => {
+    const aScore =
+      a.card.topics.reduce((s, t) => s + (topicCounts.get(t) ?? 0), 0) +
+      a.card.publishers.reduce((s, p) => s + (pubCounts.get(p) ?? 0), 0);
+    const bScore =
+      b.card.topics.reduce((s, t) => s + (topicCounts.get(t) ?? 0), 0) +
+      b.card.publishers.reduce((s, p) => s + (pubCounts.get(p) ?? 0), 0);
+    return aScore - bScore || b.card.globalImportance - a.card.globalImportance;
+  });
+  take(diversityRanked, diversitySlots, "diversity");
+
+  take(
+    byImportance,
+    personalSlots,
+    "personal",
+    (r) =>
+      r.card.topics.some((t) => topCats.includes(t as (typeof topCats)[number])) ||
+      r.card.discoveryScore >= 0.4,
+  );
+
+  // Fill remaining slots by importance until max (or corpus exhausted).
+  take(byImportance, max - selected.size, "importance");
+
+  if (selected.size < min && clusters.length >= min) {
+    warnings.push(
+      `CANDIDATE_UNDERFILL: sampled ${selected.size} < target min ${min} despite larger corpus — check sampler.`,
+    );
+  } else if (clusters.length < min) {
+    warnings.push(
+      `CORPUS_BELOW_TARGET: only ${clusters.length} clusters available (target ${min}–${max}). Lab runs on full available corpus without inventing cards.`,
+    );
+  }
+
+  const cards = [...selected.values()].sort(
+    (a, b) => b.globalImportance - a.globalImportance,
+  );
+  return { cards, warnings };
+}
+
+export function packetsByClusterId(
+  dump: BriefingLabDump,
+): Map<string, EvidencePacket> {
+  const map = new Map<string, EvidencePacket>();
+  for (const row of dump.evidencePackets ?? []) {
+    if (!row.clusterId) continue;
+    const parsed = EvidencePacketSchema.safeParse(row.packetJson ?? row);
+    if (parsed.success) map.set(row.clusterId, parsed.data);
+  }
+  return map;
+}
+
+function evidenceTextCorpus(evidence: {
+  snippet?: string;
+  packet?: EvidencePacket | null;
+  title?: string;
+}): string {
+  return [
+    evidence.title ?? "",
+    evidence.snippet ?? "",
+    ...(evidence.packet?.supportingEvidence ?? []),
+    ...(evidence.packet?.historicalContext ?? []),
+    ...(evidence.packet?.conflictingEvidence ?? []),
+    ...(evidence.packet?.excerpts ?? []).map((e) => e.text),
+    ...(evidence.packet?.documents ?? []).map((d) => `${d.title} ${d.publisher}`),
+    ...(evidence.packet?.statistics ?? []).map((s) => `${s.claim} ${s.value}`),
+  ]
+    .map((s) => s.toLowerCase())
+    .join("\n");
+}
+
+function evidenceAllowlist(evidence: {
+  snippet?: string;
+  packet?: EvidencePacket | null;
+  title?: string;
+  publishers?: string[];
+}): Set<string> {
+  const ids = new Set<string>();
+  for (const p of evidence.publishers ?? []) {
+    if (p.trim()) ids.add(p.trim().toLowerCase());
+  }
+  const packet = evidence.packet;
+  if (!packet) return ids;
+  for (const d of packet.documents) {
+    if (d.id) ids.add(d.id.toLowerCase());
+    if (d.publisher) ids.add(d.publisher.toLowerCase());
+    if (d.url) ids.add(d.url.toLowerCase());
+  }
+  return ids;
+}
+
+function hasUsableEvidence(evidence: {
+  snippet?: string;
+  packet?: EvidencePacket | null;
+}): boolean {
+  return Boolean(
+    (evidence.snippet && evidence.snippet.length > 20) ||
+      (evidence.packet &&
+        (evidence.packet.documents.length > 0 ||
+          evidence.packet.supportingEvidence.length > 0 ||
+          evidence.packet.excerpts.length > 0 ||
+          evidence.packet.statistics.length > 0)),
+  );
+}
+
+/**
+ * Structural plausibility check only — keyword/structure overlap with available
+ * evidence text. This is NOT factual verification and must not be presented as such.
+ */
+export function structuralPlausibilityCheck(
+  story: Pick<LabStory, "facts" | "headline">,
+  evidence: {
+    snippet?: string;
+    packet?: EvidencePacket | null;
+    title?: string;
+  },
+): { pass: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+  const facts = sanitizeReaderProse(story.facts, 2000);
+  if (!facts || facts.length < 24) {
+    reasons.push("FACTS_TOO_THIN");
+  }
+  if (!hasUsableEvidence(evidence)) {
+    reasons.push("NO_EVIDENCE_FOR_PLAUSIBILITY");
+    return { pass: false, reasons };
+  }
+  const corpus = evidenceTextCorpus(evidence);
+  const tokens = facts
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 5)
+    .slice(0, 24);
+  const hits = tokens.filter((t) => corpus.includes(t)).length;
+  if (tokens.length >= 6 && hits / tokens.length < 0.2) {
+    reasons.push("LOW_EVIDENCE_OVERLAP");
+  }
+  return { pass: reasons.length === 0, reasons };
+}
+
+/** Extract numeric/statistic tokens for grounding checks. */
+export function extractStatisticTokens(text: string): string[] {
+  const found = text.match(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?%?|\b\d+(?:\.\d+)?%/g) ?? [];
+  const plain = text.match(/\b\d{2,}(?:\.\d+)?\b/g) ?? [];
+  return [...new Set([...found, ...plain].map((s) => s.toLowerCase()))];
+}
+
+export interface LabEvidenceEvaluation {
+  evidenceStatus: LabEvidenceStatus;
+  /** Publication gate — pass only when verified. */
+  accuracyGate: "pass" | "fail";
+  reasons: string[];
+  plausibility: "pass" | "fail";
+  plausibilityReasons: string[];
+}
+
+/**
+ * Evidence grounding evaluation for Lab stories.
+ * Distinguishes verified / unsupported / insufficient_evidence.
+ * Publication requires verified — this is structural grounding, not human fact-check.
+ */
+export function evaluateLabStoryEvidence(
+  story: Pick<
+    LabStory,
+    "facts" | "headline" | "sourcesUsed" | "factualClaims"
+  >,
+  evidence: {
+    snippet?: string;
+    packet?: EvidencePacket | null;
+    title?: string;
+    publishers?: string[];
+  },
+): LabEvidenceEvaluation {
+  const reasons: string[] = [];
+  const facts = sanitizeReaderProse(story.facts, 2000);
+  const plausibility = structuralPlausibilityCheck(story, evidence);
+
+  if (!hasUsableEvidence(evidence)) {
+    return {
+      evidenceStatus: "insufficient_evidence",
+      accuracyGate: "fail",
+      reasons: ["INSUFFICIENT_EVIDENCE"],
+      plausibility: plausibility.pass ? "pass" : "fail",
+      plausibilityReasons: plausibility.reasons,
+    };
+  }
+
+  if (!facts || facts.length < 24) {
+    reasons.push("FACTS_TOO_THIN");
+  }
+
+  const allow = evidenceAllowlist(evidence);
+  const corpus = evidenceTextCorpus(evidence);
+
+  // Validate story-level source identifiers.
+  const sources = story.sourcesUsed.map((s) => s.trim()).filter(Boolean);
+  if (sources.length === 0) {
+    reasons.push("MISSING_SOURCE_IDENTIFIERS");
+  }
+  for (const src of sources) {
+    if (!allow.has(src.toLowerCase())) {
+      reasons.push(`INVALID_SOURCE_ID:${src}`);
+    }
+  }
+
+  // Evidence-linked factual claims — when present, each claim needs ≥1 valid source.
+  const claims = story.factualClaims ?? [];
+  if (claims.length === 0) {
+    reasons.push("MISSING_EVIDENCE_LINKED_CLAIMS");
+  }
+  for (const claim of claims) {
+    if (!claim.sourceIds.length) {
+      reasons.push(`CLAIM_UNLINKED:${claim.text.slice(0, 48)}`);
+      continue;
+    }
+    for (const sid of claim.sourceIds) {
+      if (!allow.has(sid.toLowerCase())) {
+        reasons.push(`CLAIM_INVALID_SOURCE:${sid}`);
+      }
+    }
+  }
+
+  // Invented statistics: numeric claims absent from evidence (even with vocab overlap).
+  for (const stat of extractStatisticTokens(facts)) {
+    if (!corpus.includes(stat.toLowerCase())) {
+      reasons.push(`UNSUPPORTED_STATISTIC:${stat}`);
+    }
+  }
+
+  const expertClaims =
+    facts.match(
+      /\b([A-Z][a-z]+(?:\s[A-Z][a-z]+){1,2}),?\s+(?:a |an |the )?(?:professor|analyst|economist|official|spokesperson)\b/g,
+    ) ?? [];
+  for (const claim of expertClaims) {
+    const name = claim.split(",")[0]?.trim() ?? "";
+    if (name && !corpus.includes(name.toLowerCase())) {
+      reasons.push(`UNGROUNDED_EXPERT:${name}`);
+    }
+  }
+
+  if (/as everyone knows|clearly the|without a doubt/i.test(facts)) {
+    reasons.push("OVERCONFIDENT_UNSUPPORTED");
+  }
+
+  if (!plausibility.pass) {
+    // Plausibility failure alone does not invent a verified state; it contributes
+    // to unsupported when evidence exists.
+    reasons.push(...plausibility.reasons.map((r) => `PLAUSIBILITY:${r}`));
+  }
+
+  const unsupported = reasons.length > 0;
+  return {
+    evidenceStatus: unsupported ? "unsupported" : "verified",
+    accuracyGate: unsupported ? "fail" : "pass",
+    reasons,
+    plausibility: plausibility.pass ? "pass" : "fail",
+    plausibilityReasons: plausibility.reasons,
+  };
+}
+
+/**
+ * @deprecated Use evaluateLabStoryEvidence. Kept as a thin wrapper name for
+ * older call sites that expected a pass/fail gate.
+ */
+export function structuralAccuracyGate(
+  story: Pick<LabStory, "facts" | "headline" | "sourcesUsed" | "factualClaims">,
+  evidence: {
+    snippet?: string;
+    packet?: EvidencePacket | null;
+    title?: string;
+    publishers?: string[];
+  },
+): { pass: boolean; reasons: string[] } {
+  const ev = evaluateLabStoryEvidence(story, evidence);
+  return { pass: ev.accuracyGate === "pass", reasons: ev.reasons };
+}
+
+/** Apply evidence evaluation; only `verified` stories are publication-eligible. */
+export function applyAccuracyGates(
+  stories: LabStory[],
+  cards: Map<string, LabCandidateCard>,
+  packets: Map<string, EvidencePacket>,
+): LabStory[] {
+  return stories.map((s) => {
+    const card = cards.get(s.id);
+    const ev = evaluateLabStoryEvidence(s, {
+      title: card?.title,
+      snippet: card?.snippet,
+      packet: packets.get(s.id),
+      publishers: card?.publishers,
+    });
+    return {
+      ...s,
+      evidenceStatus: ev.evidenceStatus,
+      accuracyGate: ev.accuracyGate,
+      accuracyGateReasons: ev.reasons,
+      plausibility: ev.plausibility,
+      plausibilityReasons: ev.plausibilityReasons,
+    };
+  });
+}
+
+/** Derive corpus provenance for Lab experiment metadata. */
+export function describeCorpusProvenance(
+  dump: BriefingLabDump,
+): LabCorpusProvenance {
+  const synthetic = Boolean(dump._meta?.synthetic || dump.edition?.isFixture);
+  const hasFull = exportHasFullCorpus(dump);
+  const corpusKind = synthetic
+    ? ("synthetic" as const)
+    : hasFull
+      ? ("live_db_at_export" as const)
+      : ("edition_scoped_legacy" as const);
+  const mayIncludePostEditionMaterial =
+    dump._meta?.mayIncludePostEditionMaterial ??
+    (corpusKind === "live_db_at_export" || corpusKind === "synthetic");
+  const faithfulSameDayReplay =
+    dump._meta?.faithfulSameDayReplay ?? false;
+  return LabCorpusProvenanceSchema.parse({
+    editionSnapshot: {
+      editionId: dump.edition?.id,
+      editionDate: dump.edition?.editionDate,
+      version: dump.edition?.version,
+      publishedClusterCount:
+        dump._meta?.publishedClusterCount ?? dump.briefingIds?.length ?? 0,
+    },
+    corpusKind,
+    corpusScope: dump._meta?.corpusScope ?? (hasFull ? "full_preselection" : "edition_only"),
+    corpusClusterCount:
+      dump._meta?.corpusClusterCount ??
+      dump.corpus?.clusterCount ??
+      dump.stories?.length ??
+      0,
+    exportCutoffAt: dump._meta?.exportedAt,
+    mayIncludePostEditionMaterial,
+    faithfulSameDayReplay,
+    note:
+      dump._meta?.note ??
+      (corpusKind === "live_db_at_export"
+        ? "Corpus is the live DB at export time — may include material after the edition snapshot. Not a faithful same-day replay."
+        : corpusKind === "synthetic"
+          ? "Synthetic labeled corpus for unpaid Lab tests."
+          : "Legacy edition-scoped export without full pre-selection corpus."),
+  });
+}
+
+/**
+ * Heuristic edition-wide review (used in unpaid dry runs and as structural assist).
+ * May remove weak / redundant / accuracy-failed stories.
+ */
+export function heuristicEditionReview(
+  stories: LabStory[],
+  prefs: Preferences,
+): LabEditionReview {
+  const removed: LabEditionReview["removed"] = [];
+  const redundancyNotes: string[] = [];
+  const balanceNotes: string[] = [];
+  const coherenceNotes: string[] = [];
+  const significanceNotes: string[] = [];
+
+  const byTheme = new Map<string, LabStory[]>();
+  for (const s of stories) {
+    const key = (s.theme || s.groupId || "ungrouped").toLowerCase();
+    const list = byTheme.get(key) ?? [];
+    list.push(s);
+    byTheme.set(key, list);
+  }
+
+  const drop = new Set<string>();
+  for (const s of stories) {
+    if (s.evidenceStatus !== "verified" || s.accuracyGate === "fail") {
+      drop.add(s.id);
+      removed.push({
+        id: s.id,
+        reason: `evidence_status:${s.evidenceStatus}:${s.accuracyGateReasons.join(",") || "fail"}`,
+      });
+      continue;
+    }
+    if (s.facts.length < 40 || /TODO|lorem ipsum/i.test(s.facts)) {
+      drop.add(s.id);
+      removed.push({ id: s.id, reason: "too_thin_for_briefing" });
+      significanceNotes.push(`${s.id}: thin facts`);
+    }
+  }
+
+  // Redundancy: same theme with near-duplicate headlines — keep highest rank.
+  for (const [, group] of byTheme) {
+    if (group.length < 2) continue;
+    const sorted = [...group].sort((a, b) => a.rank - b.rank);
+    for (let i = 1; i < sorted.length; i++) {
+      const a = sorted[0]!;
+      const b = sorted[i]!;
+      const overlap = jaccardTokens(a.headline, b.headline);
+      if (overlap >= 0.5 && !drop.has(b.id)) {
+        drop.add(b.id);
+        removed.push({
+          id: b.id,
+          reason: `redundant_with:${a.id}`,
+        });
+        redundancyNotes.push(
+          `Dropped ${b.id} as redundant with ${a.id} (headline overlap ${overlap.toFixed(2)}).`,
+        );
+      }
+    }
+  }
+
+  let kept = stories.filter((s) => !drop.has(s.id));
+
+  // Prefer not to go below min unless corpus forces it; if above max, drop lowest significance.
+  if (kept.length > LAB_BRIEFING_STORIES.max) {
+    const trimmed = [...kept]
+      .sort((a, b) => a.rank - b.rank)
+      .slice(0, LAB_BRIEFING_STORIES.max);
+    const keepSet = new Set(trimmed.map((s) => s.id));
+    for (const s of kept) {
+      if (!keepSet.has(s.id)) {
+        drop.add(s.id);
+        removed.push({ id: s.id, reason: "over_max_briefing_length" });
+      }
+    }
+    kept = trimmed;
+  }
+
+  const topics = new Set(kept.flatMap((s) => [s.theme ?? ""].filter(Boolean)));
+  if (kept.length >= 4 && topics.size < 2) {
+    balanceNotes.push(
+      "Slate concentrates on few themes — personalization/diversity may be weak.",
+    );
+  }
+  const topCat = prefs.categories.sort((a, b) => b.weight - a.weight)[0]
+    ?.category;
+  if (topCat) {
+    coherenceNotes.push(`Reader top interest: ${topCat}.`);
+  }
+
+  return LabEditionReviewSchema.parse({
+    keptIds: kept.map((s) => s.id),
+    removed,
+    redundancyNotes,
+    balanceNotes,
+    coherenceNotes,
+    significanceNotes,
+    overallNote:
+      removed.length === 0
+        ? "All accuracy-passing stories retained."
+        : `Removed ${removed.length} stor(ies) via edition review / accuracy gate.`,
+  });
+}
+
+function jaccardTokens(a: string, b: string): number {
+  const ta = new Set(
+    a
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length > 2),
+  );
+  const tb = new Set(
+    b
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length > 2),
+  );
+  if (ta.size === 0 || tb.size === 0) return 0;
+  let inter = 0;
+  for (const t of ta) if (tb.has(t)) inter += 1;
+  return inter / (ta.size + tb.size - inter);
+}
+
+/**
+ * Heuristic Lab slate — unpaid stand-in that still exercises editorial authority
+ * over selection/grouping/research objectives (not a copy of production selectBriefing).
+ */
+export function heuristicLabSlate(
+  cards: LabCandidateCard[],
+  prefs: Preferences,
+): LabSlate {
+  const n = Math.min(
+    Math.max(prefs.briefingLength, LAB_BRIEFING_STORIES.min),
+    LAB_BRIEFING_STORIES.max,
+    cards.length,
+  );
+  const ranked = [...cards].sort((a, b) => {
+    // Editorial blend: importance primary; material updates boost; production anchor is NOT auto-keep.
+    const aScore =
+      a.globalImportance * 0.7 +
+      (a.materialUpdate ? 0.15 : 0) +
+      Math.min(a.sourceCount, 5) * 0.03 +
+      a.discoveryScore * 0.05;
+    const bScore =
+      b.globalImportance * 0.7 +
+      (b.materialUpdate ? 0.15 : 0) +
+      Math.min(b.sourceCount, 5) * 0.03 +
+      b.discoveryScore * 0.05;
+    return bScore - aScore;
+  });
+
+  const selected: LabSlateItem[] = [];
+  const usedPubs = new Map<string, number>();
+  const usedTopics = new Set<string>();
+
+  for (const card of ranked) {
+    if (selected.length >= n) break;
+    const pubOk = card.publishers.every(
+      (p) => (usedPubs.get(p) ?? 0) < Math.max(2, Math.ceil(n / 2)),
+    );
+    if (!pubOk && selected.length >= Math.ceil(n / 2)) continue;
+    const topic = card.topics[0] ?? "general";
+    const groupId = `theme_${topic}`;
+    selected.push({
+      id: card.id,
+      rank: selected.length + 1,
+      groupId,
+      theme: topic,
+      whySelected: card.materialUpdate
+        ? "Material development with multi-source weight."
+        : `High editorial significance (${card.globalImportance.toFixed(2)}) with ${card.sourceCount} source(s).`,
+      personalVsGlobal: card.topics.some((t) =>
+        prefs.categories.some((c) => c.category === t && c.weight >= 0.6),
+      )
+        ? "both"
+        : "global",
+      researchObjectives: [
+        "development",
+        "historical_context",
+        "competing_perspectives",
+        ...(card.globalImportance >= 0.8
+          ? (["primary_source", "evidence_gaps"] as LabResearchObjective[])
+          : (["evidence_gaps"] as LabResearchObjective[])),
+      ],
+    });
+    for (const p of card.publishers) {
+      usedPubs.set(p, (usedPubs.get(p) ?? 0) + 1);
+    }
+    usedTopics.add(topic);
+  }
+
+  const selectedIds = new Set(selected.map((s) => s.id));
+  const deferred = ranked
+    .filter((c) => !selectedIds.has(c.id))
+    .slice(0, 12)
+    .map((c) => ({
+      id: c.id,
+      reason: "Outranked on significance/diversity for this edition.",
+    }));
+
+  const groupMap = new Map<string, { id: string; label: string; memberIds: string[] }>();
+  for (const s of selected) {
+    const id = s.groupId ?? "general";
+    const g = groupMap.get(id) ?? {
+      id,
+      label: s.theme ?? id,
+      memberIds: [],
+    };
+    g.memberIds.push(s.id);
+    groupMap.set(id, g);
+  }
+
+  return LabSlateSchema.parse({
+    selected,
+    deferred,
+    groups: [...groupMap.values()],
+    omissionsNote:
+      "Heuristic Lab editor prioritized significance, material updates, and publisher diversity — not production briefing membership.",
+  });
+}
+
+/**
+ * Lab heuristic synthesis — coherent layered prose from card + packet.
+ * Intentionally does NOT call synthesizeBriefingFromPacket / liftBriefingFromPacket.
+ */
+export function heuristicLabSynthesize(input: {
+  card: LabCandidateCard;
+  slateItem: LabSlateItem;
+  packet?: EvidencePacket | null;
+}): LabStory {
+  const { card, slateItem, packet } = input;
+  const support = packet?.supportingEvidence?.[0]
+    ? sanitizeReaderProse(stripPublisherPrefix(packet.supportingEvidence[0]), 360)
+    : "";
+  const conflict = packet?.conflictingEvidence?.[0]
+    ? sanitizeReaderProse(stripPublisherPrefix(packet.conflictingEvidence[0]), 280)
+    : "";
+  const history = packet?.historicalContext?.[0]
+    ? sanitizeReaderProse(stripPublisherPrefix(packet.historicalContext[0]), 280)
+    : "";
+  const unresolved = packet?.unresolvedQuestions?.[0]
+    ? sanitizeReaderProse(packet.unresolvedQuestions[0], 200)
+    : "";
+
+  const factsParts = [
+    sanitizeReaderProse(card.snippet || card.title, 360),
+    support,
+  ].filter(Boolean);
+  const facts = factsParts.join(" ") || sanitizeReaderProse(card.title, 200);
+
+  const interpretation = [
+    history
+      ? `Context: ${history}`
+      : `This matters because it affects ${card.topics[0] ?? "the broader beat"} at material scale (importance ${card.globalImportance.toFixed(2)}).`,
+    slateItem.whySelected,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const uncertainty = [
+    conflict ? `Competing view: ${conflict}` : "",
+    unresolved ? `Open: ${unresolved}` : "",
+    !packet || packet.sufficiency === "insufficient"
+      ? "Evidence packet is thin or missing — treat details as provisional."
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const implications = conflict
+    ? `Watch how the disagreement resolves; inference: near-term coverage will hinge on corroboration beyond ${card.publishers[0] ?? "the lead outlet"}.`
+    : `Watch next reporting for confirmation, scope, and second-order effects in ${card.topics[0] ?? "this domain"}.`;
+
+  const headline = sanitizeReaderProse(card.title, 120);
+
+  const sourcesUsed = [
+    ...card.publishers,
+    ...(packet?.documents ?? []).map((d) => d.id || d.publisher || d.url).filter(Boolean),
+  ].slice(0, 8) as string[];
+
+  const primarySource =
+    packet?.documents[0]?.id ||
+    packet?.documents[0]?.publisher ||
+    card.publishers[0] ||
+    sourcesUsed[0] ||
+    "";
+  const factualClaims = facts
+    ? [
+        {
+          text: facts.slice(0, 280),
+          sourceIds: primarySource ? [primarySource] : [],
+        },
+      ]
+    : [];
+
+  return LabStorySchema.parse({
+    id: card.id,
+    rank: slateItem.rank,
+    headline,
+    facts,
+    interpretation: sanitizeReaderProse(interpretation, 480),
+    uncertainty: sanitizeReaderProse(uncertainty || "Uncertainty not fully resolved from available evidence.", 360),
+    implications: sanitizeReaderProse(implications, 360),
+    theme: slateItem.theme,
+    groupId: slateItem.groupId,
+    whyIncluded: slateItem.whySelected,
+    sourcesUsed,
+    factualClaims,
+    packetId: packet?.packetId,
+  });
+}
+
+export function compareLabToProduction(
+  productionBriefingIds: string[],
+  labBriefingIds: string[],
+): LabCompareReport {
+  const prod = new Set(productionBriefingIds);
+  const lab = new Set(labBriefingIds);
+  const sharedIds = [...lab].filter((id) => prod.has(id));
+  const labOnlyIds = [...lab].filter((id) => !prod.has(id));
+  const productionOnlyIds = [...prod].filter((id) => !lab.has(id));
+  return LabCompareReportSchema.parse({
+    productionBriefingIds,
+    labBriefingIds,
+    sharedIds,
+    labOnlyIds,
+    productionOnlyIds,
+    sharedCount: sharedIds.length,
+    labCount: labBriefingIds.length,
+    productionCount: productionBriefingIds.length,
+  });
+}
+
+export function structuralRubricForStory(
+  story: LabStory,
+  opts: { inProduction?: boolean } = {},
+): LabRubricScores {
+  const accuracy =
+    story.evidenceStatus === "verified"
+      ? 4
+      : story.evidenceStatus === "insufficient_evidence"
+        ? 2
+        : 1;
+  const depth =
+    (story.interpretation.length > 80 ? 1 : 0) +
+    (story.uncertainty.length > 40 ? 1 : 0) +
+    (story.implications.length > 40 ? 1 : 0) +
+    (story.facts.length > 120 ? 1 : 0);
+  const infoGain =
+    story.packetId || story.uncertainty.length > 20 || story.interpretation.length > 100
+      ? 4
+      : 2;
+  return LabRubricScoresSchema.parse({
+    significance: Math.min(5, Math.max(2, 6 - story.rank)),
+    accuracy,
+    depth: Math.min(5, Math.max(1, depth + 1)),
+    informationGain: infoGain,
+    readability: /[<>|]{2}|&\w+;/.test(story.facts) ? 2 : 4,
+    personalization: opts.inProduction ? 3 : 3,
+    notes: story.accuracyGateReasons.join("; "),
+    judge: "structural",
+  });
+}
+
+/** Human-readable Markdown briefing for founder reading-experience review. */
+export function renderLabBriefingMarkdown(input: {
+  editionDate?: string;
+  experiment: LabExperiment;
+  stories: LabStory[];
+  editionReview: LabEditionReview;
+  compare: LabCompareReport;
+  omissionsNote?: string;
+}): string {
+  const date = input.editionDate ?? "unknown date";
+  const lines: string[] = [
+    `# Briefing Lab — ${date}`,
+    "",
+    `Experiment: **${input.experiment}** · Stories: **${input.stories.length}** · Shared with production: **${input.compare.sharedCount}/${input.compare.productionCount}**`,
+    "",
+  ];
+
+  if (input.editionReview.overallNote) {
+    lines.push(`_Editorial review: ${input.editionReview.overallNote}_`, "");
+  }
+
+  let i = 1;
+  for (const s of input.stories) {
+    lines.push(`## ${i}. ${s.headline}`);
+    if (s.theme) lines.push(`*Theme: ${s.theme}*`);
+    lines.push("");
+    lines.push("**Facts**");
+    lines.push(s.facts);
+    lines.push("");
+    lines.push("**Interpretation**");
+    lines.push(s.interpretation);
+    lines.push("");
+    if (s.uncertainty) {
+      lines.push("**Uncertainty**");
+      lines.push(s.uncertainty);
+      lines.push("");
+    }
+    lines.push("**Implications**");
+    lines.push(s.implications);
+    lines.push("");
+    if (s.sourcesUsed.length) {
+      lines.push(`Sources: ${s.sourcesUsed.join("; ")}`);
+      lines.push("");
+    }
+    i += 1;
+  }
+
+  if (input.compare.labOnlyIds.length || input.compare.productionOnlyIds.length) {
+    lines.push("---", "", "## Comparison vs production Briefing", "");
+    if (input.compare.labOnlyIds.length) {
+      lines.push(`- Lab-only: ${input.compare.labOnlyIds.join(", ")}`);
+    }
+    if (input.compare.productionOnlyIds.length) {
+      lines.push(
+        `- Production-only: ${input.compare.productionOnlyIds.join(", ")}`,
+      );
+    }
+    lines.push("");
+  }
+
+  if (input.editionReview.removed.length) {
+    lines.push("## Removed in edition review", "");
+    for (const r of input.editionReview.removed) {
+      lines.push(`- ${r.id}: ${r.reason}`);
+    }
+    lines.push("");
+  }
+
+  if (input.omissionsNote) {
+    lines.push(`_Slate note: ${input.omissionsNote}_`, "");
+  }
+
+  return lines.join("\n");
+}
+
+export function parseLabPrefs(dump: BriefingLabDump): Preferences {
+  return PreferencesSchema.parse(dump.prefs ?? {});
+}
+
+/** Build a synthetic large corpus dump for offline Lab tests (labeled). */
+export function buildSyntheticLabCorpusDump(opts: {
+  clusterCount?: number;
+  briefingCount?: number;
+}): BriefingLabDump {
+  const n = opts.clusterCount ?? 120;
+  const briefingCount = opts.briefingCount ?? 8;
+  const topics = [
+    "world",
+    "politics",
+    "business",
+    "technology",
+    "science",
+    "climate",
+    "health",
+    "security",
+  ];
+  const pubs = [
+    "Reuters",
+    "AP",
+    "BBC",
+    "FT",
+    "WSJ",
+    "Guardian",
+    "Al Jazeera",
+    "NPR",
+  ];
+  const clusters = Array.from({ length: n }, (_, i) => {
+    const topic = topics[i % topics.length]!;
+    const publisher = pubs[i % pubs.length]!;
+    const id = `syn_cluster_${String(i + 1).padStart(3, "0")}`;
+    const importance = 0.95 - (i / n) * 0.7;
+    return {
+      id,
+      title: `${topic} development ${i + 1}: institutions weigh response`,
+      topics: [topic],
+      globalImportance: Number(importance.toFixed(3)),
+      discoveryScore: 0.2 + (i % 5) * 0.1,
+      summary: `Authorities and markets tracked a ${topic} development numbered ${i + 1}, with ${publisher} reporting early details and open questions on scope.`,
+      sourceCount: 1 + (i % 4),
+      publishers: [publisher, pubs[(i + 3) % pubs.length]!].slice(
+        0,
+        1 + (i % 2),
+      ),
+      previouslyReported: i % 11 === 0,
+      materialUpdate: i % 7 === 0,
+      inPublishedEdition: i < briefingCount,
+      representative: {
+        title: `${topic} development ${i + 1}`,
+        snippet: `Early reporting describes a ${topic} shift involving policy and market actors; corroboration remains incomplete.`,
+        url: `https://example.test/${id}`,
+        publisher,
+      },
+    };
+  });
+
+  const briefingIds = clusters.slice(0, briefingCount).map((c) => c.id);
+  return {
+    _meta: {
+      synthetic: true,
+      corpusScope: "full_preselection",
+      corpusKind: "synthetic",
+      mayIncludePostEditionMaterial: false,
+      faithfulSameDayReplay: false,
+      exportedAt: "2026-12-04T12:00:00.000Z",
+      editionCutoffAt: "2026-12-04",
+      corpusClusterCount: n,
+      publishedClusterCount: briefingCount,
+      note: "Synthetic labeled corpus for unpaid Lab tests — not a live edition replay.",
+    },
+    edition: {
+      id: "syn_edition",
+      editionDate: "2026-12-04",
+      version: 1,
+      isFixture: true,
+    },
+    prefs: {
+      briefingLength: 8,
+      depth: "standard",
+      categories: [
+        { category: "technology", weight: 0.8 },
+        { category: "business", weight: 0.7 },
+        { category: "world", weight: 0.6 },
+      ],
+    },
+    briefingIds,
+    stories: clusters.filter((c) => briefingIds.includes(c.id)),
+    corpus: {
+      clusterCount: n,
+      articleCount: n,
+      clusters,
+    },
+    evidencePackets: clusters.slice(0, 20).map((c) => ({
+      packetId: `pkt_${c.id}`,
+      clusterId: c.id,
+      eventId: `evt_${c.id}`,
+      sufficiency: "partial",
+      coverageLabel: "partial_research",
+      packetJson: EvidencePacketSchema.parse({
+        packetId: `pkt_${c.id}`,
+        eventId: `evt_${c.id}`,
+        createdAt: "2026-12-04T12:00:00.000Z",
+        sufficiency: "partial",
+        coverageLabel: "partial_research",
+        supportingEvidence: [
+          `${c.title} — officials confirmed the core timeline while declining to quantify second-order effects.`,
+        ],
+        conflictingEvidence: [
+          `Critics argue the ${c.topics[0]} framing overstates near-term impact.`,
+        ],
+        historicalContext: [
+          `Similar ${c.topics[0]} episodes in prior cycles produced uneven follow-through.`,
+        ],
+        unresolvedQuestions: [
+          "What measurable indicator will confirm the reported shift?",
+        ],
+        documents: [
+          {
+            id: `doc_${c.id}`,
+            url: c.representative?.url ?? `https://example.test/${c.id}`,
+            title: c.title,
+            publisher: c.publishers[0] ?? "Reuters",
+            retrievedAt: "2026-12-04T12:00:00.000Z",
+            sourceClass: "secondary",
+            independenceGroup: c.publishers[0] ?? "reuters",
+          },
+        ],
+        excerpts: [
+          {
+            id: `ex_${c.id}`,
+            text: c.summary,
+            sourceDocumentId: `doc_${c.id}`,
+            retrievedAt: "2026-12-04T12:00:00.000Z",
+          },
+        ],
+      }),
+    })),
+  };
+}
+
+/** Re-export StoryAnalysis type touchpoint for Lab adapters. */
+export type { StoryAnalysis };

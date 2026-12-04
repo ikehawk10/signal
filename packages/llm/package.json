@@ -13,7 +13,8 @@
     "doctor": "tsx src/cli-doctor.ts",
     "smoke": "tsx src/cli-smoke.ts",
     "benchmark": "tsx src/cli-benchmark.ts",
-    "compare": "tsx src/cli-compare.ts"
+    "compare": "tsx src/cli-compare.ts",
+    "briefing:lab": "tsx src/cli-briefing-lab.ts"
   },
   "dependencies": {
     "@signal/domain": "workspace:*",
