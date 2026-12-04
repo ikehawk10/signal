@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * Read-only export of a persisted edition + evidence packets for offline
- * Horizon / synthesis evaluation — never triggers paid APIs.
+ * Read-only export of a persisted edition + the full pre-selection corpus
+ * (all story clusters / articles) for offline Horizon replay and Briefing Lab.
+ * Never triggers paid APIs.
  *
  * Usage:
  *   pnpm --filter @signal/db edition:export -- --out ./edition-v7.json
  *   pnpm --filter @signal/db edition:export -- --version 7 --out ./edition-v7.json
  *
- * Limitation: when no founder edition-v7 dump is mounted in this environment,
+ * Limitation: when no founder edition dump is mounted in this environment,
  * callers should mark fixtures synthetic via isFixture / _meta.synthetic.
  */
 import { writeFileSync } from "node:fs";
@@ -20,6 +21,12 @@ function argValue(flag: string): string | undefined {
   const idx = process.argv.indexOf(flag);
   if (idx < 0) return undefined;
   return process.argv[idx + 1];
+}
+
+function compactSnippet(text: string, max = 280): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  return `${t.slice(0, max - 1).trimEnd()}…`;
 }
 
 async function main() {
@@ -58,50 +65,65 @@ async function main() {
     .from(schema.editionItems)
     .where(eq(schema.editionItems.editionId, edition.id));
 
-  const clusterIds = [
+  const publishedClusterIds = [
     ...new Set(items.map((i) => i.clusterId).filter(Boolean) as string[]),
   ];
-  const clusters = clusterIds.length
-    ? await db
-        .select()
-        .from(schema.storyClusters)
-        .where(inArray(schema.storyClusters.id, clusterIds))
-    : [];
 
-  const analyses = clusterIds.length
-    ? await db
-        .select()
-        .from(schema.storyAnalyses)
-        .where(inArray(schema.storyAnalyses.clusterId, clusterIds))
-    : [];
-
-  const links = clusterIds.length
-    ? await db
-        .select()
-        .from(schema.clusterArticles)
-        .where(inArray(schema.clusterArticles.clusterId, clusterIds))
-    : [];
-  const articleIds = [...new Set(links.map((l) => l.articleId))];
-  const articles = articleIds.length
-    ? await db
-        .select()
-        .from(schema.rawArticles)
-        .where(inArray(schema.rawArticles.id, articleIds))
-    : [];
-  const articleById = new Map(articles.map((a) => [a.id, a]));
+  // Full pre-selection corpus — not limited to published edition items.
+  const allClusters = await db.select().from(schema.storyClusters);
+  const allLinks = await db.select().from(schema.clusterArticles);
+  const allArticles = await db.select().from(schema.rawArticles);
+  const articleById = new Map(allArticles.map((a) => [a.id, a]));
 
   const sourceCountByCluster = new Map<string, number>();
   const publishersByCluster = new Map<string, string[]>();
-  for (const l of links) {
+  const representativeByCluster = new Map<
+    string,
+    { title: string; snippet: string; url: string; publisher: string }
+  >();
+  const articlesByCluster = new Map<
+    string,
+    Array<{
+      id: string;
+      title: string;
+      snippet: string;
+      url: string;
+      publisher: string;
+      publishedAt: string | null;
+    }>
+  >();
+
+  for (const l of allLinks) {
     sourceCountByCluster.set(
       l.clusterId,
       (sourceCountByCluster.get(l.clusterId) ?? 0) + 1,
     );
     const article = articleById.get(l.articleId);
-    if (!article?.publisher) continue;
-    const pubs = publishersByCluster.get(l.clusterId) ?? [];
-    if (!pubs.includes(article.publisher)) pubs.push(article.publisher);
-    publishersByCluster.set(l.clusterId, pubs);
+    if (!article) continue;
+    if (article.publisher) {
+      const pubs = publishersByCluster.get(l.clusterId) ?? [];
+      if (!pubs.includes(article.publisher)) pubs.push(article.publisher);
+      publishersByCluster.set(l.clusterId, pubs);
+    }
+    const row = {
+      id: article.id,
+      title: article.title,
+      snippet: compactSnippet(article.snippet ?? ""),
+      url: article.url,
+      publisher: article.publisher,
+      publishedAt: article.publishedAt?.toISOString?.() ?? null,
+    };
+    const list = articlesByCluster.get(l.clusterId) ?? [];
+    list.push(row);
+    articlesByCluster.set(l.clusterId, list);
+    if (l.isRepresentative || !representativeByCluster.has(l.clusterId)) {
+      representativeByCluster.set(l.clusterId, {
+        title: article.title,
+        snippet: compactSnippet(article.snippet ?? ""),
+        url: article.url,
+        publisher: article.publisher,
+      });
+    }
   }
 
   const narrativeEvents = await db.select().from(schema.narrativeEvents);
@@ -113,14 +135,33 @@ async function main() {
     if (ev.kind === "material_update") materialUpdate.add(ev.clusterId);
   }
 
+  const publishedAnalyses = publishedClusterIds.length
+    ? await db
+        .select()
+        .from(schema.storyAnalyses)
+        .where(inArray(schema.storyAnalyses.clusterId, publishedClusterIds))
+    : [];
+  // Also pull analyses for any corpus cluster that has one (Lab may reuse).
+  const allAnalyses =
+    allClusters.length > 0
+      ? await db.select().from(schema.storyAnalyses)
+      : [];
   const analysisByCluster = Object.fromEntries(
-    analyses.map((a) => [a.clusterId, a.analysisJson]),
+    allAnalyses.map((a) => [a.clusterId, a.analysisJson]),
   );
 
-  const packets = await db
+  const editionPackets = await db
     .select()
     .from(schema.evidencePackets)
     .where(eq(schema.evidencePackets.editionId, edition.id));
+  // Include packets tied to corpus clusters even if editionId differs/null.
+  const allPackets = await db.select().from(schema.evidencePackets);
+  const packetByKey = new Map<string, (typeof allPackets)[number]>();
+  for (const p of [...editionPackets, ...allPackets]) {
+    const key = p.packetId || p.id;
+    if (!packetByKey.has(key)) packetByKey.set(key, p);
+  }
+  const packets = [...packetByKey.values()];
 
   const trends = await db
     .select()
@@ -131,7 +172,10 @@ async function main() {
     .filter((i) => i.experience === "briefing" && i.clusterId)
     .map((i) => i.clusterId as string);
 
-  const stories = clusters.map((c) => {
+  const publishedIdSet = new Set(publishedClusterIds);
+
+  function clusterRow(c: (typeof allClusters)[number]) {
+    const rep = representativeByCluster.get(c.id);
     const analysis = analysisByCluster[c.id] as
       | { whatHappened?: string }
       | undefined;
@@ -141,13 +185,25 @@ async function main() {
       topics: (c.primaryTopics as string[]) ?? [],
       globalImportance: c.globalImportance,
       discoveryScore: c.discoveryScore,
-      summary: analysis?.whatHappened ?? "",
+      summary:
+        analysis?.whatHappened ??
+        rep?.snippet ??
+        "",
       sourceCount: sourceCountByCluster.get(c.id) ?? 1,
       publishers: publishersByCluster.get(c.id) ?? [],
       previouslyReported: previouslyReported.has(c.id),
       materialUpdate: materialUpdate.has(c.id),
+      representative: rep ?? null,
+      inPublishedEdition: publishedIdSet.has(c.id),
     };
-  });
+  }
+
+  // Backward-compatible edition-scoped stories (Horizon replay).
+  const publishedClusters = allClusters.filter((c) => publishedIdSet.has(c.id));
+  const stories = publishedClusters.map(clusterRow);
+
+  // Full pre-selection corpus for Briefing Lab candidate cards.
+  const corpusClusters = allClusters.map(clusterRow);
 
   const dump = {
     _meta: {
@@ -155,11 +211,14 @@ async function main() {
       readOnly: true,
       noPaidCalls: true,
       synthetic: Boolean(edition.isFixture),
+      corpusScope: "full_preselection" as const,
+      corpusClusterCount: corpusClusters.length,
+      publishedClusterCount: publishedClusters.length,
       limitation: edition.isFixture
-        ? "Fixture/synthetic edition — not a live founder edition-v7 dump."
-        : "Read-only export of persisted edition state for unpaid Horizon replay.",
+        ? "Fixture/synthetic edition — not a live founder edition dump."
+        : "Read-only export of persisted edition + full cluster corpus for unpaid Horizon replay and Briefing Lab.",
       exportedAt: new Date().toISOString(),
-      note: "Offline evaluation artifact. Replay with edition:replay-horizon — does not spend search/inference budget. Includes prefs + Horizon selection fields (sourceCount, previouslyReported, materialUpdate).",
+      note: "Offline evaluation artifact. Horizon: edition:replay-horizon. Briefing Lab: briefing:lab. stories/clusters remain edition-scoped for Horizon compatibility; corpus.* is the full pre-selection universe.",
     },
     edition: {
       id: edition.id,
@@ -179,7 +238,7 @@ async function main() {
       clusterId: i.clusterId,
     })),
     stories,
-    clusters: clusters.map((c) => ({
+    clusters: publishedClusters.map((c) => ({
       id: c.id,
       canonicalTitle: c.canonicalTitle,
       primaryTopics: c.primaryTopics,
@@ -190,7 +249,22 @@ async function main() {
       previouslyReported: previouslyReported.has(c.id),
       materialUpdate: materialUpdate.has(c.id),
     })),
+    corpus: {
+      clusterCount: corpusClusters.length,
+      articleCount: allArticles.length,
+      clusters: corpusClusters,
+      articlesByCluster: Object.fromEntries(
+        [...articlesByCluster.entries()].map(([id, rows]) => [
+          id,
+          rows.slice(0, 4),
+        ]),
+      ),
+    },
     analyses: analysisByCluster,
+    // Prefer published analyses when present for edition-scoped consumers.
+    publishedAnalyses: Object.fromEntries(
+      publishedAnalyses.map((a) => [a.clusterId, a.analysisJson]),
+    ),
     evidencePackets: packets.map((p) => ({
       id: p.id,
       packetId: p.packetId,
@@ -214,7 +288,7 @@ async function main() {
 
   writeFileSync(outPath, JSON.stringify(dump, null, 2));
   console.log(
-    `Exported edition ${edition.editionDate} v${edition.version} → ${outPath} (read-only; no paid calls).`,
+    `Exported edition ${edition.editionDate} v${edition.version} → ${outPath} (corpus ${corpusClusters.length} clusters / published ${publishedClusters.length}; read-only; no paid calls).`,
   );
   await closeDb();
 }
