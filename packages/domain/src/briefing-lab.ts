@@ -200,11 +200,25 @@ export const LabCostReportSchema = z.object({
   }),
   search: z.object({
     authorized: z.boolean(),
+    /** Renewable per-Lab-run / per-edition cap (SIGNAL_EDITION_RESEARCH_LIMIT_USD). */
     editionCapUsd: z.number().nonnegative().default(0),
+    /** Cumulative founder-authorized ceiling (SIGNAL_SEARCH_LIMIT_USD). */
     cumulativeLimitUsd: z.number().nonnegative().default(0),
+    /** Historical search spend loaded from the durable ledger at run start. */
+    historicalSpentUsd: z.number().nonnegative().default(0),
+    /**
+     * Actual new search spend this Lab run (never clamped to remaining budget).
+     * Overage vs edition/cumulative caps is reported in budgetViolations.
+     */
     actualUsd: z.number().nonnegative().default(0),
+    /** Total durable ledger search spend after this run (history + this run). */
     ledgerSpentUsd: z.number().nonnegative().default(0),
     skippedDueToBudget: z.number().int().nonnegative().default(0),
+    editionOverageUsd: z.number().nonnegative().default(0),
+    cumulativeOverageUsd: z.number().nonnegative().default(0),
+    budgetViolations: z.array(z.string()).default([]),
+    /** Durable ledger path or "memory:test" / "memory:unpaid". */
+    ledgerSource: z.string().default("none"),
   }),
   totalActualUsd: z.number().nonnegative().default(0),
 });

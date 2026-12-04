@@ -54,10 +54,12 @@ import {
   createResearchProvider,
   getResearchConfig,
   researchEventWithFixture,
+  FileCostLedgerStore,
   MemoryCostLedgerStore,
   ResearchBudgetTracker,
   computeSpentUsd as computeSpentUsdFromLedger,
   worstCaseSearchReserveUsd,
+  type CostLedgerStore,
   type ResearchOrchestrationResult,
 } from "./research/index.js";
 
@@ -85,13 +87,61 @@ export interface RunBriefingLabOptions {
   candidateMin?: number;
   candidateMax?: number;
   /**
+   * Inject a durable (or test) cost ledger for paid search.
+   * Production paid path defaults to FileCostLedgerStore under SIGNAL_DATA_DIR.
+   */
+  costLedger?: CostLedgerStore;
+  /** Optional path for FileCostLedgerStore when costLedger is not injected. */
+  costLedgerPath?: string;
+  /**
    * Test seam: inject a shared research orchestrator factory for paid fresh runs.
    * Production path builds one orchestrator with a shared budget tracker.
    */
   paidResearchFactory?: (ctx: {
     tracker: ResearchBudgetTracker;
-    ledger: MemoryCostLedgerStore;
+    ledger: CostLedgerStore;
   }) => ResearchOrchestrator;
+}
+
+/**
+ * Open the durable research cost ledger for paid Lab search.
+ * Fail closed if historical spending cannot be read or verified.
+ */
+export async function openDurableLabSearchLedger(opts?: {
+  ledger?: CostLedgerStore;
+  ledgerPath?: string;
+}): Promise<{ ledger: CostLedgerStore; source: string; historicalSpentUsd: number }> {
+  if (opts?.ledger) {
+    try {
+      const entries = await opts.ledger.list();
+      return {
+        ledger: opts.ledger,
+        source: "injected",
+        historicalSpentUsd: computeSpentUsdFromLedger(entries, "search"),
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new BriefingLabStageError(
+        "budget",
+        `Historical search spending ledger unreadable (fail-closed): ${message}`,
+      );
+    }
+  }
+  try {
+    const ledger = new FileCostLedgerStore(opts?.ledgerPath);
+    const entries = await ledger.list();
+    return {
+      ledger,
+      source: opts?.ledgerPath ?? "file:SIGNAL_DATA_DIR/cost-ledger/cost-stage-ledger.json",
+      historicalSpentUsd: computeSpentUsdFromLedger(entries, "search"),
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new BriefingLabStageError(
+      "budget",
+      `Historical search spending ledger unreadable (fail-closed): ${message}`,
+    );
+  }
 }
 
 function labModelLabel(): string {
@@ -333,14 +383,18 @@ Return ONE JSON object:
 interface LabResearchContext {
   experiment: LabExperiment;
   allowPaidSearch: boolean;
-  /** Shared across the entire Lab run. */
+  /** Shared across the entire Lab run — durable for paid search. */
   tracker: ResearchBudgetTracker;
-  ledger: MemoryCostLedgerStore;
+  ledger: CostLedgerStore;
   orchestrator: ResearchOrchestrator | null;
   editionCapUsd: number;
   cumulativeLimitUsd: number;
+  historicalSpentUsd: number;
   editionNewSpendUsd: number;
+  /** Actual new search spend this run (never clamped). */
+  runSearchSpendUsd: number;
   skippedDueToBudget: number;
+  budgetViolations: string[];
 }
 
 async function resolvePacketForStory(
@@ -444,11 +498,20 @@ async function resolvePacketForStory(
     };
   }
 
-  // Also refuse when cumulative ledger remaining cannot cover one query.
-  const ledgerSpent = computeSpentUsdFromLedger(
-    await ctx.ledger.list(),
-    "search",
-  );
+  // Refuse when durable cumulative ledger remaining cannot cover one query.
+  let ledgerSpent: number;
+  try {
+    ledgerSpent = computeSpentUsdFromLedger(
+      await ctx.ledger.list(),
+      "search",
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new BriefingLabStageError(
+      "budget",
+      `Historical search spending ledger unreadable mid-run (fail-closed): ${message}`,
+    );
+  }
   if (
     ctx.cumulativeLimitUsd > 0 &&
     ledgerSpent + perQueryReserve > ctx.cumulativeLimitUsd + 1e-9
@@ -479,14 +542,24 @@ async function resolvePacketForStory(
     packetCostUsd: result.job.costUsd,
     cacheHit: result.job.cacheHit,
   });
-  // Clamp edition accounting to the remaining cap (should already fit via
-  // pre-dispatch affordability, but never report over-cap edition spend).
-  const applied = Math.min(accounted.newSpendUsd, remainingEdition);
-  ctx.editionNewSpendUsd += applied;
+  // Preserve actual spend — never clamp to remaining budget.
+  ctx.editionNewSpendUsd += accounted.newSpendUsd;
+  ctx.runSearchSpendUsd += accounted.newSpendUsd;
+  if (
+    ctx.editionCapUsd > 0 &&
+    ctx.editionNewSpendUsd > ctx.editionCapUsd + 1e-9
+  ) {
+    const over = Number(
+      (ctx.editionNewSpendUsd - ctx.editionCapUsd).toFixed(6),
+    );
+    ctx.budgetViolations.push(
+      `EDITION_CAP_OVERAGE: actual edition search spend ${ctx.editionNewSpendUsd.toFixed(6)} exceeded cap ${ctx.editionCapUsd} by ${over}`,
+    );
+  }
 
   return {
     packet: result.packet,
-    searchCostUsd: applied,
+    searchCostUsd: accounted.newSpendUsd,
     skippedBudget: false,
   };
 }
@@ -545,13 +618,34 @@ export async function runBriefingLab(
   const useLlm = paidEditorialMode || (!forceHeuristic && getLlmConfig().provider === "ollama");
   const providerLabel = useLlm ? labModelLabel() : "heuristic";
 
-  // Shared research budget for the entire Lab run (paid fresh path).
+  // Shared research budget for the entire Lab run.
+  // Paid search uses the durable FileCostLedgerStore (cumulative history).
+  // Unpaid/fixture paths use an empty in-memory ledger (no historical spend).
   const researchCfg = getResearchConfig();
   const editionCapUsd = allowPaidSearch
     ? researchCfg.bounds.editionResearchSpendingUsd || 0.35
     : 0;
   const searchLimitUsd = allowPaidSearch ? researchCfg.searchLimitUsd : 0;
-  const ledger = new MemoryCostLedgerStore();
+
+  let ledger: CostLedgerStore;
+  let ledgerSource: string;
+  let historicalSpentUsd = 0;
+  if (allowPaidSearch && opts.experiment === "fresh") {
+    const opened = await openDurableLabSearchLedger({
+      ledger: opts.costLedger,
+      ledgerPath: opts.costLedgerPath,
+    });
+    ledger = opened.ledger;
+    ledgerSource = opened.source;
+    historicalSpentUsd = opened.historicalSpentUsd;
+    structuralNotes.push(
+      `search_ledger:${ledgerSource}:historical_spent=${historicalSpentUsd}`,
+    );
+  } else {
+    ledger = opts.costLedger ?? new MemoryCostLedgerStore();
+    ledgerSource = opts.costLedger ? "injected" : "memory:unpaid";
+  }
+
   const envelope = {
     ...researchCfg.envelope,
     searchEnabled: Boolean(allowPaidSearch && researchCfg.searchEnabled),
@@ -566,27 +660,37 @@ export async function runBriefingLab(
     researchCfg.allowPaidSearchNetwork &&
     (researchCfg.providerId === "tavily" || researchCfg.providerId === "exa")
   ) {
-    sharedOrch =
-      opts.paidResearchFactory?.({ tracker, ledger }) ??
-      new ResearchOrchestrator({
-        provider: createResearchProvider({
-          providerId: researchCfg.providerId,
-          config: researchCfg,
-        }),
-        config: {
-          ...researchCfg,
-          searchLimitUsd,
-          bounds: {
-            ...researchCfg.bounds,
-            providerSpendingUsd: searchLimitUsd,
-            editionResearchSpendingUsd: editionCapUsd,
+    // If cumulative history already exhausts the founder ceiling, do not
+    // construct a live paid orchestrator path that could dispatch searches.
+    const cumulativeExhausted =
+      searchLimitUsd > 0 && historicalSpentUsd + 1e-9 >= searchLimitUsd;
+    if (cumulativeExhausted) {
+      structuralNotes.push(
+        `CUMULATIVE_SEARCH_EXHAUSTED: historical ${historicalSpentUsd} >= limit ${searchLimitUsd}`,
+      );
+    } else {
+      sharedOrch =
+        opts.paidResearchFactory?.({ tracker, ledger }) ??
+        new ResearchOrchestrator({
+          provider: createResearchProvider({
+            providerId: researchCfg.providerId,
+            config: researchCfg,
+          }),
+          config: {
+            ...researchCfg,
+            searchLimitUsd,
+            bounds: {
+              ...researchCfg.bounds,
+              providerSpendingUsd: searchLimitUsd,
+              editionResearchSpendingUsd: editionCapUsd,
+            },
+            envelope,
           },
-          envelope,
-        },
-        budgetTracker: tracker,
-        costLedger: ledger,
-        editionMode: "live",
-      });
+          budgetTracker: tracker,
+          costLedger: ledger,
+          editionMode: "live",
+        });
+    }
   }
 
   const researchCtx: LabResearchContext = {
@@ -597,8 +701,11 @@ export async function runBriefingLab(
     orchestrator: sharedOrch,
     editionCapUsd,
     cumulativeLimitUsd: searchLimitUsd,
+    historicalSpentUsd,
     editionNewSpendUsd: 0,
+    runSearchSpendUsd: 0,
     skippedDueToBudget: 0,
+    budgetViolations: [],
   };
 
   const inferenceCheckpoint = beginRunMetrics();
@@ -628,27 +735,52 @@ export async function runBriefingLab(
     structuralNotes.push("slate:heuristic");
   }
 
-  let searchSpend = 0;
   const draftStories: LabStory[] = [];
   const usedPackets = new Map<string, EvidencePacket>(cachedPackets);
+
+  // If cumulative history already exhausted the ceiling, count every selected
+  // story as budget-skipped without dispatching paid search.
+  if (
+    allowPaidSearch &&
+    opts.experiment === "fresh" &&
+    searchLimitUsd > 0 &&
+    historicalSpentUsd + 1e-9 >= searchLimitUsd
+  ) {
+    researchCtx.skippedDueToBudget += slate.selected.length;
+    for (const item of slate.selected) {
+      structuralNotes.push(`research_skipped_budget:${item.id}:cumulative_exhausted`);
+    }
+  }
+
   for (const item of slate.selected) {
     const card = cardMap.get(item.id);
     if (!card) continue;
-    const { packet, searchCostUsd, skippedBudget } = await resolvePacketForStory(
-      researchCtx,
-      {
-        clusterId: card.id,
-        title: card.title,
-        summary: card.snippet,
-        topics: card.topics,
-        cached: cachedPackets.get(card.id),
-        researchObjectives: item.researchObjectives,
-      },
-    );
-    searchSpend += searchCostUsd;
-    if (skippedBudget) {
+
+    // When cumulative is exhausted we still synthesize from cached packets only.
+    const skipPaidDispatch =
+      allowPaidSearch &&
+      opts.experiment === "fresh" &&
+      searchLimitUsd > 0 &&
+      historicalSpentUsd + 1e-9 >= searchLimitUsd;
+
+    const { packet, searchCostUsd, skippedBudget } = skipPaidDispatch
+      ? {
+          packet: cachedPackets.get(card.id) ?? null,
+          searchCostUsd: 0,
+          skippedBudget: true,
+        }
+      : await resolvePacketForStory(researchCtx, {
+          clusterId: card.id,
+          title: card.title,
+          summary: card.snippet,
+          topics: card.topics,
+          cached: cachedPackets.get(card.id),
+          researchObjectives: item.researchObjectives,
+        });
+    if (skippedBudget && !skipPaidDispatch) {
       structuralNotes.push(`research_skipped_budget:${card.id}`);
     }
+    void searchCostUsd;
     if (packet) usedPackets.set(card.id, packet);
 
     if (useLlm) {
@@ -779,10 +911,36 @@ export async function runBriefingLab(
   });
 
   const inferenceDelta = summarizeRunLedger(getRunLedgerDelta(inferenceCheckpoint));
-  const ledgerSpentSearch = computeSpentUsdFromLedger(
-    await ledger.list(),
-    "search",
+  let ledgerSpentSearch = historicalSpentUsd;
+  try {
+    ledgerSpentSearch = computeSpentUsdFromLedger(
+      await ledger.list(),
+      "search",
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new BriefingLabStageError(
+      "budget",
+      `Historical search spending ledger unreadable at finalize (fail-closed): ${message}`,
+    );
+  }
+  const runSearchSpend = researchCtx.runSearchSpendUsd;
+  const editionOverageUsd = Math.max(
+    0,
+    Number((researchCtx.editionNewSpendUsd - editionCapUsd).toFixed(6)),
   );
+  const cumulativeOverageUsd = Math.max(
+    0,
+    Number((ledgerSpentSearch - searchLimitUsd).toFixed(6)),
+  );
+  if (searchLimitUsd > 0 && cumulativeOverageUsd > 0) {
+    researchCtx.budgetViolations.push(
+      `CUMULATIVE_CAP_OVERAGE: durable search spend ${ledgerSpentSearch.toFixed(6)} exceeded limit ${searchLimitUsd} by ${cumulativeOverageUsd}`,
+    );
+  }
+  for (const v of researchCtx.budgetViolations) {
+    structuralNotes.push(v);
+  }
   const costs: LabCostReport = {
     inference: {
       authorized: allowPaidInference,
@@ -798,12 +956,17 @@ export async function runBriefingLab(
       authorized: allowPaidSearch,
       editionCapUsd,
       cumulativeLimitUsd: searchLimitUsd,
-      actualUsd: Number(searchSpend.toFixed(6)),
+      historicalSpentUsd: Number(historicalSpentUsd.toFixed(6)),
+      actualUsd: Number(runSearchSpend.toFixed(6)),
       ledgerSpentUsd: Number(ledgerSpentSearch.toFixed(6)),
       skippedDueToBudget: researchCtx.skippedDueToBudget,
+      editionOverageUsd: editionCapUsd > 0 ? editionOverageUsd : 0,
+      cumulativeOverageUsd: searchLimitUsd > 0 ? cumulativeOverageUsd : 0,
+      budgetViolations: [...new Set(researchCtx.budgetViolations)],
+      ledgerSource,
     },
     totalActualUsd: Number(
-      (inferenceDelta.costUsd + searchSpend).toFixed(6),
+      (inferenceDelta.costUsd + runSearchSpend).toFixed(6),
     ),
   };
 
@@ -829,6 +992,7 @@ export async function runBriefingLab(
       candidatePoolSize: cards.length,
       generatedAt: new Date().toISOString(),
       costEstimateUsd: {
+        // Mirrors actuals — never invents a lower clamped figure.
         inference: costs.inference.actualUsd,
         search: costs.search.actualUsd,
         total: costs.totalActualUsd,

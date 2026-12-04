@@ -61,6 +61,7 @@ SIGNAL_ALLOW_PAID_SEARCH=true \
 SIGNAL_ALLOW_PAID_SEARCH_NETWORK=true \
 SIGNAL_RESEARCH_PROVIDER=tavily \
 TAVILY_API_KEY=… \
+SIGNAL_SEARCH_LIMIT_USD=10 \
 SIGNAL_EDITION_RESEARCH_LIMIT_USD=0.35 \
 pnpm briefing:lab -- \
   --in ./edition-export.json \
@@ -70,7 +71,16 @@ pnpm briefing:lab -- \
   --out ./lab-out-fresh-paid
 ```
 
-Est. inference: **~$0.35–0.45** · search: **≤ $0.35** (edition research cap) · **total ~$0.70–0.80** / edition.
+Est. inference: **~$0.35–0.45** · search this edition: **≤ $0.35** · **total ~$0.70–0.80** / edition (subject to remaining cumulative headroom).
+
+#### Two search limits (keep separate)
+
+| Limit | Env | Meaning |
+| --- | --- | --- |
+| **Cumulative ceiling** | `SIGNAL_SEARCH_LIMIT_USD` | Founder-authorized experiment total across runs. Loaded from the durable `FileCostLedgerStore` (`SIGNAL_DATA_DIR/cost-ledger/cost-stage-ledger.json`). History is never erased. |
+| **Edition / Lab-run cap** | `SIGNAL_EDITION_RESEARCH_LIMIT_USD` (default `$0.35`) | Renewable per Lab execution. Independent of cumulative history. |
+
+Paid Lab search **fails closed** if the durable ledger cannot be read. If cumulative history already meets/exceeds `SIGNAL_SEARCH_LIMIT_USD`, **no paid search is dispatched**. Actual spend is never clamped to the remaining budget — overages are reported as `budgetViolations` in `_meta.costs.search`.
 
 ## Accuracy / evidence gate
 
@@ -97,7 +107,7 @@ Exports label `corpusKind`: `live_db_at_export` vs edition snapshot. Lab metadat
 
 ## Costs
 
-`_meta.costs` reports **actual** inference and search separately (authorization, actual spend, cache savings, edition cap, skipped-due-to-budget). Paid inference is never reported as $0 when non-cache calls ran. Fresh research shares **one** budget tracker/ledger for the Lab run.
+`_meta.costs` reports **actual** inference and search separately (authorization, historical spend, this-run spend, durable ledger total, cache savings, edition cap, cumulative ceiling, skipped-due-to-budget, overages). Paid inference is never reported as $0 when non-cache calls ran. Paid fresh research uses the **durable** search cost ledger (shared with other research) plus one in-run budget tracker.
 
 | Stage | ~Input tok | ~Output tok | ~USD |
 | --- | ---: | ---: | ---: |

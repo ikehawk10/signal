@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   BudgetEnvelopeSchema,
+  CostLedgerEntrySchema,
   ResearchProviderHealthSchema,
   ResearchResultSchema,
   buildSyntheticLabCorpusDump,
+  type CostLedgerEntry,
   type ResearchProvider,
   type ResearchQuery,
 } from "@signal/domain";
 import {
   BriefingLabStageError,
+  openDurableLabSearchLedger,
   runBriefingLab,
 } from "./briefing-lab.js";
 import {
@@ -17,6 +20,7 @@ import {
   ResearchOrchestrator,
   computeSpentUsd,
   getResearchConfig,
+  type CostLedgerStore,
 } from "./research/index.js";
 
 class MockPaidProvider implements ResearchProvider {
@@ -54,6 +58,52 @@ class MockPaidProvider implements ResearchProvider {
       billingHint: "confirmed" as const,
     };
   }
+}
+
+class ThrowingLedger implements CostLedgerStore {
+  async list(): Promise<CostLedgerEntry[]> {
+    throw new Error("simulated corrupt ledger");
+  }
+  async append(): Promise<void> {
+    throw new Error("simulated corrupt ledger");
+  }
+  async updateEntry(): Promise<void> {
+    throw new Error("simulated corrupt ledger");
+  }
+  async withLock<T>(fn: () => Promise<T>): Promise<T> {
+    return fn();
+  }
+}
+
+function withPaidSearchEnv(fn: () => Promise<void>) {
+  const prev = {
+    enabled: process.env.SIGNAL_SEARCH_ENABLED,
+    allow: process.env.SIGNAL_ALLOW_PAID_SEARCH,
+    network: process.env.SIGNAL_ALLOW_PAID_SEARCH_NETWORK,
+    provider: process.env.SIGNAL_RESEARCH_PROVIDER,
+    searchLimit: process.env.SIGNAL_SEARCH_LIMIT_USD,
+    editionLimit: process.env.SIGNAL_EDITION_RESEARCH_LIMIT_USD,
+    retries: process.env.SIGNAL_RESEARCH_MAX_RETRIES,
+  };
+  process.env.SIGNAL_SEARCH_ENABLED = "true";
+  process.env.SIGNAL_ALLOW_PAID_SEARCH = "true";
+  process.env.SIGNAL_ALLOW_PAID_SEARCH_NETWORK = "true";
+  process.env.SIGNAL_RESEARCH_PROVIDER = "tavily";
+  process.env.SIGNAL_RESEARCH_MAX_RETRIES = "0";
+  return fn().finally(() => {
+    for (const [k, v] of Object.entries({
+      SIGNAL_SEARCH_ENABLED: prev.enabled,
+      SIGNAL_ALLOW_PAID_SEARCH: prev.allow,
+      SIGNAL_ALLOW_PAID_SEARCH_NETWORK: prev.network,
+      SIGNAL_RESEARCH_PROVIDER: prev.provider,
+      SIGNAL_SEARCH_LIMIT_USD: prev.searchLimit,
+      SIGNAL_EDITION_RESEARCH_LIMIT_USD: prev.editionLimit,
+      SIGNAL_RESEARCH_MAX_RETRIES: prev.retries,
+    })) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
 }
 
 describe("Briefing Lab runner (unpaid)", () => {
@@ -107,35 +157,25 @@ describe("Briefing Lab runner (unpaid)", () => {
       }),
     ).rejects.toBeInstanceOf(BriefingLabStageError);
   });
+});
 
-  it("shares one research budget across stories and skips after edition cap", async () => {
-    const prev = {
-      enabled: process.env.SIGNAL_SEARCH_ENABLED,
-      allow: process.env.SIGNAL_ALLOW_PAID_SEARCH,
-      network: process.env.SIGNAL_ALLOW_PAID_SEARCH_NETWORK,
-      provider: process.env.SIGNAL_RESEARCH_PROVIDER,
-      searchLimit: process.env.SIGNAL_SEARCH_LIMIT_USD,
-      editionLimit: process.env.SIGNAL_EDITION_RESEARCH_LIMIT_USD,
-      retries: process.env.SIGNAL_RESEARCH_MAX_RETRIES,
-    };
-    process.env.SIGNAL_SEARCH_ENABLED = "true";
-    process.env.SIGNAL_ALLOW_PAID_SEARCH = "true";
-    process.env.SIGNAL_ALLOW_PAID_SEARCH_NETWORK = "true";
-    process.env.SIGNAL_RESEARCH_PROVIDER = "tavily";
-    process.env.SIGNAL_SEARCH_LIMIT_USD = "0.05";
-    process.env.SIGNAL_EDITION_RESEARCH_LIMIT_USD = "0.025";
-    process.env.SIGNAL_RESEARCH_MAX_RETRIES = "0";
+describe("Briefing Lab paid search budget", () => {
+  it("shares one durable ledger across stories and skips after edition cap", async () => {
+    await withPaidSearchEnv(async () => {
+      process.env.SIGNAL_SEARCH_LIMIT_USD = "0.05";
+      process.env.SIGNAL_EDITION_RESEARCH_LIMIT_USD = "0.025";
 
-    try {
       const dump = buildSyntheticLabCorpusDump({ clusterCount: 120 });
       const mock = new MockPaidProvider({ costPerSearch: 0.01 });
+      const ledger = new MemoryCostLedgerStore();
       const result = await runBriefingLab({
         dump,
         experiment: "fresh",
         forceHeuristic: true,
         allowPaidInference: false,
         allowPaidSearch: true,
-        paidResearchFactory: ({ tracker, ledger }) => {
+        costLedger: ledger,
+        paidResearchFactory: ({ tracker, ledger: shared }) => {
           const cfg = getResearchConfig();
           const envelope = BudgetEnvelopeSchema.parse({
             ...cfg.envelope,
@@ -145,7 +185,7 @@ describe("Briefing Lab runner (unpaid)", () => {
           return new ResearchOrchestrator({
             provider: mock,
             budgetTracker: tracker,
-            costLedger: ledger,
+            costLedger: shared,
             config: {
               ...cfg,
               providerId: "tavily",
@@ -169,9 +209,7 @@ describe("Briefing Lab runner (unpaid)", () => {
 
       expect(result._meta.costs.search.authorized).toBe(true);
       expect(result._meta.costs.search.editionCapUsd).toBe(0.025);
-      expect(result._meta.costs.search.actualUsd).toBeLessThanOrEqual(
-        0.025 + 1e-9,
-      );
+      expect(result._meta.costs.search.historicalSpentUsd).toBe(0);
       expect(result._meta.costs.search.skippedDueToBudget).toBeGreaterThanOrEqual(
         1,
       );
@@ -184,20 +222,104 @@ describe("Briefing Lab runner (unpaid)", () => {
         0.05 + 1e-9,
       );
       expect(mock.searchCalls).toBeGreaterThanOrEqual(1);
-    } finally {
-      for (const [k, v] of Object.entries({
-        SIGNAL_SEARCH_ENABLED: prev.enabled,
-        SIGNAL_ALLOW_PAID_SEARCH: prev.allow,
-        SIGNAL_ALLOW_PAID_SEARCH_NETWORK: prev.network,
-        SIGNAL_RESEARCH_PROVIDER: prev.provider,
-        SIGNAL_SEARCH_LIMIT_USD: prev.searchLimit,
-        SIGNAL_EDITION_RESEARCH_LIMIT_USD: prev.editionLimit,
-        SIGNAL_RESEARCH_MAX_RETRIES: prev.retries,
-      })) {
-        if (v === undefined) delete process.env[k];
-        else process.env[k] = v;
+      // Actual spend is preserved (not clamped away); overage recorded if any.
+      if (result._meta.costs.search.actualUsd > 0.025 + 1e-9) {
+        expect(result._meta.costs.search.editionOverageUsd).toBeGreaterThan(0);
+        expect(result._meta.costs.search.budgetViolations.length).toBeGreaterThan(
+          0,
+        );
       }
-    }
+    });
+  });
+
+  it("does not dispatch paid search when historical cumulative spend is exhausted", async () => {
+    await withPaidSearchEnv(async () => {
+      process.env.SIGNAL_SEARCH_LIMIT_USD = "1";
+      process.env.SIGNAL_EDITION_RESEARCH_LIMIT_USD = "0.35";
+
+      const historical = [
+        CostLedgerEntrySchema.parse({
+          id: "hist_search_exhausted",
+          stage: "search",
+          provider: "tavily",
+          estimatedUsd: 1,
+          actualUsd: 1,
+          billingStatus: "confirmed",
+          unitKind: "usd_direct",
+          units: 1,
+          createdAt: "2026-12-01T00:00:00.000Z",
+          notes: "prior founder experiment spend",
+        }),
+      ];
+      const ledger = new MemoryCostLedgerStore(historical);
+      const mock = new MockPaidProvider({ costPerSearch: 0.01 });
+      const dump = buildSyntheticLabCorpusDump({ clusterCount: 100 });
+
+      const result = await runBriefingLab({
+        dump,
+        experiment: "fresh",
+        forceHeuristic: true,
+        allowPaidInference: false,
+        allowPaidSearch: true,
+        costLedger: ledger,
+        paidResearchFactory: ({ tracker, ledger: shared }) => {
+          // Factory should not be reached when cumulative is exhausted —
+          // if it is, still wire mock so we can detect dispatches.
+          const cfg = getResearchConfig();
+          return new ResearchOrchestrator({
+            provider: mock,
+            budgetTracker: tracker,
+            costLedger: shared,
+            config: {
+              ...cfg,
+              providerId: "tavily",
+              searchEnabled: true,
+              allowPaidSearchNetwork: true,
+              searchLimitUsd: 1,
+              maxRetries: 0,
+            },
+            editionMode: "live",
+          });
+        },
+      });
+
+      expect(result._meta.costs.search.historicalSpentUsd).toBe(1);
+      expect(result._meta.costs.search.cumulativeLimitUsd).toBe(1);
+      expect(result._meta.costs.search.actualUsd).toBe(0);
+      expect(result._meta.costs.search.skippedDueToBudget).toBeGreaterThanOrEqual(
+        1,
+      );
+      expect(mock.searchCalls).toBe(0);
+      expect(
+        result.evaluations.structural.some((n) =>
+          n.includes("CUMULATIVE_SEARCH_EXHAUSTED"),
+        ),
+      ).toBe(true);
+      // Durable history preserved — no wipe.
+      expect(computeSpentUsd(await ledger.list(), "search")).toBe(1);
+    });
+  });
+
+  it("fails closed when historical search ledger cannot be read", async () => {
+    await withPaidSearchEnv(async () => {
+      process.env.SIGNAL_SEARCH_LIMIT_USD = "1";
+      process.env.SIGNAL_EDITION_RESEARCH_LIMIT_USD = "0.35";
+      const dump = buildSyntheticLabCorpusDump({ clusterCount: 100 });
+      await expect(
+        runBriefingLab({
+          dump,
+          experiment: "fresh",
+          forceHeuristic: true,
+          allowPaidInference: false,
+          allowPaidSearch: true,
+          costLedger: new ThrowingLedger(),
+        }),
+      ).rejects.toBeInstanceOf(BriefingLabStageError);
+
+      await expect(
+        openDurableLabSearchLedger({ ledger: new ThrowingLedger() }),
+      ).rejects.toBeInstanceOf(BriefingLabStageError);
+    });
   });
 
   it("uses one tracker/ledger instance across multi-story paid research", async () => {
@@ -225,7 +347,6 @@ describe("Briefing Lab runner (unpaid)", () => {
       editionMode: "live",
     });
 
-    // Smoke that shared tracker accumulates rather than resetting.
     await orch.researchEvent({
       eventId: "evt_a",
       title: "Event A",
