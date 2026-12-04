@@ -200,14 +200,19 @@ describe("packet synthesis", () => {
     expect(before.implications).not.toMatch(/Disagreement:|Watch: How large/i);
 
     const lifted = liftBriefingFromPacket(rssOnly, syntheticPacket);
+    expect(lifted.whatHappened).toMatch(/transshipment|enforcement|restricted/i);
     expect(lifted.whyItMatters).toMatch(/diversion|smuggl|export|transshipment/i);
-    expect(lifted.implications).toMatch(/porous|disputed|Watch:/i);
+    expect(lifted.implications).toMatch(/porous|disputed|Watch next/i);
+    expect(lifted.headline).toBeTruthy();
+    expect(lifted.whyItMatters).not.toMatch(/\bContext:\s/);
 
     const after = enrichAnalysisFromPacket(rssOnly, syntheticPacket);
     expect(after.usedPacket).toBe(true);
     expect(after.analysis.warnings.some((w) => /RESEARCH_PACKET_CONSUMED/.test(w))).toBe(
       true,
     );
+    expect(after.analysis.headline).toBeTruthy();
+    expect(after.analysis.whatHappened).toMatch(/transshipment|enforcement|restricted/i);
     expect(after.analysis.layers?.context?.[0] ?? "").toMatch(
       /diversion|smuggl|export/i,
     );
@@ -220,7 +225,7 @@ describe("packet synthesis", () => {
       before.significance.length,
     );
     expect(after.analysis.whyItMatters + after.analysis.implications).toMatch(
-      /transshipment|porous|diversion|Watch: How large/i,
+      /transshipment|porous|diversion|Watch next/i,
     );
   });
 

@@ -85,9 +85,13 @@ export function LlmStatus() {
       <div className="kicker">LLM / progress</div>
       <ul style={{ margin: "0.35rem 0 0", paddingLeft: "1.1rem" }}>
         <li>
-          Active provider <code>{data.provider}</code> · model{" "}
+          Runtime now <code>{data.provider}</code> · model{" "}
           <code>{data.model}</code>
           {degraded ? " · DEGRADED connectivity" : ""}
+          {" · "}
+          <span className="muted">
+            (may differ from the provider that generated the published edition)
+          </span>
         </li>
         <li>
           Connectivity{" "}

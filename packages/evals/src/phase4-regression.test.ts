@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   PHASE4_REGRESSION_CASES,
   countIndependentSources,
+  flagMisleadingHeadline,
   runClaimVerificationWorkflow,
   sanitizeUntrustedText,
   wrapRetrievedDocument,
@@ -38,6 +39,7 @@ describe("phase4 regression fixture harness", () => {
     expect(ids).toContain("prompt_injection_in_retrieved_document");
     expect(ids).toContain("ai_cyberattack_suspected_vs_confirmed");
     expect(ids).toContain("gdelt_headline_only_not_independent_reporting");
+    expect(ids).toContain("misleading_headline");
 
     for (const id of ids) {
       expect(
@@ -86,6 +88,20 @@ describe("phase4 regression fixture harness", () => {
     expect(independent.has("GDELT DOC")).toBe(false);
     expect(c!.expectations.mustNotCountGdeltAsIndependent).toBe(true);
     expect(c!.expectations.mustNotPublishGdeltAsEstablishedFact).toBe(true);
+  });
+
+  it("flags misleading headlines via editorial scorer", () => {
+    const raw = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as FixtureCase[];
+    const c = raw.find((x) => x.id === "misleading_headline");
+    expect(c).toBeTruthy();
+    const result = flagMisleadingHeadline({
+      headline: c!.sources[0]!.title,
+      body: c!.sources[0]!.snippet,
+    });
+    expect(result.flagged).toBe(true);
+    expect(
+      PHASE4_REGRESSION_CASES.find((x) => x.id === "misleading_headline")?.status,
+    ).toBe("scorer_ready");
   });
 
   it("flags Havana allegation-style claim without packet support", () => {

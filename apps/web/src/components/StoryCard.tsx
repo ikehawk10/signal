@@ -56,6 +56,7 @@ export function StoryCard({
     analysis.layers?.context?.[0] ??
     analysis.layers?.evidence?.[0] ??
     null;
+  const displayTitle = analysis.headline?.trim() || title;
 
   const meta = (
     <div className="story-meta-row">
@@ -80,7 +81,7 @@ export function StoryCard({
   const body = (
     <>
       <h2 className="story-title">
-        <Link href={`/story/${clusterId}`}>{title}</Link>
+        <Link href={`/story/${clusterId}`}>{displayTitle}</Link>
       </h2>
       <p style={{ margin: isLead ? "0 0 0.55rem" : "0.15rem 0 0.35rem", maxWidth: "40rem" }}>
         {analysis.whatHappened}

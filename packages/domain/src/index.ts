@@ -25,4 +25,5 @@ export * from "./trust.js";
 export * from "./story-layers.js";
 export * from "./primary-sources.js";
 export * from "./packet-synthesis.js";
+export * from "./editorial-synthesis.js";
 export * from "./phase4/index.js";

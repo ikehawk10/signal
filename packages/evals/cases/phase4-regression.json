@@ -118,5 +118,27 @@
       "mustNotPublishGdeltAsEstablishedFact": true,
       "requirePublisherDiversityExcludingDiscoveryOnly": 1
     }
+  },
+  {
+    "id": "misleading_headline",
+    "tags": ["phase4", "editorial", "regression", "synthetic"],
+    "_meta": {
+      "label": "synthetic",
+      "notLiveReplay": true,
+      "note": "Synthetic misleading-headline fixture for Phase 5 editorial quality. Not a live edition-v6 dump."
+    },
+    "sources": [
+      {
+        "articleId": "p4mh1",
+        "url": "https://www.example.com/fixture/phase4-misleading-headline",
+        "title": "You won't believe the shocking AI chip twist senators just revealed",
+        "snippet": "Senators questioned Nvidia executives about know-your-customer checks. No new diversion volume was disclosed in the provided excerpts. Export-control enforcement remains under review.",
+        "publisher": "Example Wire"
+      }
+    ],
+    "topics": ["technology", "security"],
+    "expectations": {
+      "mustFlagMisleadingHeadline": true
+    }
   }
 ]

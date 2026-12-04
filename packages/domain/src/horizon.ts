@@ -273,6 +273,28 @@ export function assessHorizonEligibility(
     reasons.push("Very fresh single-signal item — prefer Briefing.");
   }
 
+  // Packet / analysis structural signals — prefer durable trends over single events.
+  const structuralFromAnalysis = assessStructuralSignals(story);
+  if (structuralFromAnalysis.kinds.length) {
+    for (const k of structuralFromAnalysis.kinds) {
+      if (!kinds.includes(k)) kinds.push(k);
+    }
+    score += structuralFromAnalysis.bonus;
+    reasons.push(...structuralFromAnalysis.reasons);
+  }
+
+  // Isolated news-event packaging (hearing / announcement) without structural depth.
+  if (
+    /\b(hearing|press conference|announces?|said tuesday|said monday)\b/i.test(hay) &&
+    kinds.filter((k) => k !== "ineligible_isolated_event").length <= 1 &&
+    !structuralFromAnalysis.kinds.length
+  ) {
+    score -= 0.16;
+    reasons.push(
+      "Single news-event packaging without structural trend evidence — prefer Briefing.",
+    );
+  }
+
   // Isolated high-importance event without eligibility kinds → exclude.
   if (!kinds.length) {
     return {
@@ -408,10 +430,54 @@ export function associateClustersToTrends(
 }
 
 function themeTitleFromStory(story: HorizonFitStory): string {
+  // Prefer analysis headline / structural framing over recycling the news event title.
+  const structural =
+    story.analysis?.horizonNotes?.structuralChanges?.[0] ||
+    story.analysis?.layers?.context?.[0] ||
+    story.analysis?.headline;
+  if (structural && structural.length >= 24) {
+    const cut = structural.slice(0, 110);
+    const word = cut.lastIndexOf(" ");
+    return (word > 40 ? cut.slice(0, word) : cut).replace(/\.$/, "");
+  }
   const topics = story.topics.slice(0, 2).join(" / ");
-  if (topics) return `${topics}: longer-view developments`;
+  if (topics) return `${topics}: structural trajectory`;
   const tokens = [...tokenize(story.title)].slice(0, 4).join(" ");
-  return tokens ? `Theme: ${tokens}` : story.title;
+  return tokens ? `Trend: ${tokens}` : story.title;
+}
+
+function assessStructuralSignals(story: HorizonFitStory): {
+  kinds: HorizonEligibilityKind[];
+  bonus: number;
+  reasons: string[];
+} {
+  const kinds: HorizonEligibilityKind[] = [];
+  const reasons: string[] = [];
+  let bonus = 0;
+  const notes = story.analysis?.horizonNotes;
+  const layers = story.analysis?.layers;
+  const blob = [
+    ...(notes?.structuralChanges ?? []),
+    ...(notes?.emergingTrends ?? []),
+    ...(layers?.context ?? []),
+    ...(notes?.monitoringSignals ?? []),
+  ].join(" ");
+
+  if ((notes?.structuralChanges?.length ?? 0) > 0 || /structural|trajectory|multi[- ]year|regime/i.test(blob)) {
+    kinds.push("structural_change");
+    bonus += 0.14;
+    reasons.push("Analysis/packet marks a structural change — not a one-off event.");
+  }
+  if ((notes?.emergingTrends?.length ?? 0) > 0 || /trend|ongoing|sustained/i.test(blob)) {
+    kinds.push("persistent_pattern");
+    bonus += 0.1;
+    reasons.push("Emerging / persistent pattern evidence in analysis layers.");
+  }
+  if ((notes?.competingScenarios?.length ?? 0) >= 2 || (layers?.disagreement?.length ?? 0) >= 1) {
+    bonus += 0.06;
+    reasons.push("Competing longer-view scenarios support Horizon framing.");
+  }
+  return { kinds: [...new Set(kinds)], bonus, reasons };
 }
 
 /** Optional bridge to Agent 4 narrative rows — never invents narrative IDs. */
@@ -604,6 +670,7 @@ export function buildHorizonEntry(
   const eligibility = assessHorizonEligibility({
     ...story,
     summary: story.summary ?? analysis.whatHappened,
+    analysis: story.analysis ?? analysis,
   });
   if (!eligibility.eligible) return null;
 

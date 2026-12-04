@@ -5,12 +5,14 @@ import {
   type EvidencePacket,
   type StoryAnalysis,
   buildEvidenceIntegrity,
+  deriveEditorialHeadline,
   enrichAnalysisFromPacket,
   filterFabricatedHorizonForecasts,
   filterGroundedCitations,
   heuristicFraming,
   lookupSourceLean,
   projectStoryLayers,
+  sanitizeReaderProse,
   sanitizeUntrustedText,
   validateClaimCitations,
 } from "@signal/domain";
@@ -230,12 +232,19 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
     }
   });
 
+  const derivedHeadline = deriveEditorialHeadline({
+    clusterTitle: input.clusterTitle,
+    packet: input.evidencePacket,
+    whatHappened: what,
+    sources: input.sources,
+  });
   const analysis = StoryAnalysisSchema.parse({
     whatHappened: what,
     whyItMatters: short
       ? cleanNarrativeProse(whyItMatters.split(".")[0] + ".", 220, allowedUrls)
       : whyItMatters,
     implications,
+    headline: derivedHeadline.headline,
     claims,
     framing,
     sourceLeans,
@@ -374,9 +383,11 @@ export function coerceLlmAnalysisJson(raw: unknown): unknown {
   const what = joinStringField(o.whatHappened);
   const why = joinStringField(o.whyItMatters);
   const impl = joinStringField(o.implications);
+  const headline = joinStringField(o.headline);
   if (what !== undefined) o.whatHappened = what;
   if (why !== undefined) o.whyItMatters = why;
   if (impl !== undefined) o.implications = impl;
+  if (headline !== undefined) o.headline = headline;
 
   if (!o.framing || typeof o.framing !== "object") {
     o.framing = {
@@ -512,21 +523,32 @@ function finalizeLlmAnalysis(
   const maxWhy = depth === "short" ? 220 : depth === "deep" ? 480 : 420;
   const maxImpl = depth === "short" ? 220 : depth === "deep" ? 480 : 420;
 
-  analysis.whatHappened = cleanNarrativeProse(
-    analysis.whatHappened,
+  analysis.whatHappened = sanitizeReaderProse(
+    cleanNarrativeProse(analysis.whatHappened, maxWhat, allowedUrls),
     maxWhat,
-    allowedUrls,
   );
-  analysis.whyItMatters = cleanNarrativeProse(
-    analysis.whyItMatters,
+  analysis.whyItMatters = sanitizeReaderProse(
+    cleanNarrativeProse(analysis.whyItMatters, maxWhy, allowedUrls),
     maxWhy,
-    allowedUrls,
   );
-  analysis.implications = cleanNarrativeProse(
-    analysis.implications,
+  analysis.implications = sanitizeReaderProse(
+    cleanNarrativeProse(analysis.implications, maxImpl, allowedUrls),
     maxImpl,
-    allowedUrls,
   );
+  if (analysis.headline) {
+    analysis.headline = sanitizeReaderProse(analysis.headline, 120);
+  } else {
+    const derived = deriveEditorialHeadline({
+      clusterTitle: input.clusterTitle,
+      packet: input.evidencePacket,
+      whatHappened: analysis.whatHappened,
+      sources: input.sources,
+    });
+    analysis.headline = derived.headline;
+    if (derived.warnings.length) {
+      analysis.warnings = [...(analysis.warnings ?? []), ...derived.warnings];
+    }
+  }
   if (analysis.discoveryAngle) {
     analysis.discoveryAngle = {
       ...analysis.discoveryAngle,

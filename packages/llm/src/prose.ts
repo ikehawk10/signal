@@ -19,6 +19,16 @@ export function cleanNarrativeProse(
 ): string {
   const buffer = Math.max(maxLen + 120, maxLen);
   let clean = sanitizeUntrustedText(text, buffer, allowedUrls).trim();
+  // Strip raw Markdown tables / HTML entities that sometimes leak from research excerpts.
+  clean = clean
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, " ");
+  clean = clean.replace(/(?:^|\n)\s*\|.+\|\s*\n\s*\|?\s*[-:| ]+\|?\s*\n(?:\s*\|.+\|\s*\n?)*/g, " ");
+  clean = clean.replace(/^\s*\|.+\|\s*$/gm, " ");
   clean = clean.replace(/…+/g, " ").replace(/\.{3,}/g, " ").replace(/\s+/g, " ").trim();
   if (!clean) return "";
   if (clean.length <= maxLen) return clean;

@@ -6,6 +6,7 @@ export const STORY_ANALYSIS_OLLAMA_FORMAT = {
   type: "object",
   additionalProperties: false,
   required: [
+    "headline",
     "whatHappened",
     "whyItMatters",
     "implications",
@@ -13,6 +14,12 @@ export const STORY_ANALYSIS_OLLAMA_FORMAT = {
     "framing",
   ],
   properties: {
+    headline: {
+      type: "string",
+      minLength: 1,
+      description:
+        "Original Signal headline naming the central development (not a publisher headline copy)",
+    },
     whatHappened: {
       type: "string",
       minLength: 1,

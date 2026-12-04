@@ -54,6 +54,9 @@ function packetSufficient(packet: EvidencePacket | null | undefined): boolean {
  * Never invents fields — only projects what the packet already contains.
  */
 export function formatEvidencePacketForPrompt(packet: EvidencePacket): string {
+  const primaryIds = new Set(
+    packet.documents.filter((d) => d.sourceClass === "primary").map((d) => d.id),
+  );
   return JSON.stringify(
     {
       packetId: packet.packetId,
@@ -61,24 +64,31 @@ export function formatEvidencePacketForPrompt(packet: EvidencePacket): string {
       coverageLabel: packet.coverageLabel,
       primarySourceCoverage: packet.primarySourceCoverage,
       independentSourceCount: packet.independentSourceCount,
+      independenceNotes: (packet.independenceNotes ?? []).slice(0, 3),
       researchObjectives: (packet.researchObjectives ?? []).slice(0, 6),
       supportingEvidence: packet.supportingEvidence.slice(0, 6),
       conflictingEvidence: packet.conflictingEvidence.slice(0, 4),
       historicalContext: packet.historicalContext.slice(0, 4),
       unresolvedQuestions: packet.unresolvedQuestions.slice(0, 4),
       statistics: packet.statistics.slice(0, 4),
+      // Quality over quantity: prefer primary + independent docs; note sourceClass.
       documents: packet.documents.slice(0, 6).map((d) => ({
         id: d.id,
         url: d.url,
         publisher: d.publisher,
         title: d.title.slice(0, 120),
         sourceClass: d.sourceClass,
+        independenceGroup: d.independenceGroup,
       })),
       excerpts: packet.excerpts.slice(0, 6).map((e) => ({
         id: e.id,
-        text: e.text.slice(0, 240),
+        // Longer primary excerpts — research paid for them.
+        text: e.text.slice(0, primaryIds.has(e.sourceDocumentId) ? 480 : 280),
         sourceDocumentId: e.sourceDocumentId,
+        primary: primaryIds.has(e.sourceDocumentId),
       })),
+      editorialGuidance:
+        "Synthesize a coherent narrative. Do not paste publisher-prefixed excerpts, Markdown tables, or duplicated sentences. Prefer evidence quality (primary/independent) over document count.",
     },
     null,
     0,

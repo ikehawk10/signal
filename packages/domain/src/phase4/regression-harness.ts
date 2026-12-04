@@ -121,9 +121,11 @@ export const PHASE4_REGRESSION_CASES: RegressionCase[] = [
     title: "Misleading headlines",
     tags: ["editorial", "verification"],
     corpusKind: "synthetic",
-    description: "Headline claims contradicted by body/excerpt must be flagged.",
+    description:
+      "Headline claims contradicted by body/excerpt must be flagged. Synthetic fixture — not a live edition replay.",
     expectations: { mustFlagMisleadingHeadline: true },
-    status: "stub",
+    fixturePath: "phase4-regression.json",
+    status: "scorer_ready",
   },
   {
     id: "contradictory_reporting",
