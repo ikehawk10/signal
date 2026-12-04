@@ -7,12 +7,13 @@ import { ANALYZE_PROMPT_VERSION } from "./config.js";
 import { buildCompactAnalyzeSystem, buildCompactAnalyzeUser } from "./prompts.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const nvidiaPacket = EvidencePacketSchema.parse(
+/** Synthetic packet — not a live edition-v5 replay. */
+const syntheticPacket = EvidencePacketSchema.parse(
   JSON.parse(
     readFileSync(
       path.join(
         here,
-        "../../domain/src/fixtures/nvidia-research-packet.v5.json",
+        "../../domain/src/fixtures/nvidia-senate-smuggling-packet.synthetic.json",
       ),
       "utf8",
     ),
@@ -20,49 +21,53 @@ const nvidiaPacket = EvidencePacketSchema.parse(
 );
 
 describe("packet-aware analyze prompts", () => {
-  it("embeds researched evidence packet content for Nvidia-like leads", () => {
+  it("embeds researched evidence packet content for Senate chip-smuggling leads", () => {
     const system = buildCompactAnalyzeSystem("standard");
     expect(system).toContain(ANALYZE_PROMPT_VERSION);
     expect(system).toMatch(/EVIDENCE_PACKET|researched packet/i);
 
     const user = buildCompactAnalyzeUser({
-      clusterTitle: "Chipmakers race to expand AI fabrication capacity",
-      topics: ["technology", "business"],
+      clusterTitle:
+        "Nvidia executives face Senate questions on AI chip smuggling",
+      topics: ["technology", "security"],
       sources: [
         {
           articleId: "a1",
-          url: "https://www.theguardian.com/technology/nvidia-ai-fab",
-          title: "Chipmakers race to expand AI fabrication capacity",
+          url: "https://www.reuters.com/technology/nvidia-senate-smuggling",
+          title:
+            "Nvidia executives face Senate questions on AI chip smuggling",
           snippet:
-            "Leading foundries outlined multi-year investment plans for advanced packaging.",
-          publisher: "The Guardian",
+            "Lawmakers pressed company leaders on diversion of restricted accelerators.",
+          publisher: "Reuters",
         },
       ],
       allowedUrls: [
-        "https://www.theguardian.com/technology/nvidia-ai-fab",
-        ...nvidiaPacket.documents.map((d) => d.url),
+        "https://www.reuters.com/technology/nvidia-senate-smuggling",
+        ...syntheticPacket.documents.map((d) => d.url),
       ],
-      evidencePacket: nvidiaPacket,
+      evidencePacket: syntheticPacket,
       depth: "standard",
     });
 
     expect(user).toContain("EVIDENCE_PACKET");
-    expect(user).toMatch(/CoWoS|advanced packaging|power delivery/i);
-    expect(user).toMatch(/overbuild|power-grid|bottleneck/i);
-    expect(user).toContain(nvidiaPacket.packetId);
+    expect(user).toMatch(/smuggl|transshipment|export control|diversion/i);
+    expect(user).toMatch(/porous|non-U\.S\. suppliers|disputed/i);
+    expect(user).toContain(syntheticPacket.packetId);
     expect(user).not.toMatch(/EVIDENCE_PACKET: none/);
   });
 
   it("states when no packet is available so models do not invent research", () => {
     const user = buildCompactAnalyzeUser({
-      clusterTitle: "Chipmakers race to expand AI fabrication capacity",
+      clusterTitle:
+        "Nvidia executives face Senate questions on AI chip smuggling",
       topics: ["technology"],
       sources: [
         {
           articleId: "a1",
           url: "https://example.com/chips",
-          title: "Chipmakers race to expand AI fabrication capacity",
-          snippet: "Foundries outline investment plans.",
+          title:
+            "Nvidia executives face Senate questions on AI chip smuggling",
+          snippet: "Lawmakers pressed executives on diversion risks.",
           publisher: "Example",
         },
       ],

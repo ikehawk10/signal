@@ -21,12 +21,14 @@ import {
   joinStringField,
 } from "./analysis-json-schema.js";
 import { ANALYZE_PROMPT_VERSION, getLlmConfig } from "./config.js";
+import { hashEvidencePacketForInferenceCache } from "./evidence-cache.js";
 import {
   buildAnalysisRepairUser,
   buildCompactAnalyzeSystem,
   buildCompactAnalyzeUser,
 } from "./prompts.js";
 import { buildEvidencePack, predictBudgetForDepth, type ReasoningDepth } from "./depth.js";
+import { getResearchConfig } from "./research/config.js";
 import {
   assessNarrativeGrounding,
   cleanNarrativeProse,
@@ -662,20 +664,16 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
       ? Math.min(cfg.openaiMaxOutputTokens, predictBudgetForDepth(depth, 4096))
       : predictBudgetForDepth(depth, cfg.ollamaNumPredict);
 
-  const packet = input.evidencePacket;
-  const packetCacheKey = packet
-    ? [
-        packet.packetId,
-        packet.workflowVersion ?? "",
-        packet.sufficiency,
-        packet.coverageLabel,
-        String(packet.documents.length),
-        ...packet.supportingEvidence.slice(0, 4),
-        ...packet.historicalContext.slice(0, 3),
-        ...packet.conflictingEvidence.slice(0, 3),
-        ...(packet.researchObjectives ?? []).slice(0, 4),
-      ].join("|")
-    : "no-packet";
+  const researchCfg = getResearchConfig();
+  const packetCacheKey = hashEvidencePacketForInferenceCache(
+    input.evidencePacket,
+    {
+      workflowVersion: input.evidencePacket?.workflowVersion,
+      providerId: researchCfg.providerId,
+      searchEnabled: researchCfg.searchEnabled,
+      searchLimitUsd: researchCfg.searchLimitUsd,
+    },
+  );
 
   const completion = await completeJson({
     system,
@@ -690,7 +688,7 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
       ...input.sources.map((s) => `${s.url}|${s.title}|${s.snippet}`),
       depth,
       pack.sufficiency,
-      // Evidence content + research config must invalidate stale RSS-only caches.
+      // Full synthesis-relevant packet hash (not selective slices).
       packetCacheKey,
     ],
     acceptCached: (content) => tryParseStoryAnalysis(content).ok,

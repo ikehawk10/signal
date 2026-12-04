@@ -7,6 +7,7 @@ export * from "./openai.js";
 export * from "./progress.js";
 export * from "./shortlist.js";
 export * from "./cache.js";
+export * from "./evidence-cache.js";
 export * from "./paths.js";
 export * from "./prose.js";
 export * from "./depth.js";

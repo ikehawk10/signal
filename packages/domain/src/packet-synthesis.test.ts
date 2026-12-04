@@ -14,12 +14,13 @@ import {
 import { buildNarrativeKnowledge } from "./narrative-memory.js";
 import { briefingDigest } from "./story-layers.js";
 
-const nvidiaPacket = EvidencePacketSchema.parse(
+/** Synthetic Senate chip-smuggling packet — not a live edition-v5 replay. */
+const syntheticPacket = EvidencePacketSchema.parse(
   JSON.parse(
     readFileSync(
       path.join(
         path.dirname(fileURLToPath(import.meta.url)),
-        "fixtures/nvidia-research-packet.v5.json",
+        "fixtures/nvidia-senate-smuggling-packet.synthetic.json",
       ),
       "utf8",
     ),
@@ -156,24 +157,27 @@ describe("packet synthesis", () => {
     expect(bad.alarming).toBe(true);
   });
 
-  it("Nvidia saved evidence: before/after briefing understanding lift", () => {
+  it("synthetic Senate smuggling packet: before/after briefing understanding lift", () => {
+    // Correct event theme for edition-v5 Nvidia lead (Senate testimony / chip
+    // smuggling). Fixture is explicitly synthetic — not a persisted live replay.
     const rssOnly = StoryAnalysisSchema.parse({
       whatHappened:
-        "Leading foundries outlined multi-year investment plans for advanced packaging and power delivery due to demand for training clusters.",
+        "Nvidia executives faced Senate questions on whether restricted AI chips are being smuggled to barred buyers.",
       whyItMatters:
-        "AI chip supply shapes who can train frontier models and at what cost.",
-      implications: "Watch foundry capex and customer allocation updates.",
+        "Export-control credibility and AI accelerator access both hinge on diversion enforcement.",
+      implications: "Watch follow-up legislation and company compliance disclosures.",
       claims: [
         {
           id: "c1",
-          text: "Foundries expanding AI packaging capacity",
+          text: "Senate pressed Nvidia on AI chip smuggling",
           label: "claim",
           citations: [
             {
               articleId: "a1",
-              url: "https://www.theguardian.com/technology/nvidia-ai-fab",
-              publisher: "The Guardian",
-              title: "Chipmakers race to expand AI fabrication capacity",
+              url: "https://www.reuters.com/technology/nvidia-senate-smuggling",
+              publisher: "Reuters",
+              title:
+                "Nvidia executives face Senate questions on AI chip smuggling",
             },
           ],
         },
@@ -183,35 +187,40 @@ describe("packet synthesis", () => {
         emotionalLanguage: [],
         selectiveEmphasis: [],
         coverageDifferences: [],
-        summary: "Capacity race framing.",
+        summary: "Hearing-focused framing.",
         confidence: "low",
         evidence: [],
       },
     });
 
     const before = briefingDigest(rssOnly);
-    expect(before.significance).not.toMatch(/CoWoS|substrate|power-grid|overbuild/i);
-    expect(before.implications).not.toMatch(/Disagreement:|Watch: Will packaging/i);
+    expect(before.significance).not.toMatch(
+      /transshipment|falsified end-user|porous|non-U\.S\. suppliers/i,
+    );
+    expect(before.implications).not.toMatch(/Disagreement:|Watch: How large/i);
 
-    const lifted = liftBriefingFromPacket(rssOnly, nvidiaPacket);
-    expect(lifted.whyItMatters).toMatch(/packaging|substrate|constraint|2023/i);
-    expect(lifted.implications).toMatch(/overbuild|power-grid|Watch:/i);
+    const lifted = liftBriefingFromPacket(rssOnly, syntheticPacket);
+    expect(lifted.whyItMatters).toMatch(/diversion|smuggl|export|transshipment/i);
+    expect(lifted.implications).toMatch(/porous|disputed|Watch:/i);
 
-    const after = enrichAnalysisFromPacket(rssOnly, nvidiaPacket);
+    const after = enrichAnalysisFromPacket(rssOnly, syntheticPacket);
     expect(after.usedPacket).toBe(true);
     expect(after.analysis.warnings.some((w) => /RESEARCH_PACKET_CONSUMED/.test(w))).toBe(
       true,
     );
-    expect(after.analysis.layers?.context?.[0] ?? "").toMatch(/packaging|constraint/i);
-    expect(after.analysis.layers?.evidence.some((e) => /CoWoS|NVIDIA/i.test(e))).toBe(
-      true,
+    expect(after.analysis.layers?.context?.[0] ?? "").toMatch(
+      /diversion|smuggl|export/i,
     );
+    expect(
+      after.analysis.layers?.evidence.some((e) =>
+        /transshipment|know-your-customer|smuggl/i.test(e),
+      ),
+    ).toBe(true);
     expect(after.analysis.whyItMatters.length).toBeGreaterThan(
       before.significance.length,
     );
-    // Reader-visible delta: mechanism + disagreement + concrete watchpoint.
     expect(after.analysis.whyItMatters + after.analysis.implications).toMatch(
-      /CoWoS|substrate|overbuild|power-grid|packaging expansions/i,
+      /transshipment|porous|diversion|Watch: How large/i,
     );
   });
 

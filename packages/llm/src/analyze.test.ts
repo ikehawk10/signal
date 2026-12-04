@@ -5,12 +5,13 @@ import { fileURLToPath } from "node:url";
 import { EvidencePacketSchema, StoryAnalysisSchema } from "@signal/domain";
 import { heuristicAnalyze, packetGroundingSources } from "./analyze.js";
 
-const nvidiaPacket = EvidencePacketSchema.parse(
+/** Synthetic Senate chip-smuggling packet — not a live edition-v5 replay. */
+const syntheticPacket = EvidencePacketSchema.parse(
   JSON.parse(
     readFileSync(
       path.join(
         path.dirname(fileURLToPath(import.meta.url)),
-        "../../domain/src/fixtures/nvidia-research-packet.v5.json",
+        "../../domain/src/fixtures/nvidia-senate-smuggling-packet.synthetic.json",
       ),
       "utf8",
     ),
@@ -56,35 +57,39 @@ describe("llm analyze", () => {
     expect(parsed.warnings.some((w) => /DEGRADED/i.test(w))).toBe(true);
   });
 
-  it("consumes Nvidia evidence packet into heuristic briefing layers", () => {
+  it("consumes synthetic Senate smuggling packet into heuristic briefing layers", () => {
     const without = heuristicAnalyze({
-      clusterTitle: "Chipmakers race to expand AI fabrication capacity",
-      topics: ["technology"],
+      clusterTitle:
+        "Nvidia executives face Senate questions on AI chip smuggling",
+      topics: ["technology", "security"],
       sources: [
         {
           articleId: "a1",
-          url: "https://www.theguardian.com/technology/nvidia-ai-fab",
-          title: "Chipmakers race to expand AI fabrication capacity",
+          url: "https://www.reuters.com/technology/nvidia-senate-smuggling",
+          title:
+            "Nvidia executives face Senate questions on AI chip smuggling",
           snippet:
-            "Leading foundries outlined multi-year investment plans for advanced packaging.",
-          publisher: "The Guardian",
+            "Lawmakers pressed company leaders on diversion of restricted accelerators.",
+          publisher: "Reuters",
         },
       ],
     });
     const withPacket = heuristicAnalyze({
-      clusterTitle: "Chipmakers race to expand AI fabrication capacity",
-      topics: ["technology"],
+      clusterTitle:
+        "Nvidia executives face Senate questions on AI chip smuggling",
+      topics: ["technology", "security"],
       sources: [
         {
           articleId: "a1",
-          url: "https://www.theguardian.com/technology/nvidia-ai-fab",
-          title: "Chipmakers race to expand AI fabrication capacity",
+          url: "https://www.reuters.com/technology/nvidia-senate-smuggling",
+          title:
+            "Nvidia executives face Senate questions on AI chip smuggling",
           snippet:
-            "Leading foundries outlined multi-year investment plans for advanced packaging.",
-          publisher: "The Guardian",
+            "Lawmakers pressed company leaders on diversion of restricted accelerators.",
+          publisher: "Reuters",
         },
       ],
-      evidencePacket: nvidiaPacket,
+      evidencePacket: syntheticPacket,
     });
 
     expect(without.analysis.warnings.some((w) => /PACKET_INSUFFICIENT/.test(w))).toBe(
@@ -94,15 +99,15 @@ describe("llm analyze", () => {
       withPacket.analysis.warnings.some((w) => /RESEARCH_PACKET_CONSUMED/.test(w)),
     ).toBe(true);
     expect(withPacket.analysis.layers?.context?.[0] ?? "").toMatch(
-      /packaging|constraint/i,
+      /diversion|smuggl|export/i,
     );
     expect(
       (withPacket.analysis.whyItMatters + withPacket.analysis.implications).length,
     ).toBeGreaterThan(
       (without.analysis.whyItMatters + without.analysis.implications).length,
     );
-    expect(packetGroundingSources(nvidiaPacket).map((s) => s.url)).toContain(
-      nvidiaPacket.documents[0]!.url,
+    expect(packetGroundingSources(syntheticPacket).map((s) => s.url)).toContain(
+      syntheticPacket.documents[0]!.url,
     );
   });
 
