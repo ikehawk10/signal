@@ -18,6 +18,39 @@ describe("personalization", () => {
     briefingLength: 5,
   });
 
+  it("soft-demotes stale clusters without burying consequential floors", () => {
+    const ranked = rankForBriefing(
+      [
+        {
+          id: "fresh-tech",
+          title: "Chipmakers race to expand AI fabrication capacity",
+          topics: ["technology"],
+          globalImportance: 0.6,
+          freshnessHours: 4,
+        },
+        {
+          id: "stale-tech",
+          title: "Older chip packaging investment roundup from last week",
+          topics: ["technology"],
+          globalImportance: 0.61,
+          freshnessHours: 96,
+        },
+        {
+          id: "stale-war",
+          title: "Security council meets over escalating border conflict",
+          topics: ["security"],
+          globalImportance: 0.95,
+          freshnessHours: 120,
+        },
+      ],
+      prefs,
+    );
+    expect(ranked[0]!.id).toBe("stale-war");
+    expect(ranked.findIndex((s) => s.id === "fresh-tech")).toBeLessThan(
+      ranked.findIndex((s) => s.id === "stale-tech"),
+    );
+  });
+
   const stories = [
     {
       id: "ai",

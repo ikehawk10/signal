@@ -13,6 +13,11 @@ export interface RankableStory {
   /** Optional publishers in the cluster — used for briefing source diversity. */
   publishers?: string[];
   /**
+   * Hours since the freshest article in the cluster. Soft-demotes stale leads
+   * without burying globally consequential stories.
+   */
+  freshnessHours?: number;
+  /**
    * Optional engagement/popularity proxy (clicks, shares). Editorial ranking
    * must not prefer this over significance — used only as a soft demotion test aid.
    */
@@ -227,10 +232,19 @@ export function rankForBriefing(
     .map((s) => {
       const relevance = personalRelevance(s, prefs);
       const consequential = s.globalImportance >= floor;
+      // Soft demote stale clusters; consequential floor still protects major stories.
+      const freshnessPenalty =
+        s.freshnessHours == null
+          ? 0
+          : s.freshnessHours > 72
+            ? 0.18
+            : s.freshnessHours > 36
+              ? 0.08
+              : 0;
       // popularityScore is deliberately unused — editorial significance ≠ virality.
       const blended = consequential
-        ? 1.0 + 0.5 * s.globalImportance + 0.2 * relevance
-        : globalW * s.globalImportance + personalW * relevance;
+        ? 1.0 + 0.5 * s.globalImportance + 0.2 * relevance - freshnessPenalty * 0.35
+        : globalW * s.globalImportance + personalW * relevance - freshnessPenalty;
       return { ...s, relevance, blended };
     })
     .sort((a, b) => b.blended - a.blended);

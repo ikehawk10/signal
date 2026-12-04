@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   CITATION_NOT_CORRECTNESS,
+  dedupeWarningMessages,
   factClaimsSmuggleForecast,
   horizonDistinctFromBriefing,
   partitionWarnings,
   summaryLooksPathologicallyTruncated,
   truncateAtWord,
+  warningListKeys,
 } from "./trust.js";
 
 describe("trust helpers", () => {
@@ -78,6 +80,18 @@ describe("trust helpers", () => {
     const out = truncateAtWord("alpha beta gamma delta epsilon", 18);
     expect(out.endsWith("…")).toBe(true);
     expect(out.includes("alp…")).toBe(false);
+  });
+
+  it("assigns unique React keys when identical MIT News AI-permission warnings collide", () => {
+    const twin =
+      "MIT News: aiProcessingPermission=unknown — sanitized RSS/headline fields only; not a license for full-text retention or elevated processing";
+    const keyed = warningListKeys([twin, twin, "Other: ok"]);
+    expect(new Set(keyed.map((k) => k.key)).size).toBe(3);
+    expect(keyed.map((k) => k.warning)).toEqual([twin, twin, "Other: ok"]);
+    expect(dedupeWarningMessages([twin, twin, "Other: ok"])).toEqual([
+      twin,
+      "Other: ok",
+    ]);
   });
 
   it("requires horizon layers distinct from briefing lead", () => {

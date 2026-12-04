@@ -107,8 +107,11 @@ export function applyAcquisitionTiers(
     });
     warnings.push(...acquired.warnings.map((w) => `${a.publisher}: ${w}`));
     const aiGate = aiProcessingGate(feed?.aiProcessingPermission);
+    // One diagnostic per publisher+reason — not one per article (MIT News × N
+    // previously flooded DevPanel with identical React keys / duplicate lines).
+    const aiDiag = `${a.publisher}: ${aiGate.reason}`;
     if (!aiGate.allowSnippetAnalysis) {
-      warnings.push(`${a.publisher}: ${aiGate.reason}`);
+      if (!warnings.includes(aiDiag)) warnings.push(aiDiag);
     }
     let body = acquired.body;
     if (!aiGate.allowSnippetAnalysis) {
@@ -116,8 +119,11 @@ export function applyAcquisitionTiers(
     } else if (!aiGate.allowFullTextRetention) {
       // unknown / restricted AI permission: sanitized RSS fields only — not full retention.
       body = body.slice(0, 600);
-      if (feed?.aiProcessingPermission === "unknown" || !feed?.aiProcessingPermission) {
-        warnings.push(`${a.publisher}: ${aiGate.reason}`);
+      if (
+        (feed?.aiProcessingPermission === "unknown" || !feed?.aiProcessingPermission) &&
+        !warnings.includes(aiDiag)
+      ) {
+        warnings.push(aiDiag);
       }
     }
     out.push({

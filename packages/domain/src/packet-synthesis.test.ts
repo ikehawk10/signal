@@ -1,13 +1,30 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { EvidencePacketSchema } from "./phase4/evidence-packet.js";
 import { StoryAnalysisSchema } from "./schemas.js";
 import {
   assessFollowingFromPacket,
   enrichAnalysisFromPacket,
   filterFabricatedHorizonForecasts,
+  liftBriefingFromPacket,
   scoreDiscoveryWorldview,
 } from "./packet-synthesis.js";
 import { buildNarrativeKnowledge } from "./narrative-memory.js";
+import { briefingDigest } from "./story-layers.js";
+
+const nvidiaPacket = EvidencePacketSchema.parse(
+  JSON.parse(
+    readFileSync(
+      path.join(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "fixtures/nvidia-research-packet.v5.json",
+      ),
+      "utf8",
+    ),
+  ),
+);
 
 function baseAnalysis() {
   return StoryAnalysisSchema.parse({
@@ -137,6 +154,65 @@ describe("packet synthesis", () => {
     expect(good.alarming).toBe(false);
     expect(good.score).toBeGreaterThan(bad.score);
     expect(bad.alarming).toBe(true);
+  });
+
+  it("Nvidia saved evidence: before/after briefing understanding lift", () => {
+    const rssOnly = StoryAnalysisSchema.parse({
+      whatHappened:
+        "Leading foundries outlined multi-year investment plans for advanced packaging and power delivery due to demand for training clusters.",
+      whyItMatters:
+        "AI chip supply shapes who can train frontier models and at what cost.",
+      implications: "Watch foundry capex and customer allocation updates.",
+      claims: [
+        {
+          id: "c1",
+          text: "Foundries expanding AI packaging capacity",
+          label: "claim",
+          citations: [
+            {
+              articleId: "a1",
+              url: "https://www.theguardian.com/technology/nvidia-ai-fab",
+              publisher: "The Guardian",
+              title: "Chipmakers race to expand AI fabrication capacity",
+            },
+          ],
+        },
+      ],
+      framing: {
+        tone: "neutral",
+        emotionalLanguage: [],
+        selectiveEmphasis: [],
+        coverageDifferences: [],
+        summary: "Capacity race framing.",
+        confidence: "low",
+        evidence: [],
+      },
+    });
+
+    const before = briefingDigest(rssOnly);
+    expect(before.significance).not.toMatch(/CoWoS|substrate|power-grid|overbuild/i);
+    expect(before.implications).not.toMatch(/Disagreement:|Watch: Will packaging/i);
+
+    const lifted = liftBriefingFromPacket(rssOnly, nvidiaPacket);
+    expect(lifted.whyItMatters).toMatch(/packaging|substrate|constraint|2023/i);
+    expect(lifted.implications).toMatch(/overbuild|power-grid|Watch:/i);
+
+    const after = enrichAnalysisFromPacket(rssOnly, nvidiaPacket);
+    expect(after.usedPacket).toBe(true);
+    expect(after.analysis.warnings.some((w) => /RESEARCH_PACKET_CONSUMED/.test(w))).toBe(
+      true,
+    );
+    expect(after.analysis.layers?.context?.[0] ?? "").toMatch(/packaging|constraint/i);
+    expect(after.analysis.layers?.evidence.some((e) => /CoWoS|NVIDIA/i.test(e))).toBe(
+      true,
+    );
+    expect(after.analysis.whyItMatters.length).toBeGreaterThan(
+      before.significance.length,
+    );
+    // Reader-visible delta: mechanism + disagreement + concrete watchpoint.
+    expect(after.analysis.whyItMatters + after.analysis.implications).toMatch(
+      /CoWoS|substrate|overbuild|power-grid|packaging expansions/i,
+    );
   });
 
   it("following assessment uses packet conflicts", () => {

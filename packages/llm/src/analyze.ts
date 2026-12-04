@@ -456,6 +456,37 @@ export function tryParseStoryAnalysis(content: string): {
   }
 }
 
+/** Packet documents become citation-grounding sources without inventing lean labels. */
+export function packetGroundingSources(
+  packet: EvidencePacket | null | undefined,
+): AnalyzeSource[] {
+  if (!packet?.documents?.length) return [];
+  return packet.documents.slice(0, 8).map((d) => {
+    const excerpt = packet.excerpts.find((e) => e.sourceDocumentId === d.id);
+    return {
+      articleId: d.id,
+      url: d.url,
+      title: d.title,
+      snippet: (excerpt?.text ?? "").slice(0, 600),
+      publisher: d.publisher,
+    };
+  });
+}
+
+function analysisGroundingSources(input: AnalyzeInput): AnalyzeSource[] {
+  const packetSources = packetGroundingSources(input.evidencePacket);
+  if (!packetSources.length) return input.sources;
+  const seen = new Set(input.sources.map((s) => s.url));
+  return [
+    ...input.sources,
+    ...packetSources.filter((s) => {
+      if (seen.has(s.url)) return false;
+      seen.add(s.url);
+      return true;
+    }),
+  ];
+}
+
 function finalizeLlmAnalysis(
   input: AnalyzeInput,
   analysis: StoryAnalysis,
@@ -467,7 +498,8 @@ function finalizeLlmAnalysis(
     repaired?: boolean;
   },
 ): AnalyzeResult {
-  const allowedUrls = input.sources.map((s) => s.url);
+  const grounding = analysisGroundingSources(input);
+  const allowedUrls = grounding.map((s) => s.url);
   const depth = buildEvidencePack({
     sources: input.sources,
     topics: input.topics,
@@ -516,7 +548,7 @@ function finalizeLlmAnalysis(
     };
   }
 
-  const grounded = stripUngroundedQuoteSpans(analysis.claims, input.sources);
+  const grounded = stripUngroundedQuoteSpans(analysis.claims, grounding);
   analysis.claims = validateClaimCitations(
     grounded.claims.map((c) => ({
       ...c,
@@ -527,8 +559,10 @@ function finalizeLlmAnalysis(
   analysis.evidenceIntegrity = buildEvidenceIntegrity({
     claims: analysis.claims,
     allowedUrls,
-    sources: input.sources,
-    coverageMode: "excerpt",
+    sources: grounding,
+    coverageMode: input.evidencePacket?.documents?.length
+      ? "extended_excerpt"
+      : "excerpt",
   });
   analysis.analysisPass = "single_pass_llm";
   const stages: AnalysisStageResult[] = ANALYSIS_STAGE_ORDER.map((name) =>
@@ -542,7 +576,7 @@ function finalizeLlmAnalysis(
   analysis.stages = stages;
   const narrativeGround = assessNarrativeGrounding(
     `${analysis.whatHappened} ${analysis.whyItMatters}`,
-    input.sources,
+    grounding,
   );
   const fillerHit =
     detectGenericFiller(analysis.whyItMatters) ||
@@ -597,9 +631,10 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
   const cfg = getLlmConfig();
   if (cfg.provider === "heuristic") return null;
 
-  const allowedUrls = input.sources.map((s) => s.url);
+  const grounding = analysisGroundingSources(input);
+  const allowedUrls = grounding.map((s) => s.url);
   const pack = buildEvidencePack({
-    sources: input.sources,
+    sources: grounding,
     topics: input.topics,
     depthOverride: input.depth,
     experienceHints: input.experienceHints,
@@ -614,6 +649,7 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
     horizon: input.experienceHints?.horizon,
     discovery: input.experienceHints?.discovery,
     evidencePack: pack,
+    evidencePacket: input.evidencePacket,
     depth,
   });
 
@@ -626,6 +662,21 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
     cfg.provider === "openai"
       ? Math.min(cfg.openaiMaxOutputTokens, predictBudgetForDepth(depth, 4096))
       : predictBudgetForDepth(depth, cfg.ollamaNumPredict);
+
+  const packet = input.evidencePacket;
+  const packetCacheKey = packet
+    ? [
+        packet.packetId,
+        packet.workflowVersion ?? "",
+        packet.sufficiency,
+        packet.coverageLabel,
+        String(packet.documents.length),
+        ...packet.supportingEvidence.slice(0, 4),
+        ...packet.historicalContext.slice(0, 3),
+        ...packet.conflictingEvidence.slice(0, 3),
+        ...(packet.researchObjectives ?? []).slice(0, 4),
+      ].join("|")
+    : "no-packet";
 
   const completion = await completeJson({
     system,
@@ -640,6 +691,8 @@ async function modelAnalyze(input: AnalyzeInput): Promise<AnalyzeResult | null> 
       ...input.sources.map((s) => `${s.url}|${s.title}|${s.snippet}`),
       depth,
       pack.sufficiency,
+      // Evidence content + research config must invalidate stale RSS-only caches.
+      packetCacheKey,
     ],
     acceptCached: (content) => tryParseStoryAnalysis(content).ok,
   });

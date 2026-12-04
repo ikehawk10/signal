@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { StoryAnalysisSchema } from "@signal/domain";
-import { heuristicAnalyze } from "./analyze.js";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { EvidencePacketSchema, StoryAnalysisSchema } from "@signal/domain";
+import { heuristicAnalyze, packetGroundingSources } from "./analyze.js";
+
+const nvidiaPacket = EvidencePacketSchema.parse(
+  JSON.parse(
+    readFileSync(
+      path.join(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "../../domain/src/fixtures/nvidia-research-packet.v5.json",
+      ),
+      "utf8",
+    ),
+  ),
+);
 
 describe("llm analyze", () => {
   const input = {
@@ -39,6 +54,56 @@ describe("llm analyze", () => {
     expect(stages.every((s) => s.execution === "single_pass_checklist")).toBe(true);
     expect(parsed.evidenceIntegrity?.groundedClaimCount).toBeGreaterThan(0);
     expect(parsed.warnings.some((w) => /DEGRADED/i.test(w))).toBe(true);
+  });
+
+  it("consumes Nvidia evidence packet into heuristic briefing layers", () => {
+    const without = heuristicAnalyze({
+      clusterTitle: "Chipmakers race to expand AI fabrication capacity",
+      topics: ["technology"],
+      sources: [
+        {
+          articleId: "a1",
+          url: "https://www.theguardian.com/technology/nvidia-ai-fab",
+          title: "Chipmakers race to expand AI fabrication capacity",
+          snippet:
+            "Leading foundries outlined multi-year investment plans for advanced packaging.",
+          publisher: "The Guardian",
+        },
+      ],
+    });
+    const withPacket = heuristicAnalyze({
+      clusterTitle: "Chipmakers race to expand AI fabrication capacity",
+      topics: ["technology"],
+      sources: [
+        {
+          articleId: "a1",
+          url: "https://www.theguardian.com/technology/nvidia-ai-fab",
+          title: "Chipmakers race to expand AI fabrication capacity",
+          snippet:
+            "Leading foundries outlined multi-year investment plans for advanced packaging.",
+          publisher: "The Guardian",
+        },
+      ],
+      evidencePacket: nvidiaPacket,
+    });
+
+    expect(without.analysis.warnings.some((w) => /PACKET_INSUFFICIENT/.test(w))).toBe(
+      true,
+    );
+    expect(
+      withPacket.analysis.warnings.some((w) => /RESEARCH_PACKET_CONSUMED/.test(w)),
+    ).toBe(true);
+    expect(withPacket.analysis.layers?.context?.[0] ?? "").toMatch(
+      /packaging|constraint/i,
+    );
+    expect(
+      (withPacket.analysis.whyItMatters + withPacket.analysis.implications).length,
+    ).toBeGreaterThan(
+      (without.analysis.whyItMatters + without.analysis.implications).length,
+    );
+    expect(packetGroundingSources(nvidiaPacket).map((s) => s.url)).toContain(
+      nvidiaPacket.documents[0]!.url,
+    );
   });
 
   it("rejects malformed llm-shaped payloads via zod", () => {
