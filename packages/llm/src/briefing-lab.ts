@@ -79,6 +79,7 @@ import { BriefingLabStageError } from "./briefing-lab-errors.js";
 import {
   CombinedCeilingBudgetTracker,
   LabCombinedBudget,
+  UnifiedCostLedgerStore,
   readSearchSpendFromLedger,
   reconcileSearchSpendReadings,
 } from "./briefing-lab-budget.js";
@@ -307,10 +308,11 @@ export interface RunBriefingLabOptions {
 }
 
 /**
- * Open and reconcile durable research cost ledgers for paid Lab search.
- * Requires file ledger + production DB ledger (unless explicitly skipped).
- * Fail closed if historical spending cannot be read or verified.
- * Does not raise SIGNAL_SEARCH_LIMIT_USD.
+ * Open the unified durable search ledger for paid Lab search.
+ * Production DB (`DrizzleCostLedgerStore`) is authoritative. Unique historical
+ * file-ledger rows are imported without double-counting (merge by entry id).
+ * Every subsequent reservation sees the full merged history via list().
+ * Fail closed if history cannot be read. Does not raise SIGNAL_SEARCH_LIMIT_USD.
  */
 export async function openDurableLabSearchLedger(opts?: {
   ledger?: CostLedgerStore;
@@ -326,64 +328,118 @@ export async function openDurableLabSearchLedger(opts?: {
 }> {
   const reconcileNotes: string[] = [];
 
-  // Primary write ledger for this Lab run (file or injected).
-  let writeLedger: CostLedgerStore;
-  let writeSource: string;
+  let fileLedger: CostLedgerStore | null = null;
+  let fileSource = "file:SIGNAL_DATA_DIR/cost-ledger/cost-stage-ledger.json";
+  if (opts?.ledger && !opts.productionSearchLedger) {
+    // Test/injected single-ledger path — treat as the full history store.
+    const reading = await readSearchSpendFromLedger("injected", opts.ledger);
+    reconcileNotes.push(`search_history:injected=${reading.spentUsd.toFixed(6)}`);
+    return {
+      ledger: opts.ledger,
+      source: "injected",
+      historicalSpentUsd: reading.spentUsd,
+      reconcileNotes,
+    };
+  }
+
   if (opts?.ledger) {
-    writeLedger = opts.ledger;
-    writeSource = "injected";
+    fileLedger = opts.ledger;
+    fileSource = "injected_file_side";
   } else {
     try {
-      writeLedger = new FileCostLedgerStore(opts?.ledgerPath);
-      writeSource =
+      fileLedger = new FileCostLedgerStore(opts?.ledgerPath);
+      fileSource =
         opts?.ledgerPath ?? "file:SIGNAL_DATA_DIR/cost-ledger/cost-stage-ledger.json";
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       throw new BriefingLabStageError(
         "budget",
-        `Historical search spending ledger unreadable (fail-closed): ${message}`,
+        `Historical search spending file ledger unreadable (fail-closed): ${message}`,
       );
     }
   }
 
-  const fileReading = await readSearchSpendFromLedger(writeSource, writeLedger);
-  const readings = [fileReading];
-
   const skipProd =
     opts?.skipProductionLedgerReconcile === true ||
     process.env.SIGNAL_LAB_SKIP_PRODUCTION_LEDGER === "true";
-  if (opts?.productionSearchLedger) {
-    readings.push(
-      await readSearchSpendFromLedger(
-        "production:drizzle_cost_stage_ledger",
-        opts.productionSearchLedger,
-      ),
-    );
-  } else if (!skipProd && !opts?.ledger) {
-    throw new BriefingLabStageError(
-      "budget",
-      "Paid Lab search requires reconciling production DB search history (DrizzleCostLedgerStore) with the file ledger. Pass productionSearchLedger or set SIGNAL_LAB_SKIP_PRODUCTION_LEDGER=true only after founder acknowledgment that DB history is unavailable.",
-    );
-  } else if (skipProd) {
+
+  if (!opts?.productionSearchLedger) {
+    if (!skipProd) {
+      throw new BriefingLabStageError(
+        "budget",
+        "Paid Lab search requires the production DB search ledger (DrizzleCostLedgerStore) as the authoritative store. Pass productionSearchLedger or set SIGNAL_LAB_SKIP_PRODUCTION_LEDGER=true only after founder acknowledgment that DB history is unavailable.",
+      );
+    }
     reconcileNotes.push(
-      "production_ledger_reconcile_skipped:founder_or_test_override",
+      "production_ledger_skipped:founder_or_test_override:file_only",
+    );
+    const reading = await readSearchSpendFromLedger(fileSource, fileLedger);
+    reconcileNotes.push(
+      `search_history:${fileSource}=${reading.spentUsd.toFixed(6)}`,
+    );
+    return {
+      ledger: fileLedger,
+      source: fileSource,
+      historicalSpentUsd: reading.spentUsd,
+      reconcileNotes,
+    };
+  }
+
+  const unified = new UnifiedCostLedgerStore(
+    opts.productionSearchLedger,
+    fileLedger,
+    { mirrorWritesToSecondary: true },
+  );
+  const imported = await unified.importUniqueSecondaryEntries();
+  reconcileNotes.push(...imported.notes);
+  reconcileNotes.push("unified_ledger:authoritative=production:drizzle_cost_stage_ledger");
+
+  // Diagnostic: raw per-source sums (union spend is authoritative).
+  const prodReading = await readSearchSpendFromLedger(
+    "production:drizzle_cost_stage_ledger",
+    opts.productionSearchLedger,
+  );
+  const fileReading = await readSearchSpendFromLedger(fileSource, fileLedger);
+  reconcileNotes.push(
+    `search_history:${prodReading.source}=${prodReading.spentUsd.toFixed(6)}`,
+  );
+  reconcileNotes.push(
+    `search_history:${fileReading.source}=${fileReading.spentUsd.toFixed(6)}`,
+  );
+
+  const acceptMax =
+    opts.acceptLedgerMaxOnDivergence === true ||
+    process.env.SIGNAL_LAB_ACCEPT_LEDGER_MAX === "true";
+  // Soft diagnostic only — union-by-id is the spend used for reservations.
+  try {
+    reconcileSearchSpendReadings({
+      readings: [fileReading, prodReading],
+      acceptMaxOnDivergence: true,
+    });
+  } catch {
+    /* unreachable with acceptMax */
+  }
+  if (
+    Math.abs(prodReading.spentUsd - fileReading.spentUsd) > 0.01 + 1e-9 &&
+    !acceptMax
+  ) {
+    reconcileNotes.push(
+      `search_ledger_sum_divergence:file=$${fileReading.spentUsd.toFixed(4)}:db=$${prodReading.spentUsd.toFixed(4)}:using_unified_union_by_id`,
     );
   }
 
-  const acceptMax =
-    opts?.acceptLedgerMaxOnDivergence === true ||
-    process.env.SIGNAL_LAB_ACCEPT_LEDGER_MAX === "true";
-  const reconciled = reconcileSearchSpendReadings({
-    readings,
-    requireSources: skipProd || opts?.ledger ? undefined : [writeSource, "production:drizzle_cost_stage_ledger"],
-    acceptMaxOnDivergence: acceptMax,
-  });
-  reconcileNotes.push(...reconciled.notes);
+  const historicalSpentUsd = computeSpentUsdFromLedger(
+    await unified.list(),
+    "search",
+  );
+  reconcileNotes.push(
+    `search_history:unified_union=${historicalSpentUsd.toFixed(6)}`,
+  );
 
   return {
-    ledger: writeLedger,
-    source: `${writeSource}+reconciled`,
-    historicalSpentUsd: reconciled.historicalSpentUsd,
+    ledger: unified,
+    source: "unified:production_db+file",
+    historicalSpentUsd,
     reconcileNotes,
   };
 }
@@ -417,10 +473,20 @@ type LabLlmStageResult<T> =
   | { ok: true; value: T; call: LlmCallResult }
   | { ok: false; call: LlmCallResult; diagnostics: LabStageFailureDiagnostics };
 
-async function llmLabSlate(
+export interface LabLlmRequestPayload {
+  system: string;
+  user: string;
+  formatSchema: Record<string, unknown>;
+  numPredict: number;
+  schemaName: string;
+  operation: string;
+}
+
+/** Actual slate request payload (used for both dispatch and cost reservation). */
+export function buildLabSlateRequest(
   cards: LabCandidateCard[],
   prefs: ReturnType<typeof parseLabPrefs>,
-): Promise<LabLlmStageResult<LabSlate>> {
+): LabLlmRequestPayload {
   const cfg = getLlmConfig();
   const system = `You are Signal Briefing Lab's editor-in-chief (${BRIEFING_LAB_PROMPT_VERSION}).
 You have full editorial authority over today's briefing slate.
@@ -462,17 +528,143 @@ Return ONE JSON object:
     })),
   });
 
-  const completion = await completeJson({
+  return {
     system,
     user,
-    operation: "briefing_lab_slate",
-    promptVersion: BRIEFING_LAB_PROMPT_VERSION,
     formatSchema: labFormatSchemaForProvider(cfg.provider, "slate"),
     numPredict:
       cfg.provider === "openai"
         ? Math.min(cfg.openaiMaxOutputTokens, 4096)
         : Math.min(cfg.ollamaNumPredict, 4096),
     schemaName: "signal_briefing_lab_slate",
+    operation: "briefing_lab_slate",
+  };
+}
+
+/** Actual synthesis request payload including research evidence + schema. */
+export function buildLabSynthesizeRequest(input: {
+  card: LabCandidateCard;
+  slateItem: LabSlate["selected"][number];
+  packet?: EvidencePacket | null;
+}): LabLlmRequestPayload {
+  const cfg = getLlmConfig();
+  const system = `You are Signal Briefing Lab's story synthesizer (${BRIEFING_LAB_PROMPT_VERSION}).
+Write natural, engaging journalism from the candidate card and evidence packet only.
+Do NOT invent experts, statistics, dates, or events absent from the materials.
+ANSWER the research objectives when evidence supports answers — do not merely list open questions.
+If evidence is insufficient for an objective, say so briefly under uncertainty without inventing filler.
+Establish WHEN the development occurred (or that dating is unclear) before claiming contemporary relevance.
+Separate layers clearly:
+- facts: established, attributed, dated developments (not publisher-name-only claims)
+- interpretation: why it matters and broader consequences (label as interpretive)
+- uncertainty: genuine gaps and disputes only
+- implications: forward-looking watchpoints grounded in the evidence
+Reader-facing rules:
+- Prefer publisher names in prose; never dump internal document ids into facts/interpretation.
+- citations[] must use readable labels + http(s) urls from the packet when available.
+- sourcesUsed may include document ids for grounding; citations are for the reader.
+Every factual claim MUST list sourceIds drawn only from provided document ids / publishers / urls.
+Return ONE JSON object:
+{"id":"...","rank":1,"headline":"...","facts":"...","interpretation":"...","uncertainty":"...","implications":"...","theme":"...","groupId":"...","whyIncluded":"...","sourcesUsed":["publisher_or_doc"],"factualClaims":[{"text":"...","sourceIds":["..."]}],"citations":[{"label":"Reuters","url":"https://..."}],"packetId":""}`;
+
+  const user = JSON.stringify({
+    researchObjectives: input.slateItem.researchObjectives,
+    editorialBrief:
+      "Leave the reader substantially better informed. Answer questions the slate asked research to resolve.",
+    slate: input.slateItem,
+    card: {
+      id: input.card.id,
+      title: input.card.title,
+      topics: input.card.topics,
+      publishers: input.card.publishers,
+      snippet: input.card.snippet,
+      globalImportance: input.card.globalImportance,
+    },
+    packet: input.packet
+      ? {
+          packetId: input.packet.packetId,
+          sufficiency: input.packet.sufficiency,
+          coverageLabel: input.packet.coverageLabel,
+          supportingEvidence: input.packet.supportingEvidence.slice(0, 8),
+          conflictingEvidence: input.packet.conflictingEvidence.slice(0, 6),
+          historicalContext: input.packet.historicalContext.slice(0, 6),
+          unresolvedQuestions: input.packet.unresolvedQuestions.slice(0, 6),
+          statistics: input.packet.statistics.slice(0, 6),
+          excerpts: input.packet.excerpts.slice(0, 8).map((e) => ({
+            text: e.text.slice(0, 500),
+            sourceDocumentId: e.sourceDocumentId,
+          })),
+          documents: input.packet.documents.slice(0, 8).map((d) => ({
+            id: d.id,
+            publisher: d.publisher,
+            title: d.title.slice(0, 160),
+            url: d.url,
+            sourceClass: d.sourceClass,
+            publishedAt: d.publishedAt,
+            retrievedAt: d.retrievedAt,
+          })),
+        }
+      : null,
+  });
+
+  return {
+    system,
+    user,
+    formatSchema: labFormatSchemaForProvider(cfg.provider, "story"),
+    numPredict: 2048,
+    schemaName: "signal_briefing_lab_story",
+    operation: "briefing_lab_synthesize",
+  };
+}
+
+/** Actual edition-review request payload + schema. */
+export function buildLabReviewRequest(stories: LabStory[]): LabLlmRequestPayload {
+  const cfg = getLlmConfig();
+  const system = `You are Signal Briefing Lab's final edition editor (${BRIEFING_LAB_PROMPT_VERSION}).
+Evaluate the draft slate for redundancy, significance, balance, narrative coherence, and whether each story deserves inclusion.
+You MAY remove weak stories. Keep ideally 5–10; fewer is fine if quality demands it.
+Never invent new story ids. Stories with evidenceStatus other than verified must be removed.
+Return ONE JSON object:
+{"keptIds":["..."],"removed":[{"id":"...","reason":"..."}],"redundancyNotes":[],"balanceNotes":[],"coherenceNotes":[],"significanceNotes":[],"overallNote":"..."}`;
+
+  const user = JSON.stringify({
+    stories: stories.map((s) => ({
+      id: s.id,
+      rank: s.rank,
+      headline: s.headline,
+      theme: s.theme,
+      facts: s.facts.slice(0, 280),
+      interpretation: s.interpretation.slice(0, 200),
+      evidenceStatus: s.evidenceStatus,
+      accuracyGate: s.accuracyGate,
+      accuracyGateReasons: s.accuracyGateReasons,
+      plausibility: s.plausibility,
+    })),
+  });
+
+  return {
+    system,
+    user,
+    formatSchema: labFormatSchemaForProvider(cfg.provider, "review"),
+    numPredict: 2048,
+    schemaName: "signal_briefing_lab_review",
+    operation: "briefing_lab_edition_review",
+  };
+}
+
+async function llmLabSlate(
+  cards: LabCandidateCard[],
+  prefs: ReturnType<typeof parseLabPrefs>,
+): Promise<LabLlmStageResult<LabSlate>> {
+  const req = buildLabSlateRequest(cards, prefs);
+  const completion = await completeJson({
+    system: req.system,
+    user: req.user,
+    operation: req.operation,
+    promptVersion: BRIEFING_LAB_PROMPT_VERSION,
+    formatSchema: req.formatSchema,
+    numPredict: req.numPredict,
+    schemaName: req.schemaName,
     cacheParts: ["lab-slate", String(cards.length), String(prefs.briefingLength)],
     acceptCached: safeAcceptCached(
       (content) => LabSlateSchema.safeParse(JSON.parse(content)).success,
@@ -536,74 +728,15 @@ async function llmLabSynthesize(input: {
   slateItem: LabSlate["selected"][number];
   packet?: EvidencePacket | null;
 }): Promise<LabLlmStageResult<LabStory>> {
-  const cfg = getLlmConfig();
-  const system = `You are Signal Briefing Lab's story synthesizer (${BRIEFING_LAB_PROMPT_VERSION}).
-Write natural, engaging journalism from the candidate card and evidence packet only.
-Do NOT invent experts, statistics, dates, or events absent from the materials.
-ANSWER the research objectives when evidence supports answers — do not merely list open questions.
-If evidence is insufficient for an objective, say so briefly under uncertainty without inventing filler.
-Establish WHEN the development occurred (or that dating is unclear) before claiming contemporary relevance.
-Separate layers clearly:
-- facts: established, attributed, dated developments (not publisher-name-only claims)
-- interpretation: why it matters and broader consequences (label as interpretive)
-- uncertainty: genuine gaps and disputes only
-- implications: forward-looking watchpoints grounded in the evidence
-Reader-facing rules:
-- Prefer publisher names in prose; never dump internal document ids into facts/interpretation.
-- citations[] must use readable labels + http(s) urls from the packet when available.
-- sourcesUsed may include document ids for grounding; citations are for the reader.
-Every factual claim MUST list sourceIds drawn only from provided document ids / publishers / urls.
-Return ONE JSON object:
-{"id":"...","rank":1,"headline":"...","facts":"...","interpretation":"...","uncertainty":"...","implications":"...","theme":"...","groupId":"...","whyIncluded":"...","sourcesUsed":["publisher_or_doc"],"factualClaims":[{"text":"...","sourceIds":["..."]}],"citations":[{"label":"Reuters","url":"https://..."}],"packetId":""}`;
-
-  const user = JSON.stringify({
-    researchObjectives: input.slateItem.researchObjectives,
-    editorialBrief:
-      "Leave the reader substantially better informed. Answer questions the slate asked research to resolve.",
-    slate: input.slateItem,
-    card: {
-      id: input.card.id,
-      title: input.card.title,
-      topics: input.card.topics,
-      publishers: input.card.publishers,
-      snippet: input.card.snippet,
-      globalImportance: input.card.globalImportance,
-    },
-    packet: input.packet
-      ? {
-          packetId: input.packet.packetId,
-          sufficiency: input.packet.sufficiency,
-          coverageLabel: input.packet.coverageLabel,
-          supportingEvidence: input.packet.supportingEvidence.slice(0, 8),
-          conflictingEvidence: input.packet.conflictingEvidence.slice(0, 6),
-          historicalContext: input.packet.historicalContext.slice(0, 6),
-          unresolvedQuestions: input.packet.unresolvedQuestions.slice(0, 6),
-          statistics: input.packet.statistics.slice(0, 6),
-          excerpts: input.packet.excerpts.slice(0, 8).map((e) => ({
-            text: e.text.slice(0, 500),
-            sourceDocumentId: e.sourceDocumentId,
-          })),
-          documents: input.packet.documents.slice(0, 8).map((d) => ({
-            id: d.id,
-            publisher: d.publisher,
-            title: d.title.slice(0, 160),
-            url: d.url,
-            sourceClass: d.sourceClass,
-            publishedAt: d.publishedAt,
-            retrievedAt: d.retrievedAt,
-          })),
-        }
-      : null,
-  });
-
+  const req = buildLabSynthesizeRequest(input);
   const completion = await completeJson({
-    system,
-    user,
-    operation: "briefing_lab_synthesize",
+    system: req.system,
+    user: req.user,
+    operation: req.operation,
     promptVersion: BRIEFING_LAB_PROMPT_VERSION,
-    formatSchema: labFormatSchemaForProvider(cfg.provider, "story"),
-    numPredict: 2048,
-    schemaName: "signal_briefing_lab_story",
+    formatSchema: req.formatSchema,
+    numPredict: req.numPredict,
+    schemaName: req.schemaName,
     cacheParts: [
       "lab-synth",
       input.card.id,
@@ -687,37 +820,15 @@ Return ONE JSON object:
 async function llmEditionReview(
   stories: LabStory[],
 ): Promise<LabLlmStageResult<LabEditionReview>> {
-  const cfg = getLlmConfig();
-  const system = `You are Signal Briefing Lab's final edition editor (${BRIEFING_LAB_PROMPT_VERSION}).
-Evaluate the draft slate for redundancy, significance, balance, narrative coherence, and whether each story deserves inclusion.
-You MAY remove weak stories. Keep ideally 5–10; fewer is fine if quality demands it.
-Never invent new story ids. Stories with evidenceStatus other than verified must be removed.
-Return ONE JSON object:
-{"keptIds":["..."],"removed":[{"id":"...","reason":"..."}],"redundancyNotes":[],"balanceNotes":[],"coherenceNotes":[],"significanceNotes":[],"overallNote":"..."}`;
-
-  const user = JSON.stringify({
-    stories: stories.map((s) => ({
-      id: s.id,
-      rank: s.rank,
-      headline: s.headline,
-      theme: s.theme,
-      facts: s.facts.slice(0, 280),
-      interpretation: s.interpretation.slice(0, 200),
-      evidenceStatus: s.evidenceStatus,
-      accuracyGate: s.accuracyGate,
-      accuracyGateReasons: s.accuracyGateReasons,
-      plausibility: s.plausibility,
-    })),
-  });
-
+  const req = buildLabReviewRequest(stories);
   const completion = await completeJson({
-    system,
-    user,
-    operation: "briefing_lab_edition_review",
+    system: req.system,
+    user: req.user,
+    operation: req.operation,
     promptVersion: BRIEFING_LAB_PROMPT_VERSION,
-    formatSchema: labFormatSchemaForProvider(cfg.provider, "review"),
-    numPredict: 2048,
-    schemaName: "signal_briefing_lab_review",
+    formatSchema: req.formatSchema,
+    numPredict: req.numPredict,
+    schemaName: req.schemaName,
     cacheParts: ["lab-review", ...stories.map((s) => s.id)],
     acceptCached: safeAcceptCached(
       (content) => LabEditionReviewSchema.safeParse(JSON.parse(content)).success,
@@ -1242,12 +1353,14 @@ export async function runBriefingLab(
       `SLATE_LOCKED_REPLAY: reused ${selected.length} stories from Experiment A (research is the experimental variable).`,
     );
   } else if (useLlm) {
+    const slateReq = buildLabSlateRequest(cards, prefs);
     const slateReserve =
       combinedBudget && paidEditorialMode
         ? combinedBudget.estimateInferenceReserve({
-            system: "briefing_lab_slate",
-            user: cards.map((c) => c.id + c.title).join("|"),
-            numPredict: 4096,
+            system: slateReq.system,
+            user: slateReq.user,
+            formatSchema: slateReq.formatSchema,
+            numPredict: slateReq.numPredict,
           })
         : 0;
     if (combinedBudget && paidEditorialMode) {
@@ -1367,12 +1480,18 @@ export async function runBriefingLab(
     if (packet) usedPackets.set(card.id, packet);
 
     if (useLlm) {
+      const synthReq = buildLabSynthesizeRequest({
+        card,
+        slateItem: item,
+        packet,
+      });
       const synthReserve =
         combinedBudget && paidEditorialMode
           ? combinedBudget.estimateInferenceReserve({
-              system: "briefing_lab_synthesize",
-              user: `${card.title}${card.snippet}${packet?.packetId ?? ""}`.repeat(2),
-              numPredict: 2048,
+              system: synthReq.system,
+              user: synthReq.user,
+              formatSchema: synthReq.formatSchema,
+              numPredict: synthReq.numPredict,
             })
           : 0;
       if (combinedBudget && paidEditorialMode) {
@@ -1424,12 +1543,14 @@ export async function runBriefingLab(
   let editionReview: LabEditionReview;
   let reviewMethod: LabStageMethod;
   if (useLlm) {
+    const reviewReq = buildLabReviewRequest(gated);
     const reviewReserve =
       combinedBudget && paidEditorialMode
         ? combinedBudget.estimateInferenceReserve({
-            system: "briefing_lab_edition_review",
-            user: gated.map((s) => s.id + s.headline + s.facts).join("|"),
-            numPredict: 2048,
+            system: reviewReq.system,
+            user: reviewReq.user,
+            formatSchema: reviewReq.formatSchema,
+            numPredict: reviewReq.numPredict,
           })
         : 0;
     if (combinedBudget && paidEditorialMode) {
@@ -1709,6 +1830,245 @@ export async function runBriefingLab(
   }
 
   return result;
+}
+
+export interface LabPreflightReport {
+  readOnly: true;
+  paidCallsExecuted: false;
+  lockedSlate: boolean;
+  storyCount: number;
+  ledgerSource: string;
+  historicalSearchSpentUsd: number;
+  cumulativeSearchLimitUsd: number;
+  cumulativeSearchRemainingUsd: number;
+  combinedLimitUsd: number;
+  editionSearchCapUsd: number;
+  projected: {
+    searchWorstCaseUsd: number;
+    inferenceWorstCaseUsd: number;
+    totalWorstCaseUsd: number;
+    perStorySearchReserveUsd: number;
+    stages: Array<{ stage: string; estimatedUsd: number }>;
+  };
+  canDispatchPaidSearch: boolean;
+  canAffordProjectedCombined: boolean;
+  notes: string[];
+  reconcileNotes: string[];
+}
+
+/**
+ * Read-only Experiment B cost/authorization preflight.
+ * Reports historical search spend, remaining ceilings, and projected costs
+ * from actual request payloads. Never dispatches paid search or inference.
+ */
+export async function preflightBriefingLab(opts: {
+  dump: BriefingLabDump;
+  lockedSlate?: LabSlate;
+  combinedLimitUsd?: number;
+  costLedger?: CostLedgerStore;
+  costLedgerPath?: string;
+  productionSearchLedger?: CostLedgerStore;
+  skipProductionLedgerReconcile?: boolean;
+  candidateMin?: number;
+  candidateMax?: number;
+}): Promise<LabPreflightReport> {
+  const notes: string[] = [];
+  const dump = opts.dump;
+  const prefs = parseLabPrefs(dump);
+  const researchCfg = getResearchConfig();
+  const combinedLimitUsd = Math.max(
+    0,
+    Number(
+      opts.combinedLimitUsd ?? process.env.SIGNAL_LAB_COMBINED_LIMIT_USD ?? 0.75,
+    ) || 0.75,
+  );
+  // Preflight reports the founder cumulative ceiling from env even when this
+  // process has not opted into live paid search (read-only planning).
+  const searchLimitUsd = Math.max(
+    0,
+    Number(process.env.SIGNAL_SEARCH_LIMIT_USD ?? researchCfg.searchLimitUsd) ||
+      researchCfg.searchLimitUsd ||
+      0,
+  );
+  const editionCapUsd = Math.max(
+    0,
+    Number(
+      process.env.SIGNAL_EDITION_RESEARCH_LIMIT_USD ??
+        researchCfg.bounds.editionResearchSpendingUsd ??
+        0.35,
+    ) || 0.35,
+  );
+
+  const opened = await openDurableLabSearchLedger({
+    ledger: opts.costLedger,
+    ledgerPath: opts.costLedgerPath,
+    productionSearchLedger: opts.productionSearchLedger,
+    skipProductionLedgerReconcile: opts.skipProductionLedgerReconcile,
+  });
+
+  const historicalSearchSpentUsd = opened.historicalSpentUsd;
+  const cumulativeSearchRemainingUsd = Math.max(
+    0,
+    searchLimitUsd - historicalSearchSpentUsd,
+  );
+  const canDispatchPaidSearch =
+    searchLimitUsd <= 0 ||
+    historicalSearchSpentUsd + 1e-9 < searchLimitUsd;
+
+  const sampled = sampleLabCandidatePool(dump, prefs, {
+    min: opts.candidateMin,
+    max: opts.candidateMax,
+  });
+  const cards = [...sampled.cards];
+  const cardMap = new Map(cards.map((c) => [c.id, c]));
+  const cachedPackets = packetsByClusterId(dump);
+
+  let selected: LabSlate["selected"];
+  let lockedSlate = false;
+  if (opts.lockedSlate) {
+    lockedSlate = true;
+    const allow = new Set(cards.map((c) => c.id));
+    for (const row of dump.corpus?.clusters ?? dump.stories ?? []) {
+      if (row?.id) allow.add(String(row.id));
+    }
+    selected = opts.lockedSlate.selected.filter((s) => allow.has(s.id));
+    notes.push(`locked_slate:${selected.length}_stories`);
+  } else {
+    const slate = heuristicLabSlate(cards, prefs);
+    selected = slate.selected;
+    notes.push("slate_projection:heuristic_placeholder_not_locked");
+  }
+
+  const healthReserve = worstCaseHealthReserveUsd(researchCfg.providerId);
+  const searchReserve = worstCaseSearchReserveUsd(
+    researchCfg.providerId,
+    researchCfg.maxRetries,
+  );
+  const perStorySearch = healthReserve + searchReserve;
+  // Cap projected paid search by remaining cumulative + edition affordability.
+  const affordableByCumulative =
+    searchLimitUsd <= 0
+      ? selected.length
+      : Math.floor(cumulativeSearchRemainingUsd / Math.max(perStorySearch, 1e-9));
+  const affordableByEdition = Math.floor(
+    editionCapUsd / Math.max(perStorySearch, 1e-9),
+  );
+  const projectedSearchStories = canDispatchPaidSearch
+    ? Math.min(selected.length, affordableByCumulative, affordableByEdition)
+    : 0;
+  const searchWorstCaseUsd = Number(
+    (projectedSearchStories * perStorySearch).toFixed(6),
+  );
+
+  // Inference projection from actual payloads (evidence + schema).
+  // limitUsd=0 skips usage-ledger health gate; we only need estimate helpers.
+  const scratchBudget = new LabCombinedBudget(0);
+  const stages: Array<{ stage: string; estimatedUsd: number }> = [];
+  let inferenceWorstCaseUsd = 0;
+
+  if (!lockedSlate) {
+    const slateReq = buildLabSlateRequest(cards, prefs);
+    const slateUsd = scratchBudget.estimateInferenceReserve({
+      system: slateReq.system,
+      user: slateReq.user,
+      formatSchema: slateReq.formatSchema,
+      numPredict: slateReq.numPredict,
+    });
+    stages.push({ stage: "slate", estimatedUsd: slateUsd });
+    inferenceWorstCaseUsd += slateUsd;
+  } else {
+    notes.push("slate_inference:skipped_locked_from_experiment_a");
+  }
+
+  const draftForReview: LabStory[] = [];
+  for (const item of selected) {
+    const card = cardMap.get(item.id) ?? {
+      id: item.id,
+      title: item.id,
+      topics: [] as string[],
+      publishers: [] as string[],
+      sourceCount: 1,
+      globalImportance: 0.5,
+      discoveryScore: 0.3,
+      snippet: "",
+      previouslyReported: false,
+      materialUpdate: false,
+      inProductionBriefing: false,
+      stratum: "production_anchor" as const,
+    };
+    const packet = cachedPackets.get(item.id) ?? null;
+    const synthReq = buildLabSynthesizeRequest({
+      card,
+      slateItem: item,
+      packet,
+    });
+    const synthUsd = scratchBudget.estimateInferenceReserve({
+      system: synthReq.system,
+      user: synthReq.user,
+      formatSchema: synthReq.formatSchema,
+      numPredict: synthReq.numPredict,
+    });
+    stages.push({ stage: `synthesis:${item.id}`, estimatedUsd: synthUsd });
+    inferenceWorstCaseUsd += synthUsd;
+    draftForReview.push(
+      heuristicLabSynthesize({ card, slateItem: item, packet }),
+    );
+  }
+
+  const reviewReq = buildLabReviewRequest(draftForReview);
+  const reviewUsd = scratchBudget.estimateInferenceReserve({
+    system: reviewReq.system,
+    user: reviewReq.user,
+    formatSchema: reviewReq.formatSchema,
+    numPredict: reviewReq.numPredict,
+  });
+  stages.push({ stage: "edition_review", estimatedUsd: reviewUsd });
+  inferenceWorstCaseUsd += reviewUsd;
+  inferenceWorstCaseUsd = Number(inferenceWorstCaseUsd.toFixed(6));
+
+  const totalWorstCaseUsd = Number(
+    (searchWorstCaseUsd + inferenceWorstCaseUsd).toFixed(6),
+  );
+  const canAffordProjectedCombined =
+    combinedLimitUsd <= 0 || totalWorstCaseUsd <= combinedLimitUsd + 1e-9;
+
+  if (!canDispatchPaidSearch) {
+    notes.push(
+      `paid_search_blocked:cumulative_exhausted historical=$${historicalSearchSpentUsd.toFixed(4)} limit=$${searchLimitUsd.toFixed(4)}`,
+    );
+  }
+  if (!canAffordProjectedCombined) {
+    notes.push(
+      `projected_combined_over_limit:$${totalWorstCaseUsd.toFixed(4)}>$${combinedLimitUsd.toFixed(4)}`,
+    );
+  }
+  notes.push("preflight:read_only:no_paid_calls");
+
+  return {
+    readOnly: true,
+    paidCallsExecuted: false,
+    lockedSlate,
+    storyCount: selected.length,
+    ledgerSource: opened.source,
+    historicalSearchSpentUsd: Number(historicalSearchSpentUsd.toFixed(6)),
+    cumulativeSearchLimitUsd: searchLimitUsd,
+    cumulativeSearchRemainingUsd: Number(
+      cumulativeSearchRemainingUsd.toFixed(6),
+    ),
+    combinedLimitUsd,
+    editionSearchCapUsd: editionCapUsd,
+    projected: {
+      searchWorstCaseUsd,
+      inferenceWorstCaseUsd,
+      totalWorstCaseUsd,
+      perStorySearchReserveUsd: Number(perStorySearch.toFixed(6)),
+      stages,
+    },
+    canDispatchPaidSearch,
+    canAffordProjectedCombined,
+    notes,
+    reconcileNotes: opened.reconcileNotes,
+  };
 }
 
 export { lockedSlateFromLabResult, compareLabExperiments };

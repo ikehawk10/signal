@@ -100,7 +100,22 @@ pnpm briefing:lab -- \
 | Edition search | **$0.45** | `SIGNAL_EDITION_RESEARCH_LIMIT_USD` (renewable per Lab run) |
 | Cumulative search | **$1.00** (exhausted) | Keep `SIGNAL_SEARCH_LIMIT_USD=1` unless the founder **explicitly** authorizes a higher amount. History is never erased. |
 
-Lab reconciles **production DB** (`DrizzleCostLedgerStore` / `cost_stage_ledger`) with the **file** ledger before paid search. Missing or divergent history **fails closed**. Do not set `SIGNAL_SEARCH_LIMIT_USD=10` to unblock Exp B — that silently expands the exhausted $1 ceiling.
+**Unified search ledger:** production DB (`DrizzleCostLedgerStore` / `cost_stage_ledger`) is authoritative. Unique historical rows from the Lab file ledger are imported by entry id (no double-counting). Every paid search reservation sees the full merged history. Missing history **fails closed**. Do not set `SIGNAL_SEARCH_LIMIT_USD=10` to unblock Exp B — that silently expands the exhausted $1 ceiling.
+
+Inference reserves use the **actual request payload** (system + user including research evidence + JSON schema), not abbreviated prompt stubs.
+
+**Read-only preflight** (no paid calls):
+
+```bash
+pnpm briefing:lab -- \
+  --preflight \
+  --in "$REPO_ROOT/edition-export.json" \
+  --slate-from "$REPO_ROOT/lab-out-cached-paid/lab-result.json" \
+  --combined-limit 0.75 \
+  --out "$REPO_ROOT/lab-out-preflight"
+```
+
+Writes `lab-preflight.json` with historical search spend, remaining cumulative/combined authorization, and projected Experiment B search + inference costs.
 
 If cumulative search is already exhausted at $1, paid search will not dispatch until the founder authorizes a new cumulative amount; paid inference under the $0.75 combined ceiling can still run on cached packets with the locked slate.
 
@@ -120,7 +135,7 @@ Outputs: `$REPO_ROOT/lab-out-fresh-paid/{briefing.md,lab-result.json,ab-compare.
 
 | Limit | Env | Meaning |
 | --- | --- | --- |
-| **Cumulative ceiling** | `SIGNAL_SEARCH_LIMIT_USD` | Founder-authorized experiment total across runs. Loaded from the durable `FileCostLedgerStore` (`SIGNAL_DATA_DIR/cost-ledger/cost-stage-ledger.json`). History is never erased. |
+| **Cumulative ceiling** | `SIGNAL_SEARCH_LIMIT_USD` | Founder-authorized experiment total across runs. Loaded from the unified ledger (production DB + unique file history). History is never erased. |
 | **Edition / Lab-run cap** | `SIGNAL_EDITION_RESEARCH_LIMIT_USD` | Renewable per Lab execution. Independent of cumulative history. |
 
 Paid Lab search **fails closed** if the durable ledger cannot be read. If cumulative history already meets/exceeds `SIGNAL_SEARCH_LIMIT_USD`, **no paid search is dispatched**. Actual spend is never clamped to the remaining budget — overages are reported as `budgetViolations` in `_meta.costs.search`.

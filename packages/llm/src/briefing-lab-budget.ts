@@ -1,8 +1,12 @@
 /**
- * Briefing Lab combined budget + search-history reconciliation.
+ * Briefing Lab combined budget + unified search-spend ledger.
  * Fail-closed when authorization/history cannot be verified.
  */
-import type { BudgetEnvelope, CostStage } from "@signal/domain";
+import type {
+  BudgetEnvelope,
+  CostLedgerEntry,
+  CostStage,
+} from "@signal/domain";
 import {
   ResearchBudgetTracker,
   computeSpentUsd as computeSpentUsdFromLedger,
@@ -17,9 +21,151 @@ import {
   getUsageTotals,
   summarizeRunLedger,
 } from "./provider.js";
-import { estimateReservedCostUsd } from "./tokens.js";
+import { estimateReservedCostUsd, estimateTokens } from "./tokens.js";
 import { getLlmConfig } from "./config.js";
 import { BriefingLabStageError } from "./briefing-lab-errors.js";
+
+/**
+ * Merge ledger rows by entry id. Primary (production DB) wins on conflicts;
+ * secondary-only rows are preserved without double-counting.
+ */
+export function mergeCostLedgerEntriesById(
+  primary: CostLedgerEntry[],
+  secondary: CostLedgerEntry[],
+): {
+  merged: CostLedgerEntry[];
+  secondaryOnly: CostLedgerEntry[];
+  sharedIds: string[];
+} {
+  const byId = new Map<string, CostLedgerEntry>();
+  for (const e of primary) byId.set(e.id, e);
+  const sharedIds: string[] = [];
+  const secondaryOnly: CostLedgerEntry[] = [];
+  for (const e of secondary) {
+    if (byId.has(e.id)) {
+      sharedIds.push(e.id);
+      continue;
+    }
+    secondaryOnly.push(e);
+    byId.set(e.id, e);
+  }
+  const merged = [...byId.values()].sort((a, b) =>
+    a.createdAt.localeCompare(b.createdAt),
+  );
+  return { merged, secondaryOnly, sharedIds };
+}
+
+/**
+ * Unified search-spend ledger: production DB is authoritative for writes.
+ * Unique historical file-ledger rows are imported into primary (no double-count).
+ * list() always returns the id-union so every reservation sees full history.
+ */
+export class UnifiedCostLedgerStore implements CostLedgerStore {
+  readonly primary: CostLedgerStore;
+  readonly secondary: CostLedgerStore | null;
+  private readonly mirrorWritesToSecondary: boolean;
+  private importedSecondaryIds = new Set<string>();
+
+  constructor(
+    primary: CostLedgerStore,
+    secondary: CostLedgerStore | null = null,
+    opts?: { mirrorWritesToSecondary?: boolean },
+  ) {
+    this.primary = primary;
+    this.secondary = secondary;
+    this.mirrorWritesToSecondary = opts?.mirrorWritesToSecondary ?? true;
+  }
+
+  /**
+   * Persist secondary-only rows into the authoritative primary store.
+   * Idempotent: duplicate ids are skipped by store.append / local set.
+   */
+  async importUniqueSecondaryEntries(): Promise<{
+    importedIds: string[];
+    sharedIds: string[];
+    notes: string[];
+  }> {
+    const notes: string[] = [];
+    if (!this.secondary) {
+      notes.push("unified_ledger:no_secondary_file_ledger");
+      return { importedIds: [], sharedIds: [], notes };
+    }
+    let primaryEntries: CostLedgerEntry[];
+    let secondaryEntries: CostLedgerEntry[];
+    try {
+      primaryEntries = await this.primary.list();
+      secondaryEntries = await this.secondary.list();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new BriefingLabStageError(
+        "budget",
+        `Unified search ledger unreadable during merge (fail-closed): ${message}`,
+      );
+    }
+    const { secondaryOnly, sharedIds } = mergeCostLedgerEntriesById(
+      primaryEntries,
+      secondaryEntries,
+    );
+    const importedIds: string[] = [];
+    for (const entry of secondaryOnly) {
+      if (this.importedSecondaryIds.has(entry.id)) continue;
+      await this.primary.append(entry);
+      this.importedSecondaryIds.add(entry.id);
+      importedIds.push(entry.id);
+    }
+    notes.push(
+      `unified_ledger:primary_entries=${primaryEntries.length}:secondary_entries=${secondaryEntries.length}:imported=${importedIds.length}:shared=${sharedIds.length}`,
+    );
+    if (importedIds.length > 0) {
+      notes.push(
+        `unified_ledger:imported_secondary_ids=${importedIds.slice(0, 12).join(",")}${importedIds.length > 12 ? ",…" : ""}`,
+      );
+    }
+    return { importedIds, sharedIds, notes };
+  }
+
+  async list(): Promise<CostLedgerEntry[]> {
+    const primaryEntries = await this.primary.list();
+    if (!this.secondary) return primaryEntries;
+    let secondaryEntries: CostLedgerEntry[];
+    try {
+      secondaryEntries = await this.secondary.list();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new BriefingLabStageError(
+        "budget",
+        `Unified search ledger secondary (file) unreadable (fail-closed): ${message}`,
+      );
+    }
+    return mergeCostLedgerEntriesById(primaryEntries, secondaryEntries).merged;
+  }
+
+  async append(entry: CostLedgerEntry): Promise<void> {
+    await this.primary.append(entry);
+    if (this.secondary && this.mirrorWritesToSecondary) {
+      try {
+        await this.secondary.append(entry);
+      } catch {
+        // Primary is authoritative; file mirror failure must not erase DB history.
+      }
+    }
+  }
+
+  async updateEntry(entry: CostLedgerEntry): Promise<void> {
+    await this.primary.updateEntry(entry);
+    if (this.secondary && this.mirrorWritesToSecondary) {
+      try {
+        await this.secondary.updateEntry(entry);
+      } catch {
+        // Primary is authoritative.
+      }
+    }
+  }
+
+  withLock<T>(fn: () => Promise<T>): Promise<T> {
+    return this.primary.withLock(fn);
+  }
+}
 
 export interface LabSpendReading {
   source: string;
@@ -191,15 +337,22 @@ export class LabCombinedBudget {
     this.searchSpendUsd += Math.max(0, actualUsd);
   }
 
+  /**
+   * Reserve from the actual request payload (system + user + JSON schema),
+   * not an abbreviated prompt stub. Matches paid OpenAI dispatch sizing.
+   */
   estimateInferenceReserve(opts: {
     system: string;
     user: string;
+    formatSchema?: Record<string, unknown>;
     numPredict: number;
   }): number {
     const cfg = getLlmConfig();
     const model = cfg.openaiModel;
-    // Rough token estimate without importing full tokenizer twice.
-    const inputTokensEst = Math.ceil((opts.system.length + opts.user.length) / 4);
+    const schemaText = opts.formatSchema
+      ? JSON.stringify(opts.formatSchema)
+      : "";
+    const inputTokensEst = estimateTokens(opts.system + opts.user + schemaText);
     return estimateReservedCostUsd(model, inputTokensEst, opts.numPredict);
   }
 

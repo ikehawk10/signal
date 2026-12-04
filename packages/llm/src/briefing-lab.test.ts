@@ -14,14 +14,23 @@ import {
   type ResearchQuery,
 } from "@signal/domain";
 import {
+  lockedSlateFromLabResult,
+  parseLabPrefs,
+} from "@signal/domain";
+import {
   BRIEFING_LAB_PROMPT_VERSION,
   BriefingLabStageError,
+  buildLabSlateRequest,
+  buildLabSynthesizeRequest,
   openDurableLabSearchLedger,
+  preflightBriefingLab,
   runBriefingLab,
 } from "./briefing-lab.js";
 import {
   CombinedCeilingBudgetTracker,
   LabCombinedBudget,
+  UnifiedCostLedgerStore,
+  mergeCostLedgerEntriesById,
   reconcileSearchSpendReadings,
 } from "./briefing-lab-budget.js";
 import {
@@ -732,5 +741,177 @@ describe("Briefing Lab paid search budget", () => {
     const spent = computeSpentUsd(await ledger.list(), "search");
     expect(spent).toBeGreaterThan(0);
     expect(mock.searchCalls).toBeGreaterThanOrEqual(1);
+  });
+});
+
+function searchEntry(
+  id: string,
+  actualUsd: number,
+  createdAt = "2026-03-01T00:00:00.000Z",
+): CostLedgerEntry {
+  return CostLedgerEntrySchema.parse({
+    id,
+    stage: "search",
+    provider: "tavily",
+    estimatedUsd: actualUsd,
+    actualUsd,
+    billingStatus: "confirmed",
+    unitKind: "usd_direct",
+    units: 1,
+    createdAt,
+  });
+}
+
+describe("Briefing Lab unified search ledger", () => {
+  it("merges unique file rows into production without double-counting shared ids", async () => {
+    const shared = searchEntry("cost_shared", 0.4);
+    const dbOnly = searchEntry("cost_db_only", 0.3, "2026-03-02T00:00:00.000Z");
+    const fileOnly = searchEntry(
+      "cost_file_only",
+      0.25,
+      "2026-03-03T00:00:00.000Z",
+    );
+    const production = new MemoryCostLedgerStore([shared, dbOnly]);
+    const file = new MemoryCostLedgerStore([
+      { ...shared, actualUsd: 0.4 },
+      fileOnly,
+    ]);
+
+    const merged = mergeCostLedgerEntriesById(
+      await production.list(),
+      await file.list(),
+    );
+    expect(merged.sharedIds).toEqual(["cost_shared"]);
+    expect(merged.secondaryOnly.map((e) => e.id)).toEqual(["cost_file_only"]);
+    expect(computeSpentUsd(merged.merged, "search")).toBeCloseTo(0.95, 5);
+
+    const opened = await openDurableLabSearchLedger({
+      ledger: file,
+      productionSearchLedger: production,
+    });
+    expect(opened.source).toContain("unified");
+    expect(opened.historicalSpentUsd).toBeCloseTo(0.95, 5);
+    // Unique file row imported into authoritative production store.
+    expect((await production.list()).some((e) => e.id === "cost_file_only")).toBe(
+      true,
+    );
+    // Shared id still counted once.
+    expect(
+      (await production.list()).filter((e) => e.id === "cost_shared"),
+    ).toHaveLength(1);
+
+    // Every reservation must see full historical spend via unified list().
+    const unified = opened.ledger as UnifiedCostLedgerStore;
+    expect(computeSpentUsd(await unified.list(), "search")).toBeCloseTo(0.95, 5);
+  });
+
+  it("inference reserves use full payload + schema, not abbreviated stubs", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signal-lab-reserve-"));
+    process.env.SIGNAL_DATA_DIR = tmp;
+    process.env.SIGNAL_LLM_USAGE_PATH = path.join(tmp, "usage.json");
+    process.env.SIGNAL_LLM_CACHE_DIR = path.join(tmp, "cache");
+    resetCostLedgerForTests();
+    const budget = new LabCombinedBudget(0);
+    const dump = buildSyntheticLabCorpusDump({ clusterCount: 40 });
+    const result = await runBriefingLab({
+      dump,
+      experiment: "cached",
+      forceHeuristic: true,
+      allowPaidInference: false,
+      allowPaidSearch: false,
+    });
+    const cards = result.slate.selected.map((s) => ({
+      id: s.id,
+      title: s.id,
+      topics: [] as string[],
+      publishers: [] as string[],
+      sourceCount: 1,
+      globalImportance: 0.5,
+      discoveryScore: 0.3,
+      snippet: "snippet ".repeat(40),
+      previouslyReported: false,
+      materialUpdate: false,
+      inProductionBriefing: false,
+      stratum: "production_anchor" as const,
+    }));
+    const prefs = parseLabPrefs(dump);
+    const slateReq = buildLabSlateRequest(cards, prefs);
+    const abbreviated = budget.estimateInferenceReserve({
+      system: "briefing_lab_slate",
+      user: cards.map((c) => c.id + c.title).join("|"),
+      numPredict: slateReq.numPredict,
+    });
+    const full = budget.estimateInferenceReserve({
+      system: slateReq.system,
+      user: slateReq.user,
+      formatSchema: slateReq.formatSchema,
+      numPredict: slateReq.numPredict,
+    });
+    expect(full).toBeGreaterThan(abbreviated);
+
+    const story = result.publishedStories[0]!;
+    const synthReq = buildLabSynthesizeRequest({
+      card: cards[0]!,
+      slateItem: result.slate.selected[0]!,
+      packet: null,
+    });
+    const synthAbbrev = budget.estimateInferenceReserve({
+      system: "briefing_lab_synthesize",
+      user: `${story.headline}${story.facts}`.repeat(2),
+      numPredict: 2048,
+    });
+    const synthFull = budget.estimateInferenceReserve({
+      system: synthReq.system,
+      user: synthReq.user,
+      formatSchema: synthReq.formatSchema,
+      numPredict: synthReq.numPredict,
+    });
+    expect(synthFull).toBeGreaterThan(synthAbbrev);
+    expect(JSON.stringify(synthReq.formatSchema).length).toBeGreaterThan(100);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("preflight reports history and projected Exp B costs without paid calls", async () => {
+    const historical = [
+      searchEntry("hist_1", 0.6),
+      searchEntry("hist_2", 0.4, "2026-03-02T00:00:00.000Z"),
+    ];
+    const production = new MemoryCostLedgerStore(historical);
+    const file = new MemoryCostLedgerStore([historical[0]!]);
+    const dump = buildSyntheticLabCorpusDump({ clusterCount: 80 });
+    const prior = await runBriefingLab({
+      dump,
+      experiment: "cached",
+      forceHeuristic: true,
+      allowPaidInference: false,
+      allowPaidSearch: false,
+    });
+    const locked = lockedSlateFromLabResult(prior);
+
+    process.env.SIGNAL_SEARCH_LIMIT_USD = "1";
+    process.env.SIGNAL_LAB_COMBINED_LIMIT_USD = "0.75";
+    const report = await preflightBriefingLab({
+      dump,
+      lockedSlate: locked,
+      combinedLimitUsd: 0.75,
+      costLedger: file,
+      productionSearchLedger: production,
+    });
+
+    expect(report.readOnly).toBe(true);
+    expect(report.paidCallsExecuted).toBe(false);
+    expect(report.lockedSlate).toBe(true);
+    expect(report.historicalSearchSpentUsd).toBeCloseTo(1, 5);
+    expect(report.cumulativeSearchRemainingUsd).toBeCloseTo(0, 5);
+    expect(report.canDispatchPaidSearch).toBe(false);
+    expect(report.projected.inferenceWorstCaseUsd).toBeGreaterThan(0);
+    expect(report.projected.stages.some((s) => s.stage === "edition_review")).toBe(
+      true,
+    );
+    expect(
+      report.projected.stages.some((s) => s.stage.startsWith("synthesis:")),
+    ).toBe(true);
+    expect(report.projected.stages.some((s) => s.stage === "slate")).toBe(false);
+    expect(report.notes.some((n) => n.includes("no_paid_calls"))).toBe(true);
   });
 });

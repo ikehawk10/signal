@@ -15,7 +15,11 @@ import {
   lockedSlateFromLabResult,
 } from "@signal/domain";
 import { loadRootEnv } from "./load-env.js";
-import { BriefingLabStageError, runBriefingLab } from "./briefing-lab.js";
+import {
+  BriefingLabStageError,
+  preflightBriefingLab,
+  runBriefingLab,
+} from "./briefing-lab.js";
 
 loadRootEnv();
 
@@ -29,7 +33,28 @@ function hasFlag(flag: string): boolean {
   return process.argv.includes(flag);
 }
 
+async function loadProductionSearchLedger(): Promise<
+  | { ok: true; ledger: import("./research/index.js").CostLedgerStore }
+  | { ok: false; error: string }
+> {
+  if (process.env.SIGNAL_LAB_SKIP_PRODUCTION_LEDGER === "true") {
+    return {
+      ok: false,
+      error: "SIGNAL_LAB_SKIP_PRODUCTION_LEDGER=true",
+    };
+  }
+  try {
+    const dbMod = await import("@signal/db");
+    const db = await dbMod.getDb();
+    return { ok: true, ledger: new dbMod.DrizzleCostLedgerStore(db) };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: message };
+  }
+}
+
 async function main() {
+  const preflight = hasFlag("--preflight");
   const experimentRaw = (argValue("--experiment") ?? "cached").toLowerCase();
   if (experimentRaw !== "cached" && experimentRaw !== "fresh") {
     console.error('Invalid --experiment. Use "cached" or "fresh".');
@@ -82,35 +107,86 @@ async function main() {
     ? Number(combinedRaw)
     : Number(process.env.SIGNAL_LAB_COMBINED_LIMIT_USD ?? 0) || undefined;
 
+  if (preflight) {
+    // Read-only: never dispatch paid search/inference.
+    if (allowPaidInference || allowPaidSearch) {
+      console.warn(
+        "[briefing-lab] --preflight ignores --allow-paid-* flags (read-only).",
+      );
+    }
+    let productionSearchLedger = undefined;
+    const prod = await loadProductionSearchLedger();
+    if (prod.ok) {
+      productionSearchLedger = prod.ledger;
+      console.log(
+        "[briefing-lab] Preflight using production DrizzleCostLedgerStore as authoritative search ledger.",
+      );
+    } else if (process.env.SIGNAL_LAB_SKIP_PRODUCTION_LEDGER === "true") {
+      console.warn(
+        "[briefing-lab] Preflight file-ledger only (production skipped by founder override).",
+      );
+    } else {
+      console.error(
+        `[briefing-lab] Preflight failed to open production search ledger (fail-closed): ${prod.error}`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    const report = await preflightBriefingLab({
+      dump,
+      lockedSlate,
+      combinedLimitUsd:
+        combinedLimitUsd && Number.isFinite(combinedLimitUsd)
+          ? combinedLimitUsd
+          : undefined,
+      productionSearchLedger,
+      skipProductionLedgerReconcile:
+        process.env.SIGNAL_LAB_SKIP_PRODUCTION_LEDGER === "true",
+    });
+
+    mkdirSync(outDir, { recursive: true });
+    const reportPath = resolve(outDir, "lab-preflight.json");
+    writeFileSync(reportPath, JSON.stringify(report, null, 2));
+    console.log(`[briefing-lab] Preflight (read-only) → ${reportPath}`);
+    console.log(
+      `historical_search=$${report.historicalSearchSpentUsd} cumulative_remaining=$${report.cumulativeSearchRemainingUsd} combined_limit=$${report.combinedLimitUsd}`,
+    );
+    console.log(
+      `projected search=$${report.projected.searchWorstCaseUsd} inference=$${report.projected.inferenceWorstCaseUsd} total=$${report.projected.totalWorstCaseUsd}`,
+    );
+    console.log(
+      `can_dispatch_paid_search=${report.canDispatchPaidSearch} can_afford_projected_combined=${report.canAffordProjectedCombined} paid_calls_executed=${report.paidCallsExecuted}`,
+    );
+    return;
+  }
+
   if (allowPaidInference || allowPaidSearch) {
     console.warn(
       "[briefing-lab] Paid flags set — requires founder-authorized env (SIGNAL_LLM_PROVIDER=openai / search opt-ins). Agents must not use these flags.",
     );
   }
 
-  // Reconcile production DB search history with the Lab file ledger for paid fresh runs.
+  // Unified ledger: production DB authoritative; unique file rows imported.
   let productionSearchLedger = undefined;
   if (allowPaidSearch && experiment === "fresh") {
     if (process.env.SIGNAL_LAB_SKIP_PRODUCTION_LEDGER === "true") {
       console.warn(
-        "[briefing-lab] SIGNAL_LAB_SKIP_PRODUCTION_LEDGER=true — skipping production DB ledger reconcile (founder override).",
+        "[briefing-lab] SIGNAL_LAB_SKIP_PRODUCTION_LEDGER=true — skipping production DB ledger (founder override).",
       );
     } else {
-      try {
-        const dbMod = await import("@signal/db");
-        const db = await dbMod.getDb();
-        productionSearchLedger = new dbMod.DrizzleCostLedgerStore(db);
-        console.log(
-          "[briefing-lab] Loaded production DrizzleCostLedgerStore for search-history reconcile.",
-        );
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+      const prod = await loadProductionSearchLedger();
+      if (!prod.ok) {
         console.error(
-          `[briefing-lab] Failed to open production search ledger (fail-closed): ${message}`,
+          `[briefing-lab] Failed to open production search ledger (fail-closed): ${prod.error}`,
         );
         process.exitCode = 1;
         return;
       }
+      productionSearchLedger = prod.ledger;
+      console.log(
+        "[briefing-lab] Loaded production DrizzleCostLedgerStore as authoritative unified search ledger.",
+      );
     }
   }
 
