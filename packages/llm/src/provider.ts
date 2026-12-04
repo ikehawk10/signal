@@ -468,7 +468,11 @@ async function completeOpenAi(input: {
   }
 
   const model = cfg.openaiModel;
-  const inputTokensEst = estimateTokens(input.system + input.user);
+  // Include JSON schema in the reservation — it ships with the paid request.
+  const schemaText = input.formatSchema
+    ? JSON.stringify(input.formatSchema)
+    : "";
+  const inputTokensEst = estimateTokens(input.system + input.user + schemaText);
   const maxOut = input.numPredict ?? cfg.openaiMaxOutputTokens;
   const reserved = estimateReservedCostUsd(model, inputTokensEst, maxOut);
 
