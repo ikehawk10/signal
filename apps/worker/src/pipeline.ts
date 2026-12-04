@@ -27,6 +27,7 @@ import {
   candidateToPrimaryDocument,
   classifyRelation,
   clusterArticles,
+  composeTrendIntelligence,
   contentHash,
   discoverAllPrimary,
   durableEventKey,
@@ -1436,18 +1437,21 @@ async function persistHorizonTrends(args: {
     discoveryScore?: number;
     sourceCount?: number;
     summary?: string;
+    previouslyReported?: boolean;
+    materialUpdate?: boolean;
   }>;
   narratives: Array<{ id: string; title: string; topics: string[] }>;
+  briefingIds?: string[];
 }) {
   const {
     db,
     userId,
     editionId,
     prefs,
-    editionTargets,
     analysisByCluster,
     rankable,
     narratives,
+    briefingIds,
   } = args;
 
   const existingTrends = await db
@@ -1455,36 +1459,46 @@ async function persistHorizonTrends(args: {
     .from(schema.horizonTrends)
     .where(eq(schema.horizonTrends.userId, userId));
   const byKey = new Map(existingTrends.map((t) => [t.stableKey, t]));
+  const priorTrendKeys = new Map(
+    existingTrends.map((t) => [
+      t.stableKey,
+      (t.status as HorizonEntry["lifecycle"]) || "stable",
+    ]),
+  );
 
-  for (const target of editionTargets.horizon) {
-    const story = rankable.find((r) => r.id === target.id);
-    const raw = analysisByCluster.get(target.id);
-    if (!story || !raw) continue;
-    const analysis = raw as StoryAnalysis;
-    const prior = byKey.get(
-      stableTrendKey({ title: story.title, topics: story.topics }),
-    );
+  const analysisMap = new Map<string, StoryAnalysis>();
+  for (const [id, raw] of analysisByCluster) {
+    analysisMap.set(id, raw as StoryAnalysis);
+  }
+
+  // Distinct trend workflow — multi-event association, not one-story repackaging.
+  const trendEntries = composeTrendIntelligence(rankable, analysisMap, prefs, {
+    briefingIds: briefingIds ?? args.editionTargets.briefing.map((b) => b.id),
+    narratives,
+    priorTrendKeys,
+    maxEntries: HORIZON_ENTRY_MAX,
+  });
+
+  for (const entry of trendEntries) {
+    const prior = byKey.get(entry.trendKey);
+    const leadId = entry.clusterIds[0];
+    const leadStory = rankable.find((r) => r.id === leadId);
+    const analysis = leadId ? analysisMap.get(leadId) : undefined;
     const lifecycle = inferLifecycleFromEvidence(
       prior ? String((prior.entryJson as HorizonEntry)?.recentChange ?? "") : undefined,
       [
-        analysis.whatHappened,
-        analysis.whyItMatters,
-        analysis.implications,
-        ...(analysis.horizonNotes?.facts ?? []),
+        entry.emergingDevelopment,
+        entry.whyItMattersOverTime,
+        entry.recentChange ?? "",
+        ...entry.supportingEvidence,
+        ...(analysis?.horizonNotes?.facts ?? []),
       ],
     );
-    const entry =
-      analysis.horizonEntry ??
-      buildHorizonEntry(story, analysis, prefs, {
-        lifecycle,
-        narratives,
-      });
-    if (!entry) continue;
-
+    const finalized: HorizonEntry = { ...entry, lifecycle };
     const narrativeId =
-      entry.suggestedNarrativeId ??
+      finalized.suggestedNarrativeId ??
       suggestNarrativeLink(
-        { title: entry.title, topics: story.topics },
+        { title: finalized.title, topics: leadStory?.topics ?? [] },
         narratives,
       );
     const now = new Date();
@@ -1493,10 +1507,10 @@ async function persistHorizonTrends(args: {
       await db
         .update(schema.horizonTrends)
         .set({
-          title: entry.title,
-          topicsJson: story.topics,
-          status: entry.lifecycle,
-          entryJson: entry,
+          title: finalized.title,
+          topicsJson: leadStory?.topics ?? [],
+          status: finalized.lifecycle,
+          entryJson: finalized,
           narrativeId: narrativeId ?? prior.narrativeId,
           lastSeenAt: now,
         })
@@ -1504,20 +1518,20 @@ async function persistHorizonTrends(args: {
       await db.insert(schema.horizonTrendEvents).values({
         trendId: prior.id,
         editionId,
-        kind: entry.lifecycle,
-        summary: `${entry.lifecycle}: ${entry.emergingDevelopment.slice(0, 180)}`,
-        evidenceJson: entry.supportingEvidence.slice(0, 6),
+        kind: finalized.lifecycle,
+        summary: `${finalized.lifecycle}: ${finalized.emergingDevelopment.slice(0, 180)}`,
+        evidenceJson: finalized.supportingEvidence.slice(0, 6),
       });
     } else {
       const [created] = await db
         .insert(schema.horizonTrends)
         .values({
           userId,
-          stableKey: entry.trendKey,
-          title: entry.title,
-          topicsJson: story.topics,
-          status: entry.lifecycle,
-          entryJson: entry,
+          stableKey: finalized.trendKey,
+          title: finalized.title,
+          topicsJson: leadStory?.topics ?? [],
+          status: finalized.lifecycle,
+          entryJson: finalized,
           narrativeId: narrativeId ?? null,
           firstSeenAt: now,
           lastSeenAt: now,
@@ -1528,8 +1542,8 @@ async function persistHorizonTrends(args: {
           trendId: created.id,
           editionId,
           kind: "emerging",
-          summary: `Newly tracked: ${entry.emergingDevelopment.slice(0, 180)}`,
-          evidenceJson: entry.supportingEvidence.slice(0, 6),
+          summary: `Newly tracked: ${finalized.emergingDevelopment.slice(0, 180)}`,
+          evidenceJson: finalized.supportingEvidence.slice(0, 6),
         });
       }
     }
@@ -1820,6 +1834,7 @@ async function buildEdition(
       title: n.title,
       topics: (n.topics as string[]) ?? [],
     })),
+    briefingIds: editionTargets.briefing.map((b) => b.id),
   });
 
   // Backfill durable keys on existing narratives (idempotent).

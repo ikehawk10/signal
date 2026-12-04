@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  AWARD_CEREMONY_RE,
+  COMMEMORATIVE_RE,
   assessHorizonEligibility,
   associateClustersToTrends,
   briefingHorizonOverlapCount,
@@ -14,6 +16,12 @@ import {
   suggestNarrativeLink,
   textOverlap,
 } from "./horizon.js";
+import {
+  composeTrendIntelligence,
+  isGenericTrendTitle,
+  replayTrendIntelligenceFromDump,
+  synthesizeTrendHeadline,
+} from "./horizon-trends.js";
 import { PreferencesSchema, StoryAnalysisSchema } from "./schemas.js";
 import { selectBriefing } from "./personalization.js";
 
@@ -85,6 +93,54 @@ function analysisFixture(overrides: Record<string, unknown> = {}) {
 }
 
 describe("horizon eligibility", () => {
+  it("excludes IEEE anniversary and Apple App of the Year as structural trends", () => {
+    const ieee = {
+      id: "ieee-anniv",
+      title: "IEEE Spectrum celebrates 60 years of innovation and coverage",
+      topics: ["technology"],
+      globalImportance: 0.88,
+      summary:
+        "A retrospective look back over the years of engineering progress and hall of fame moments.",
+      sourceCount: 4,
+    };
+    const appleAward = {
+      id: "apple-aoty",
+      title: "Apple names Quiet Focus App of the Year for iPhone",
+      topics: ["technology"],
+      globalImportance: 0.9,
+      summary:
+        "The App Store awards ceremony named Quiet Focus best app of the year after strong downloads.",
+      sourceCount: 3,
+    };
+
+    expect(COMMEMORATIVE_RE.test(`${ieee.title} ${ieee.summary}`)).toBe(true);
+    expect(AWARD_CEREMONY_RE.test(`${appleAward.title} ${appleAward.summary}`)).toBe(
+      true,
+    );
+    expect(shouldExcludeFromHorizon(ieee)).toBe(true);
+    expect(shouldExcludeFromHorizon(appleAward)).toBe(true);
+
+    const ieeeElig = assessHorizonEligibility(ieee);
+    const appleElig = assessHorizonEligibility(appleAward);
+    expect(ieeeElig.eligible).toBe(false);
+    expect(ieeeElig.exclusionReason).toBe("commemorative_event");
+    expect(appleElig.eligible).toBe(false);
+    expect(appleElig.exclusionReason).toBe("award_ceremony");
+
+    const slate = selectHorizon([ieee, appleAward], prefs, { count: 5 });
+    expect(slate.map((s) => s.id)).toEqual([]);
+
+    const composed = composeTrendIntelligence(
+      [ieee, appleAward],
+      new Map([
+        [ieee.id, analysisFixture({ whatHappened: ieee.summary })],
+        [appleAward.id, analysisFixture({ whatHappened: appleAward.summary })],
+      ]),
+      prefs,
+    );
+    expect(composed).toEqual([]);
+  });
+
   it("excludes isolated breaking events and trivial headlines", () => {
     expect(
       shouldExcludeFromHorizon({
@@ -352,5 +408,151 @@ describe("horizon entries", () => {
     );
     expect(composed.length).toBe(1);
     expect(composed[0]?.trendKey).toMatch(/^trend:/);
+  });
+});
+
+describe("composeTrendIntelligence", () => {
+  it("requires multi-event support and synthesizes informative trend copy", () => {
+    const chipA = {
+      id: "chips-a",
+      title: "Chipmakers expand multi-year capacity under export regulation",
+      topics: ["technology"],
+      globalImportance: 0.74,
+      summary:
+        "Semiconductor supply-chain realignment spans fabrication policy and capacity.",
+      sourceCount: 2,
+      previouslyReported: true,
+    };
+    const chipB = {
+      id: "chips-b",
+      title: "Export controls reshape semiconductor fabrication investment",
+      topics: ["technology"],
+      globalImportance: 0.72,
+      summary:
+        "Ongoing trajectory: allied regulators diverge on capacity and trade corridor rules.",
+      sourceCount: 2,
+    };
+    const loneAward = {
+      id: "award",
+      title: "Startup wins App of the Year award at industry night",
+      topics: ["technology"],
+      globalImportance: 0.8,
+      summary: "Named best product of the year after a ceremony in Cupertino.",
+      sourceCount: 2,
+    };
+
+    const analysisA = analysisFixture({
+      headline: "Semiconductor capacity race hardens under export rules",
+      whatHappened: chipA.summary,
+      whyItMatters: "Multi-year fabrication policy is reallocating capital.",
+      horizonNotes: {
+        facts: ["Foundries announced multi-year capacity expansions."],
+        structuralChanges: [
+          "Allied export controls are forcing a multi-year semiconductor capacity realignment.",
+        ],
+        emergingTrends: [
+          "Capex is shifting toward geopolitically trusted fabrication nodes.",
+        ],
+        competingPerspectives: [
+          "Optimistic: allied fabs close the gap within five years.",
+          "Pessimistic: fragmented standards raise unit costs permanently.",
+        ],
+        monitoringSignals: [
+          "Track quarterly leading-edge wafer starts at trusted fabs.",
+        ],
+        uncertainty: ["Permit timelines remain opaque."],
+        expertPredictions: [],
+        aiAnalysis: [
+          "Signal scenario: dual-track supply chains become the default by 2028.",
+        ],
+        forecasts: [],
+      },
+    });
+    const analysisB = analysisFixture({
+      headline: "Fabrication investment follows the export-control map",
+      whatHappened: chipB.summary,
+      whyItMatters: "Policy divergence is becoming a durable cost structure.",
+    });
+
+    const entries = composeTrendIntelligence(
+      [chipA, chipB, loneAward],
+      new Map([
+        [chipA.id, analysisA],
+        [chipB.id, analysisB],
+        [
+          loneAward.id,
+          analysisFixture({
+            whatHappened: loneAward.summary,
+            headline: "App of the Year ceremony highlights a niche tool",
+          }),
+        ],
+      ]),
+      prefs,
+    );
+
+    expect(entries.length).toBeGreaterThanOrEqual(1);
+    expect(entries.every((e) => !/app of the year/i.test(e.title))).toBe(true);
+    expect(entries.some((e) => e.clusterIds.length >= 2)).toBe(true);
+    const lead = entries[0]!;
+    expect(isGenericTrendTitle(lead.title)).toBe(false);
+    expect(lead.watchNext.length).toBeGreaterThan(0);
+    expect(lead.plausibleFutures.length + lead.disagreements.length).toBeGreaterThan(
+      0,
+    );
+    expect(lead.emergingDevelopment).not.toMatch(/PACKET_|RESEARCH_/);
+
+    const assoc = associateClustersToTrends([chipA, chipB])[0]!;
+    const headline = synthesizeTrendHeadline(assoc, [analysisA, analysisB]);
+    expect(headline.length).toBeGreaterThan(20);
+    expect(isGenericTrendTitle(headline)).toBe(false);
+  });
+
+  it("replays offline from a persisted dump without inventing weak padding", () => {
+    const replayed = replayTrendIntelligenceFromDump({
+      stories: [
+        {
+          id: "ieee",
+          title: "IEEE anniversary retrospective on sixty years of progress",
+          topics: ["technology"],
+          globalImportance: 0.85,
+          summary: "Commemorating decades of coverage and lifetime achievement awards.",
+        },
+      ],
+      analyses: {
+        ieee: analysisFixture({
+          whatHappened:
+            "IEEE Spectrum published an anniversary retrospective on sixty years of progress.",
+        }),
+      },
+      prefs,
+    });
+    expect(replayed).toEqual([]);
+  });
+
+  it("does not pad Horizon with single weak candidates to fill a quota", () => {
+    const weakOnly = composeTrendIntelligence(
+      [
+        {
+          id: "one",
+          title: "Chipmakers post quarterly earnings beat",
+          topics: ["technology"],
+          globalImportance: 0.7,
+          summary: "This morning markets reacted to inventory figures.",
+          sourceCount: 1,
+        },
+      ],
+      new Map([
+        [
+          "one",
+          analysisFixture({
+            whatHappened: "Earnings beat on inventory.",
+            whyItMatters: "Short-term market reaction.",
+            horizonNotes: undefined,
+          }),
+        ],
+      ]),
+      prefs,
+    );
+    expect(weakOnly).toEqual([]);
   });
 });

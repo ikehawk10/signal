@@ -15,6 +15,7 @@ export * from "./selection.js";
 export * from "./ranking.js";
 /** Agent 3 Horizon `selectHorizon` wins over ranking/selection re-exports. */
 export * from "./horizon.js";
+export * from "./horizon-trends.js";
 export * from "./evidence.js";
 export * from "./evidence-verify.js";
 export * from "./media-intelligence.js";

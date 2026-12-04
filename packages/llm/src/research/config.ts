@@ -75,6 +75,16 @@ export function getResearchConfig(
           DEFAULT_BUDGET_ENVELOPE.searchLimitUsd,
         );
 
+  // Edition research budget is renewable per edition and independently
+  // configured from the cumulative experiment search ceiling. Raising the
+  // cumulative limit still requires explicit founder authorization via
+  // SIGNAL_SEARCH_LIMIT_USD — historical spend is never erased.
+  const defaultEditionCap = searchEnabled
+    ? Math.min(
+        envNumber("SIGNAL_EDITION_RESEARCH_LIMIT_USD", 0.35),
+        searchLimitUsd > 0 ? searchLimitUsd : 0.35,
+      )
+    : 0;
   const bounds = ResearchBoundsSchema.parse({
     ...DEFAULT_RESEARCH_BOUNDS,
     ...(overrides?.bounds ?? {}),
@@ -82,8 +92,7 @@ export function getResearchConfig(
       overrides?.bounds?.providerSpendingUsd ??
       (searchEnabled ? searchLimitUsd : 0),
     editionResearchSpendingUsd:
-      overrides?.bounds?.editionResearchSpendingUsd ??
-      (searchEnabled ? searchLimitUsd : 0),
+      overrides?.bounds?.editionResearchSpendingUsd ?? defaultEditionCap,
   });
 
   const envelope = BudgetEnvelopeSchema.parse({

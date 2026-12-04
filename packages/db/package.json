@@ -11,7 +11,9 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate": "tsx src/migrate.ts",
-    "seed": "tsx src/seed.ts"
+    "seed": "tsx src/seed.ts",
+    "edition:export": "tsx src/cli-edition-export.ts",
+    "edition:replay-horizon": "tsx src/cli-replay-horizon.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.3.4",
