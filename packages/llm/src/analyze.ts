@@ -560,9 +560,8 @@ function finalizeLlmAnalysis(
     claims: analysis.claims,
     allowedUrls,
     sources: grounding,
-    coverageMode: input.evidencePacket?.documents?.length
-      ? "extended_excerpt"
-      : "excerpt",
+    // Packet excerpts are still excerpt-tier — never claim "full" retention.
+    coverageMode: "excerpt",
   });
   analysis.analysisPass = "single_pass_llm";
   const stages: AnalysisStageResult[] = ANALYSIS_STAGE_ORDER.map((name) =>
