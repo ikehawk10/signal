@@ -14,6 +14,11 @@ import { sanitizeReaderProse, stripPublisherPrefix } from "./editorial-synthesis
 /** Target candidate-card pool for Lab editorial judgment. */
 export const LAB_CANDIDATE_POOL = { min: 100, max: 150 } as const;
 export const LAB_BRIEFING_STORIES = { min: 5, max: 10 } as const;
+/**
+ * Near-miss deferrals only — never enumerate every rejected candidate.
+ * Explaining ~140 deferred cards under a 4k output budget truncates JSON.
+ */
+export const LAB_DEFERRED_NEAR_MISS_MAX = 12 as const;
 
 export const LabExperimentSchema = z.enum(["cached", "fresh"]);
 export type LabExperiment = z.infer<typeof LabExperimentSchema>;
@@ -71,6 +76,7 @@ export const LabSlateSchema = z.object({
         reason: z.string(),
       }),
     )
+    .max(LAB_DEFERRED_NEAR_MISS_MAX)
     .default([]),
   groups: z
     .array(
@@ -84,6 +90,18 @@ export const LabSlateSchema = z.object({
   omissionsNote: z.string().default(""),
 });
 export type LabSlate = z.infer<typeof LabSlateSchema>;
+
+/**
+ * Rough output-token estimate for a deferred[] dump.
+ * Used to document why unbounded deferred lists blow the slate budget.
+ */
+export function estimateLabDeferredOutputTokens(
+  deferredCount: number,
+  reasonAvgChars = 80,
+): number {
+  const perItemChars = 40 + Math.max(0, reasonAvgChars);
+  return Math.ceil((Math.max(0, deferredCount) * perItemChars) / 4);
+}
 
 export const LabEvidenceStatusSchema = z.enum([
   "verified",
@@ -1046,7 +1064,7 @@ export function heuristicLabSlate(
   const selectedIds = new Set(selected.map((s) => s.id));
   const deferred = ranked
     .filter((c) => !selectedIds.has(c.id))
-    .slice(0, 12)
+    .slice(0, LAB_DEFERRED_NEAR_MISS_MAX)
     .map((c) => ({
       id: c.id,
       reason: "Outranked on significance/diversity for this edition.",
