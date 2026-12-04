@@ -382,13 +382,132 @@ export const LabResultSchema = z.object({
 });
 export type LabResult = z.infer<typeof LabResultSchema>;
 
+/** Default cost report for older artifacts that only carried costEstimateUsd. */
+export function emptyLabCostReport(
+  overrides?: Partial<{
+    inferenceAuthorized: boolean;
+    searchAuthorized: boolean;
+    inferenceUsd: number;
+    searchUsd: number;
+  }>,
+): LabCostReport {
+  const inferenceUsd = overrides?.inferenceUsd ?? 0;
+  const searchUsd = overrides?.searchUsd ?? 0;
+  return LabCostReportSchema.parse({
+    inference: {
+      authorized: overrides?.inferenceAuthorized ?? false,
+      actualUsd: inferenceUsd,
+    },
+    search: {
+      authorized: overrides?.searchAuthorized ?? false,
+      actualUsd: searchUsd,
+      ledgerSpentUsd: searchUsd,
+    },
+    totalActualUsd: Number((inferenceUsd + searchUsd).toFixed(6)),
+  });
+}
+
+/** Normalize one story — fills newly introduced optional fields (citations, etc.). */
+export function normalizeLabStory(raw: unknown): LabStory {
+  return LabStorySchema.parse(raw ?? {});
+}
+
+/**
+ * Normalize an older or partial Lab artifact for compare/recovery.
+ * Applies defaults for fields introduced after Experiment A (citations,
+ * factualClaims, evidenceStatus, costs, corpusProvenance, stageMethods, …).
+ */
+export function normalizeLabResult(raw: unknown): LabResult {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Invalid Briefing Lab result artifact (expected object).");
+  }
+  const obj = { ...(raw as Record<string, unknown>) };
+  const metaIn =
+    obj._meta && typeof obj._meta === "object" && !Array.isArray(obj._meta)
+      ? { ...(obj._meta as Record<string, unknown>) }
+      : {};
+
+  if (Array.isArray(obj.stories)) {
+    obj.stories = obj.stories.map((s) => normalizeLabStory(s));
+  }
+  if (Array.isArray(obj.publishedStories)) {
+    obj.publishedStories = obj.publishedStories.map((s) => normalizeLabStory(s));
+  }
+
+  if (!metaIn.costs) {
+    const est =
+      metaIn.costEstimateUsd &&
+      typeof metaIn.costEstimateUsd === "object" &&
+      !Array.isArray(metaIn.costEstimateUsd)
+        ? (metaIn.costEstimateUsd as Record<string, unknown>)
+        : {};
+    metaIn.costs = emptyLabCostReport({
+      inferenceUsd: Number(est.inference ?? 0) || 0,
+      searchUsd: Number(est.search ?? 0) || 0,
+      inferenceAuthorized: metaIn.noPaidCalls === false,
+      searchAuthorized: metaIn.noPaidCalls === false,
+    });
+  } else {
+    metaIn.costs = LabCostReportSchema.parse(metaIn.costs);
+  }
+
+  if (!metaIn.corpusProvenance) {
+    metaIn.corpusProvenance = LabCorpusProvenanceSchema.parse({
+      editionSnapshot: {},
+      corpusKind: "edition_scoped_legacy",
+      note: "Normalized from older Lab artifact missing corpusProvenance.",
+    });
+  } else {
+    metaIn.corpusProvenance = LabCorpusProvenanceSchema.parse(
+      metaIn.corpusProvenance,
+    );
+  }
+
+  if (!metaIn.stageMethods) {
+    metaIn.stageMethods = {
+      slate: { method: "heuristic", model: "unknown" },
+      synthesis: {},
+      review: { method: "heuristic", model: "unknown" },
+    };
+  }
+
+  obj._meta = metaIn;
+  if (!obj.editionReview) {
+    obj.editionReview = { keptIds: [], removed: [] };
+  }
+  if (!obj.compare) {
+    obj.compare = {
+      productionBriefingIds: [],
+      labBriefingIds: [],
+      sharedIds: [],
+      labOnlyIds: [],
+      productionOnlyIds: [],
+      sharedCount: 0,
+      labCount: Array.isArray(obj.publishedStories)
+        ? obj.publishedStories.length
+        : 0,
+      productionCount: 0,
+    };
+  }
+  if (!obj.evaluations) {
+    obj.evaluations = { structural: [], llm: [], human: [] };
+  }
+  if (typeof obj.markdown !== "string") {
+    obj.markdown = "";
+  }
+
+  return LabResultSchema.parse(obj);
+}
+
 /** Load and validate a locked slate from a prior Lab result (Exp A → Exp B). */
 export function lockedSlateFromLabResult(raw: unknown): LabSlate {
-  const parsed = LabResultSchema.safeParse(raw);
-  if (parsed.success) return parsed.data.slate;
-  // Tolerate partial prior artifacts that still carry a slate.
-  const slate = (raw as { slate?: unknown })?.slate;
-  return LabSlateSchema.parse(slate);
+  try {
+    return normalizeLabResult(raw).slate;
+  } catch {
+    // Tolerate partial prior artifacts that still carry a slate.
+    const slate = (raw as { slate?: unknown })?.slate;
+    return LabSlateSchema.parse(slate);
+  }
 }
 
 /** Edition export shape consumed by Briefing Lab (corpus-aware). */
@@ -1472,19 +1591,30 @@ function scoreSourceQualityProxy(story: LabStory): number {
  */
 export function compareLabExperiments(
   baseline: {
-    publishedStories: LabStory[];
-    _meta: { experiment: LabExperiment; costs: LabCostReport };
+    publishedStories: Array<LabStory | Record<string, unknown>>;
+    _meta: { experiment: LabExperiment; costs?: LabCostReport };
   },
   treatment: {
-    publishedStories: LabStory[];
-    _meta: { experiment: LabExperiment; costs: LabCostReport };
+    publishedStories: Array<LabStory | Record<string, unknown>>;
+    _meta: { experiment: LabExperiment; costs?: LabCostReport };
   },
   opts?: {
     researchObjectivesByStoryId?: Record<string, string[]>;
   },
 ): LabExperimentCompare {
-  const aMap = new Map(baseline.publishedStories.map((s) => [s.id, s]));
-  const bMap = new Map(treatment.publishedStories.map((s) => [s.id, s]));
+  // Normalize so older Exp A artifacts missing citations/factualClaims/etc. work.
+  const aMap = new Map(
+    baseline.publishedStories.map((s) => {
+      const n = normalizeLabStory(s);
+      return [n.id, n] as const;
+    }),
+  );
+  const bMap = new Map(
+    treatment.publishedStories.map((s) => {
+      const n = normalizeLabStory(s);
+      return [n.id, n] as const;
+    }),
+  );
   const sharedStoryIds = [...aMap.keys()].filter((id) => bMap.has(id));
   const baselineOnlyIds = [...aMap.keys()].filter((id) => !bMap.has(id));
   const treatmentOnlyIds = [...bMap.keys()].filter((id) => !aMap.has(id));
@@ -1559,10 +1689,9 @@ export function compareLabExperiments(
     if (b.packetId && b.packetId !== a.packetId && newlyEstablishedFacts === 0) {
       notes.push("packet_id_change_ignored_without_new_grounded_facts");
     }
-    if (
-      b.citations.length > a.citations.length &&
-      newlyEstablishedFacts === 0
-    ) {
+    const aCitations = a.citations ?? [];
+    const bCitations = b.citations ?? [];
+    if (bCitations.length > aCitations.length && newlyEstablishedFacts === 0) {
       notes.push("additional_citations_ignored_without_new_grounded_facts");
     }
     if (infoGain <= 2) notes.push("little substantive information gain (proxy)");
@@ -1609,8 +1738,12 @@ export function compareLabExperiments(
       readability: avg("readability"),
     },
     costs: {
-      baseline: baseline._meta.costs,
-      treatment: treatment._meta.costs,
+      baseline: baseline._meta.costs
+        ? LabCostReportSchema.parse(baseline._meta.costs)
+        : emptyLabCostReport(),
+      treatment: treatment._meta.costs
+        ? LabCostReportSchema.parse(treatment._meta.costs)
+        : emptyLabCostReport(),
     },
     scoringMethod: "heuristic_proxy",
     substantiveJudgment: "reserved_for_llm_or_human",

@@ -689,6 +689,11 @@ export async function completeJson(input: {
   schemaName?: string;
   /** Return false to treat a cache hit as a miss and delete it. */
   acceptCached?: (content: string) => boolean;
+  /**
+   * Recovery mode: serve durable cache hits only. On miss, fail closed without
+   * any paid provider / network dispatch.
+   */
+  cacheOnly?: boolean;
 }): Promise<LlmCallResult> {
   const cfg = getLlmConfig();
   const promptVersion = input.promptVersion ?? ANALYZE_PROMPT_VERSION;
@@ -763,6 +768,23 @@ export async function completeJson(input: {
         promptVersion,
       };
     }
+  }
+
+  if (input.cacheOnly) {
+    return {
+      content: null,
+      provider: cfg.provider,
+      model: "cache-only-miss",
+      latencyMs: 0,
+      inputTokensEst: 0,
+      outputTokensEst: 0,
+      estimatedCostUsd: 0,
+      degraded: true,
+      error: `Cache-only recovery: no durable LLM cache entry for ${input.operation} (refusing paid dispatch).`,
+      failureClass: "provider_error",
+      fingerprint,
+      promptVersion,
+    };
   }
 
   let result: LlmCallResult;

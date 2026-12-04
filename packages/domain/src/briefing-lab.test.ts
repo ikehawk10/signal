@@ -16,6 +16,8 @@ import {
   heuristicLabSlate,
   heuristicLabSynthesize,
   lockedSlateFromLabResult,
+  normalizeLabResult,
+  normalizeLabStory,
   packetsByClusterId,
   parseLabPrefs,
   renderLabBriefingMarkdown,
@@ -349,6 +351,29 @@ describe("Briefing Lab domain", () => {
       ),
     ).toBe(true);
 
+    // Older Exp A artifacts may omit citations entirely — must not throw.
+    const legacyStories = published.map((s) => {
+      const copy = { ...s } as Record<string, unknown>;
+      delete copy.citations;
+      delete copy.factualClaims;
+      delete copy.evidenceStatus;
+      delete copy.plausibility;
+      return copy;
+    });
+    const legacyCmp = compareLabExperiments(
+      {
+        publishedStories: legacyStories,
+        _meta: { experiment: "cached" },
+      },
+      {
+        publishedStories: richer,
+        _meta: { ...baseline._meta, experiment: "fresh" },
+      },
+    );
+    expect(legacyCmp.sharedStoryIds.length).toBe(published.length);
+    expect(legacyCmp.scoringMethod).toBe("heuristic_proxy");
+    expect(normalizeLabStory(legacyStories[0]!).citations).toEqual([]);
+
     const locked = lockedSlateFromLabResult({
       ...baseline,
       slate,
@@ -590,5 +615,64 @@ describe("Briefing Lab domain", () => {
     expect(md).toContain("# Briefing Lab");
     expect(md).toContain("**Facts**");
     expect(compare.labCount).toBe(published.length);
+  });
+
+  it("normalizeLabResult backfills citations/costs for legacy Exp A artifacts", () => {
+    const dump = buildSyntheticLabCorpusDump({ clusterCount: 80 });
+    const prefs = parseLabPrefs(dump);
+    const { cards } = sampleLabCandidatePool(dump, prefs);
+    const slate = heuristicLabSlate(cards, prefs);
+    const packets = packetsByClusterId(dump);
+    const stories = applyAccuracyGates(
+      slate.selected.map((item) => {
+        const card = cards.find((c) => c.id === item.id)!;
+        return heuristicLabSynthesize({
+          card,
+          slateItem: item,
+          packet: packets.get(card.id),
+        });
+      }),
+      new Map(cards.map((c) => [c.id, c])),
+      packets,
+    );
+    const review = heuristicEditionReview(stories, prefs);
+    const published = stories.filter((s) => review.keptIds.includes(s.id));
+    const legacy = {
+      _meta: {
+        label: "briefing-lab",
+        experiment: "cached",
+        provider: "openai:gpt-test",
+        noPaidCalls: false,
+        candidatePoolSize: cards.length,
+        generatedAt: new Date().toISOString(),
+        costEstimateUsd: { inference: 0.128, search: 0, total: 0.128 },
+      },
+      slate,
+      stories: published.map((s) => {
+        const row = { ...s } as Record<string, unknown>;
+        delete row.citations;
+        delete row.factualClaims;
+        return row;
+      }),
+      publishedStories: published.map((s) => {
+        const row = { ...s } as Record<string, unknown>;
+        delete row.citations;
+        return row;
+      }),
+      editionReview: review,
+      compare: compareLabToProduction(
+        dump.briefingIds ?? [],
+        published.map((s) => s.id),
+      ),
+      evaluations: { structural: [], llm: [], human: [] },
+      markdown: "# legacy",
+    };
+    const normalized = normalizeLabResult(legacy);
+    expect(normalized.publishedStories[0]?.citations).toEqual([]);
+    expect(normalized._meta.costs.inference.actualUsd).toBeCloseTo(0.128, 5);
+    expect(normalized._meta.corpusProvenance.corpusKind).toBe(
+      "edition_scoped_legacy",
+    );
+    expect(() => lockedSlateFromLabResult(legacy)).not.toThrow();
   });
 });
