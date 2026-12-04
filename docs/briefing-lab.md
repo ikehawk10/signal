@@ -72,15 +72,32 @@ pnpm briefing:lab -- \
 
 Est. inference: **~$0.35–0.45** · search: **≤ $0.35** (edition research cap) · **total ~$0.70–0.80** / edition.
 
-## Accuracy gate
+## Accuracy / evidence gate
 
-Factual accuracy is a **publication gate** (fail → story removed), not an averaged rubric dimension. Diagnostics separate:
+Publication requires `evidenceStatus: verified`. Diagnostics distinguish:
+
+| State | Meaning |
+| --- | --- |
+| `verified` | Evidence-linked claims + valid source ids + no unsupported statistics |
+| `unsupported` | Evidence present but claims/sources/stats fail grounding |
+| `insufficient_evidence` | No usable packet/snippet corpus |
+
+`structuralPlausibilityCheck` is **keyword/structure overlap only** — not factual verification. Invented statistics fail even when vocabulary overlaps.
 
 - `evaluations.structural` — gates, corpus warnings, heuristic path notes  
 - `evaluations.llm` — which stages used the model  
 - `evaluations.human` — reserved for founder review  
+- `_meta.stageMethods` — model/method per slate, synthesis, review  
 
-## Cost notes (updated)
+Founder-paid inference mode **fails closed** on editorial stage failure (no silent heuristic fallback).
+
+## Corpus provenance
+
+Exports label `corpusKind`: `live_db_at_export` vs edition snapshot. Lab metadata sets `faithfulSameDayReplay: false` when the live DB at export may include post-edition material. Do not treat Lab runs as same-day replays unless provenance says otherwise.
+
+## Costs
+
+`_meta.costs` reports **actual** inference and search separately (authorization, actual spend, cache savings, edition cap, skipped-due-to-budget). Paid inference is never reported as $0 when non-cache calls ran. Fresh research shares **one** budget tracker/ledger for the Lab run.
 
 | Stage | ~Input tok | ~Output tok | ~USD |
 | --- | ---: | ---: | ---: |

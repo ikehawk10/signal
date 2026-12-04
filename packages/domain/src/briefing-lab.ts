@@ -85,6 +85,20 @@ export const LabSlateSchema = z.object({
 });
 export type LabSlate = z.infer<typeof LabSlateSchema>;
 
+export const LabEvidenceStatusSchema = z.enum([
+  "verified",
+  "unsupported",
+  "insufficient_evidence",
+]);
+export type LabEvidenceStatus = z.infer<typeof LabEvidenceStatusSchema>;
+
+export const LabFactualClaimSchema = z.object({
+  text: z.string().min(1),
+  /** Document ids / publishers / urls from the evidence allowlist. */
+  sourceIds: z.array(z.string().min(1)).default([]),
+});
+export type LabFactualClaim = z.infer<typeof LabFactualClaimSchema>;
+
 export const LabStorySchema = z.object({
   id: z.string().min(1),
   rank: z.number().int().positive(),
@@ -97,10 +111,26 @@ export const LabStorySchema = z.object({
   groupId: z.string().optional(),
   whyIncluded: z.string().default(""),
   sourcesUsed: z.array(z.string()).default([]),
+  /** Explicit evidence-linked claims when the synthesizer provides them. */
+  factualClaims: z.array(LabFactualClaimSchema).default([]),
   packetId: z.string().optional(),
-  /** Structural accuracy gate — fail blocks publication. */
-  accuracyGate: z.enum(["pass", "fail"]).default("pass"),
+  /**
+   * Evidence grounding status — publication requires `verified`.
+   * This is not a claim of human fact-checking.
+   */
+  evidenceStatus: LabEvidenceStatusSchema.default("insufficient_evidence"),
+  /**
+   * Publication gate derived from evidenceStatus (+ hard blockers).
+   * Fail blocks publication; not an averaged rubric score.
+   */
+  accuracyGate: z.enum(["pass", "fail"]).default("fail"),
   accuracyGateReasons: z.array(z.string()).default([]),
+  /**
+   * Keyword/structure plausibility only — NOT factual verification.
+   * Invented statistics can still fail evidenceStatus while overlapping vocabulary.
+   */
+  plausibility: z.enum(["pass", "fail"]).default("fail"),
+  plausibilityReasons: z.array(z.string()).default([]),
   removedByEditionReview: z.boolean().default(false),
   removalReason: z.string().optional(),
 });
@@ -150,6 +180,65 @@ export const LabCompareReportSchema = z.object({
 });
 export type LabCompareReport = z.infer<typeof LabCompareReportSchema>;
 
+export const LabStageMethodSchema = z.object({
+  method: z.enum(["heuristic", "llm", "skipped", "failed"]),
+  model: z.string().default("none"),
+  promptVersion: z.string().optional(),
+});
+export type LabStageMethod = z.infer<typeof LabStageMethodSchema>;
+
+export const LabCostReportSchema = z.object({
+  inference: z.object({
+    authorized: z.boolean(),
+    actualUsd: z.number().nonnegative().default(0),
+    reservedUsd: z.number().nonnegative().default(0),
+    cacheSavingsUsd: z.number().nonnegative().default(0),
+    inputTokens: z.number().int().nonnegative().default(0),
+    outputTokens: z.number().int().nonnegative().default(0),
+    calls: z.number().int().nonnegative().default(0),
+    cacheHits: z.number().int().nonnegative().default(0),
+  }),
+  search: z.object({
+    authorized: z.boolean(),
+    editionCapUsd: z.number().nonnegative().default(0),
+    cumulativeLimitUsd: z.number().nonnegative().default(0),
+    actualUsd: z.number().nonnegative().default(0),
+    ledgerSpentUsd: z.number().nonnegative().default(0),
+    skippedDueToBudget: z.number().int().nonnegative().default(0),
+  }),
+  totalActualUsd: z.number().nonnegative().default(0),
+});
+export type LabCostReport = z.infer<typeof LabCostReportSchema>;
+
+export const LabCorpusProvenanceSchema = z.object({
+  /** Historical edition the Lab is comparing against. */
+  editionSnapshot: z.object({
+    editionId: z.string().optional(),
+    editionDate: z.string().optional(),
+    version: z.number().optional(),
+    publishedClusterCount: z.number().int().nonnegative().default(0),
+  }),
+  /**
+   * Candidate corpus source. `edition_scoped_legacy` = old exports without
+   * full_preselection. `live_db_at_export` includes current DB rows that may
+   * post-date the edition and is NOT a faithful same-day replay.
+   */
+  corpusKind: z.enum([
+    "synthetic",
+    "edition_scoped_legacy",
+    "live_db_at_export",
+  ]),
+  corpusScope: z.string().default("unknown"),
+  corpusClusterCount: z.number().int().nonnegative().default(0),
+  /** When the export was taken (ISO). */
+  exportCutoffAt: z.string().optional(),
+  /** True when corpus may include articles/analyses/packets after the edition. */
+  mayIncludePostEditionMaterial: z.boolean().default(true),
+  faithfulSameDayReplay: z.boolean().default(false),
+  note: z.string().default(""),
+});
+export type LabCorpusProvenance = z.infer<typeof LabCorpusProvenanceSchema>;
+
 export const LabResultSchema = z.object({
   _meta: z.object({
     label: z.literal("briefing-lab"),
@@ -159,6 +248,7 @@ export const LabResultSchema = z.object({
     synthetic: z.boolean().default(false),
     candidatePoolSize: z.number().int().nonnegative(),
     generatedAt: z.string(),
+    /** @deprecated Prefer `costs` — kept for older consumers. */
     costEstimateUsd: z
       .object({
         inference: z.number().nonnegative().default(0),
@@ -166,6 +256,13 @@ export const LabResultSchema = z.object({
         total: z.number().nonnegative().default(0),
       })
       .default({ inference: 0, search: 0, total: 0 }),
+    costs: LabCostReportSchema,
+    corpusProvenance: LabCorpusProvenanceSchema,
+    stageMethods: z.object({
+      slate: LabStageMethodSchema,
+      synthesis: z.record(z.string(), LabStageMethodSchema).default({}),
+      review: LabStageMethodSchema,
+    }),
   }),
   slate: LabSlateSchema,
   stories: z.array(LabStorySchema),
@@ -194,6 +291,12 @@ export type BriefingLabDump = {
     corpusScope?: string;
     corpusClusterCount?: number;
     publishedClusterCount?: number;
+    exportedAt?: string;
+    corpusKind?: string;
+    mayIncludePostEditionMaterial?: boolean;
+    faithfulSameDayReplay?: boolean;
+    editionCutoffAt?: string;
+    note?: string;
   };
   edition?: {
     id?: string;
@@ -443,12 +546,65 @@ export function packetsByClusterId(
   return map;
 }
 
+function evidenceTextCorpus(evidence: {
+  snippet?: string;
+  packet?: EvidencePacket | null;
+  title?: string;
+}): string {
+  return [
+    evidence.title ?? "",
+    evidence.snippet ?? "",
+    ...(evidence.packet?.supportingEvidence ?? []),
+    ...(evidence.packet?.historicalContext ?? []),
+    ...(evidence.packet?.conflictingEvidence ?? []),
+    ...(evidence.packet?.excerpts ?? []).map((e) => e.text),
+    ...(evidence.packet?.documents ?? []).map((d) => `${d.title} ${d.publisher}`),
+    ...(evidence.packet?.statistics ?? []).map((s) => `${s.claim} ${s.value}`),
+  ]
+    .map((s) => s.toLowerCase())
+    .join("\n");
+}
+
+function evidenceAllowlist(evidence: {
+  snippet?: string;
+  packet?: EvidencePacket | null;
+  title?: string;
+  publishers?: string[];
+}): Set<string> {
+  const ids = new Set<string>();
+  for (const p of evidence.publishers ?? []) {
+    if (p.trim()) ids.add(p.trim().toLowerCase());
+  }
+  const packet = evidence.packet;
+  if (!packet) return ids;
+  for (const d of packet.documents) {
+    if (d.id) ids.add(d.id.toLowerCase());
+    if (d.publisher) ids.add(d.publisher.toLowerCase());
+    if (d.url) ids.add(d.url.toLowerCase());
+  }
+  return ids;
+}
+
+function hasUsableEvidence(evidence: {
+  snippet?: string;
+  packet?: EvidencePacket | null;
+}): boolean {
+  return Boolean(
+    (evidence.snippet && evidence.snippet.length > 20) ||
+      (evidence.packet &&
+        (evidence.packet.documents.length > 0 ||
+          evidence.packet.supportingEvidence.length > 0 ||
+          evidence.packet.excerpts.length > 0 ||
+          evidence.packet.statistics.length > 0)),
+  );
+}
+
 /**
- * Structural factual-accuracy gate (publication blocker — not an averaged score).
- * Checks grounding against packet + candidate snippet; does not invent evidence.
+ * Structural plausibility check only — keyword/structure overlap with available
+ * evidence text. This is NOT factual verification and must not be presented as such.
  */
-export function structuralAccuracyGate(
-  story: Pick<LabStory, "facts" | "headline" | "sourcesUsed">,
+export function structuralPlausibilityCheck(
+  story: Pick<LabStory, "facts" | "headline">,
   evidence: {
     snippet?: string;
     packet?: EvidencePacket | null;
@@ -460,20 +616,112 @@ export function structuralAccuracyGate(
   if (!facts || facts.length < 24) {
     reasons.push("FACTS_TOO_THIN");
   }
+  if (!hasUsableEvidence(evidence)) {
+    reasons.push("NO_EVIDENCE_FOR_PLAUSIBILITY");
+    return { pass: false, reasons };
+  }
+  const corpus = evidenceTextCorpus(evidence);
+  const tokens = facts
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 5)
+    .slice(0, 24);
+  const hits = tokens.filter((t) => corpus.includes(t)).length;
+  if (tokens.length >= 6 && hits / tokens.length < 0.2) {
+    reasons.push("LOW_EVIDENCE_OVERLAP");
+  }
+  return { pass: reasons.length === 0, reasons };
+}
 
-  const corpus = [
-    evidence.title ?? "",
-    evidence.snippet ?? "",
-    ...(evidence.packet?.supportingEvidence ?? []),
-    ...(evidence.packet?.historicalContext ?? []),
-    ...(evidence.packet?.conflictingEvidence ?? []),
-    ...(evidence.packet?.excerpts ?? []).map((e) => e.text),
-    ...(evidence.packet?.documents ?? []).map((d) => d.title),
-  ]
-    .map((s) => s.toLowerCase())
-    .join("\n");
+/** Extract numeric/statistic tokens for grounding checks. */
+export function extractStatisticTokens(text: string): string[] {
+  const found = text.match(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?%?|\b\d+(?:\.\d+)?%/g) ?? [];
+  const plain = text.match(/\b\d{2,}(?:\.\d+)?\b/g) ?? [];
+  return [...new Set([...found, ...plain].map((s) => s.toLowerCase()))];
+}
 
-  // Heuristic: flag likely invented named “experts” absent from evidence corpus.
+export interface LabEvidenceEvaluation {
+  evidenceStatus: LabEvidenceStatus;
+  /** Publication gate — pass only when verified. */
+  accuracyGate: "pass" | "fail";
+  reasons: string[];
+  plausibility: "pass" | "fail";
+  plausibilityReasons: string[];
+}
+
+/**
+ * Evidence grounding evaluation for Lab stories.
+ * Distinguishes verified / unsupported / insufficient_evidence.
+ * Publication requires verified — this is structural grounding, not human fact-check.
+ */
+export function evaluateLabStoryEvidence(
+  story: Pick<
+    LabStory,
+    "facts" | "headline" | "sourcesUsed" | "factualClaims"
+  >,
+  evidence: {
+    snippet?: string;
+    packet?: EvidencePacket | null;
+    title?: string;
+    publishers?: string[];
+  },
+): LabEvidenceEvaluation {
+  const reasons: string[] = [];
+  const facts = sanitizeReaderProse(story.facts, 2000);
+  const plausibility = structuralPlausibilityCheck(story, evidence);
+
+  if (!hasUsableEvidence(evidence)) {
+    return {
+      evidenceStatus: "insufficient_evidence",
+      accuracyGate: "fail",
+      reasons: ["INSUFFICIENT_EVIDENCE"],
+      plausibility: plausibility.pass ? "pass" : "fail",
+      plausibilityReasons: plausibility.reasons,
+    };
+  }
+
+  if (!facts || facts.length < 24) {
+    reasons.push("FACTS_TOO_THIN");
+  }
+
+  const allow = evidenceAllowlist(evidence);
+  const corpus = evidenceTextCorpus(evidence);
+
+  // Validate story-level source identifiers.
+  const sources = story.sourcesUsed.map((s) => s.trim()).filter(Boolean);
+  if (sources.length === 0) {
+    reasons.push("MISSING_SOURCE_IDENTIFIERS");
+  }
+  for (const src of sources) {
+    if (!allow.has(src.toLowerCase())) {
+      reasons.push(`INVALID_SOURCE_ID:${src}`);
+    }
+  }
+
+  // Evidence-linked factual claims — when present, each claim needs ≥1 valid source.
+  const claims = story.factualClaims ?? [];
+  if (claims.length === 0) {
+    reasons.push("MISSING_EVIDENCE_LINKED_CLAIMS");
+  }
+  for (const claim of claims) {
+    if (!claim.sourceIds.length) {
+      reasons.push(`CLAIM_UNLINKED:${claim.text.slice(0, 48)}`);
+      continue;
+    }
+    for (const sid of claim.sourceIds) {
+      if (!allow.has(sid.toLowerCase())) {
+        reasons.push(`CLAIM_INVALID_SOURCE:${sid}`);
+      }
+    }
+  }
+
+  // Invented statistics: numeric claims absent from evidence (even with vocab overlap).
+  for (const stat of extractStatisticTokens(facts)) {
+    if (!corpus.includes(stat.toLowerCase())) {
+      reasons.push(`UNSUPPORTED_STATISTIC:${stat}`);
+    }
+  }
+
   const expertClaims =
     facts.match(
       /\b([A-Z][a-z]+(?:\s[A-Z][a-z]+){1,2}),?\s+(?:a |an |the )?(?:professor|analyst|economist|official|spokesperson)\b/g,
@@ -485,36 +733,44 @@ export function structuralAccuracyGate(
     }
   }
 
-  // Require at least one overlapping content token span with evidence when packet/snippet exists.
-  const evidenceAvailable =
-    (evidence.snippet && evidence.snippet.length > 20) ||
-    (evidence.packet &&
-      (evidence.packet.documents.length > 0 ||
-        evidence.packet.supportingEvidence.length > 0 ||
-        evidence.packet.excerpts.length > 0));
-
-  if (evidenceAvailable) {
-    const tokens = facts
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((t) => t.length >= 5)
-      .slice(0, 24);
-    const hits = tokens.filter((t) => corpus.includes(t)).length;
-    if (tokens.length >= 6 && hits / tokens.length < 0.2) {
-      reasons.push("LOW_EVIDENCE_OVERLAP");
-    }
-  } else {
-    reasons.push("INSUFFICIENT_EVIDENCE_CORPUS");
-  }
-
   if (/as everyone knows|clearly the|without a doubt/i.test(facts)) {
     reasons.push("OVERCONFIDENT_UNSUPPORTED");
   }
 
-  return { pass: reasons.length === 0, reasons };
+  if (!plausibility.pass) {
+    // Plausibility failure alone does not invent a verified state; it contributes
+    // to unsupported when evidence exists.
+    reasons.push(...plausibility.reasons.map((r) => `PLAUSIBILITY:${r}`));
+  }
+
+  const unsupported = reasons.length > 0;
+  return {
+    evidenceStatus: unsupported ? "unsupported" : "verified",
+    accuracyGate: unsupported ? "fail" : "pass",
+    reasons,
+    plausibility: plausibility.pass ? "pass" : "fail",
+    plausibilityReasons: plausibility.reasons,
+  };
 }
 
-/** Apply structural gate onto stories; failing stories are not publication-eligible. */
+/**
+ * @deprecated Use evaluateLabStoryEvidence. Kept as a thin wrapper name for
+ * older call sites that expected a pass/fail gate.
+ */
+export function structuralAccuracyGate(
+  story: Pick<LabStory, "facts" | "headline" | "sourcesUsed" | "factualClaims">,
+  evidence: {
+    snippet?: string;
+    packet?: EvidencePacket | null;
+    title?: string;
+    publishers?: string[];
+  },
+): { pass: boolean; reasons: string[] } {
+  const ev = evaluateLabStoryEvidence(story, evidence);
+  return { pass: ev.accuracyGate === "pass", reasons: ev.reasons };
+}
+
+/** Apply evidence evaluation; only `verified` stories are publication-eligible. */
 export function applyAccuracyGates(
   stories: LabStory[],
   cards: Map<string, LabCandidateCard>,
@@ -522,16 +778,64 @@ export function applyAccuracyGates(
 ): LabStory[] {
   return stories.map((s) => {
     const card = cards.get(s.id);
-    const gate = structuralAccuracyGate(s, {
+    const ev = evaluateLabStoryEvidence(s, {
       title: card?.title,
       snippet: card?.snippet,
       packet: packets.get(s.id),
+      publishers: card?.publishers,
     });
     return {
       ...s,
-      accuracyGate: gate.pass ? "pass" : "fail",
-      accuracyGateReasons: gate.reasons,
+      evidenceStatus: ev.evidenceStatus,
+      accuracyGate: ev.accuracyGate,
+      accuracyGateReasons: ev.reasons,
+      plausibility: ev.plausibility,
+      plausibilityReasons: ev.plausibilityReasons,
     };
+  });
+}
+
+/** Derive corpus provenance for Lab experiment metadata. */
+export function describeCorpusProvenance(
+  dump: BriefingLabDump,
+): LabCorpusProvenance {
+  const synthetic = Boolean(dump._meta?.synthetic || dump.edition?.isFixture);
+  const hasFull = exportHasFullCorpus(dump);
+  const corpusKind = synthetic
+    ? ("synthetic" as const)
+    : hasFull
+      ? ("live_db_at_export" as const)
+      : ("edition_scoped_legacy" as const);
+  const mayIncludePostEditionMaterial =
+    dump._meta?.mayIncludePostEditionMaterial ??
+    (corpusKind === "live_db_at_export" || corpusKind === "synthetic");
+  const faithfulSameDayReplay =
+    dump._meta?.faithfulSameDayReplay ?? false;
+  return LabCorpusProvenanceSchema.parse({
+    editionSnapshot: {
+      editionId: dump.edition?.id,
+      editionDate: dump.edition?.editionDate,
+      version: dump.edition?.version,
+      publishedClusterCount:
+        dump._meta?.publishedClusterCount ?? dump.briefingIds?.length ?? 0,
+    },
+    corpusKind,
+    corpusScope: dump._meta?.corpusScope ?? (hasFull ? "full_preselection" : "edition_only"),
+    corpusClusterCount:
+      dump._meta?.corpusClusterCount ??
+      dump.corpus?.clusterCount ??
+      dump.stories?.length ??
+      0,
+    exportCutoffAt: dump._meta?.exportedAt,
+    mayIncludePostEditionMaterial,
+    faithfulSameDayReplay,
+    note:
+      dump._meta?.note ??
+      (corpusKind === "live_db_at_export"
+        ? "Corpus is the live DB at export time — may include material after the edition snapshot. Not a faithful same-day replay."
+        : corpusKind === "synthetic"
+          ? "Synthetic labeled corpus for unpaid Lab tests."
+          : "Legacy edition-scoped export without full pre-selection corpus."),
   });
 }
 
@@ -559,11 +863,11 @@ export function heuristicEditionReview(
 
   const drop = new Set<string>();
   for (const s of stories) {
-    if (s.accuracyGate === "fail") {
+    if (s.evidenceStatus !== "verified" || s.accuracyGate === "fail") {
       drop.add(s.id);
       removed.push({
         id: s.id,
-        reason: `accuracy_gate:${s.accuracyGateReasons.join(",") || "fail"}`,
+        reason: `evidence_status:${s.evidenceStatus}:${s.accuracyGateReasons.join(",") || "fail"}`,
       });
       continue;
     }
@@ -811,8 +1115,23 @@ export function heuristicLabSynthesize(input: {
 
   const sourcesUsed = [
     ...card.publishers,
-    ...(packet?.documents ?? []).map((d) => d.publisher || d.url).filter(Boolean),
+    ...(packet?.documents ?? []).map((d) => d.id || d.publisher || d.url).filter(Boolean),
   ].slice(0, 8) as string[];
+
+  const primarySource =
+    packet?.documents[0]?.id ||
+    packet?.documents[0]?.publisher ||
+    card.publishers[0] ||
+    sourcesUsed[0] ||
+    "";
+  const factualClaims = facts
+    ? [
+        {
+          text: facts.slice(0, 280),
+          sourceIds: primarySource ? [primarySource] : [],
+        },
+      ]
+    : [];
 
   return LabStorySchema.parse({
     id: card.id,
@@ -826,6 +1145,7 @@ export function heuristicLabSynthesize(input: {
     groupId: slateItem.groupId,
     whyIncluded: slateItem.whySelected,
     sourcesUsed,
+    factualClaims,
     packetId: packet?.packetId,
   });
 }
@@ -855,7 +1175,12 @@ export function structuralRubricForStory(
   story: LabStory,
   opts: { inProduction?: boolean } = {},
 ): LabRubricScores {
-  const accuracy = story.accuracyGate === "pass" ? 4 : 1;
+  const accuracy =
+    story.evidenceStatus === "verified"
+      ? 4
+      : story.evidenceStatus === "insufficient_evidence"
+        ? 2
+        : 1;
   const depth =
     (story.interpretation.length > 80 ? 1 : 0) +
     (story.uncertainty.length > 40 ? 1 : 0) +
@@ -1017,8 +1342,14 @@ export function buildSyntheticLabCorpusDump(opts: {
     _meta: {
       synthetic: true,
       corpusScope: "full_preselection",
+      corpusKind: "synthetic",
+      mayIncludePostEditionMaterial: false,
+      faithfulSameDayReplay: false,
+      exportedAt: "2026-12-04T12:00:00.000Z",
+      editionCutoffAt: "2026-12-04",
       corpusClusterCount: n,
       publishedClusterCount: briefingCount,
+      note: "Synthetic labeled corpus for unpaid Lab tests — not a live edition replay.",
     },
     edition: {
       id: "syn_edition",

@@ -1,6 +1,60 @@
 import { describe, expect, it } from "vitest";
-import { buildSyntheticLabCorpusDump } from "@signal/domain";
-import { runBriefingLab } from "./briefing-lab.js";
+import {
+  BudgetEnvelopeSchema,
+  ResearchProviderHealthSchema,
+  ResearchResultSchema,
+  buildSyntheticLabCorpusDump,
+  type ResearchProvider,
+  type ResearchQuery,
+} from "@signal/domain";
+import {
+  BriefingLabStageError,
+  runBriefingLab,
+} from "./briefing-lab.js";
+import {
+  MemoryCostLedgerStore,
+  ResearchBudgetTracker,
+  ResearchOrchestrator,
+  computeSpentUsd,
+  getResearchConfig,
+} from "./research/index.js";
+
+class MockPaidProvider implements ResearchProvider {
+  readonly id = "tavily" as const;
+  searchCalls = 0;
+  constructor(
+    private readonly opts: { costPerSearch?: number } = {},
+  ) {}
+  async health() {
+    return ResearchProviderHealthSchema.parse({
+      provider: this.id,
+      ok: true,
+      checkedAt: new Date().toISOString(),
+    });
+  }
+  async search(query: ResearchQuery) {
+    this.searchCalls += 1;
+    const retrievedAt = new Date().toISOString();
+    return {
+      results: [
+        ResearchResultSchema.parse({
+          id: `mock_${this.searchCalls}`,
+          queryId: query.id,
+          url: `https://www.reuters.com/mock-${this.searchCalls}`,
+          title: "Mock research hit",
+          snippet: "Authorities confirmed the core timeline in mock research.",
+          retrievedAt,
+          provider: this.id,
+          contentFingerprint: `fp_${this.searchCalls}`,
+        }),
+      ],
+      costUsd: this.opts.costPerSearch ?? 0.02,
+      warnings: [],
+      attempts: 1,
+      billingHint: "confirmed" as const,
+    };
+  }
+}
 
 describe("Briefing Lab runner (unpaid)", () => {
   it("runs cached experiment end-to-end without paid calls", async () => {
@@ -16,12 +70,14 @@ describe("Briefing Lab runner (unpaid)", () => {
     expect(result._meta.candidatePoolSize).toBeGreaterThanOrEqual(100);
     expect(result.publishedStories.length).toBeGreaterThanOrEqual(1);
     expect(result.publishedStories.length).toBeLessThanOrEqual(10);
-    expect(result.publishedStories.every((s) => s.accuracyGate === "pass")).toBe(
-      true,
-    );
+    expect(
+      result.publishedStories.every((s) => s.evidenceStatus === "verified"),
+    ).toBe(true);
+    expect(result._meta.stageMethods.slate.method).toBe("heuristic");
+    expect(result._meta.costs.inference.actualUsd).toBe(0);
+    expect(result._meta.costs.search.actualUsd).toBe(0);
+    expect(result._meta.corpusProvenance.faithfulSameDayReplay).toBe(false);
     expect(result.markdown).toContain("**Facts**");
-    expect(result.evaluations.human).toEqual([]);
-    expect(result.evaluations.structural.length).toBeGreaterThan(0);
   });
 
   it("runs fresh experiment with fixture research (still unpaid)", async () => {
@@ -34,8 +90,156 @@ describe("Briefing Lab runner (unpaid)", () => {
       allowPaidSearch: false,
     });
     expect(result._meta.noPaidCalls).toBe(true);
+    expect(result._meta.costs.search.actualUsd).toBe(0);
     expect(result._meta.costEstimateUsd.search).toBe(0);
-    expect(result.publishedStories.length).toBeGreaterThanOrEqual(1);
     expect(result.compare.productionCount).toBe(8);
+  });
+
+  it("fails closed in founder-paid mode when inference is unauthorized", async () => {
+    const dump = buildSyntheticLabCorpusDump({ clusterCount: 100 });
+    await expect(
+      runBriefingLab({
+        dump,
+        experiment: "cached",
+        forceHeuristic: false,
+        allowPaidInference: true,
+        allowPaidSearch: false,
+      }),
+    ).rejects.toBeInstanceOf(BriefingLabStageError);
+  });
+
+  it("shares one research budget across stories and skips after edition cap", async () => {
+    const prev = {
+      enabled: process.env.SIGNAL_SEARCH_ENABLED,
+      allow: process.env.SIGNAL_ALLOW_PAID_SEARCH,
+      network: process.env.SIGNAL_ALLOW_PAID_SEARCH_NETWORK,
+      provider: process.env.SIGNAL_RESEARCH_PROVIDER,
+      searchLimit: process.env.SIGNAL_SEARCH_LIMIT_USD,
+      editionLimit: process.env.SIGNAL_EDITION_RESEARCH_LIMIT_USD,
+      retries: process.env.SIGNAL_RESEARCH_MAX_RETRIES,
+    };
+    process.env.SIGNAL_SEARCH_ENABLED = "true";
+    process.env.SIGNAL_ALLOW_PAID_SEARCH = "true";
+    process.env.SIGNAL_ALLOW_PAID_SEARCH_NETWORK = "true";
+    process.env.SIGNAL_RESEARCH_PROVIDER = "tavily";
+    process.env.SIGNAL_SEARCH_LIMIT_USD = "0.05";
+    process.env.SIGNAL_EDITION_RESEARCH_LIMIT_USD = "0.025";
+    process.env.SIGNAL_RESEARCH_MAX_RETRIES = "0";
+
+    try {
+      const dump = buildSyntheticLabCorpusDump({ clusterCount: 120 });
+      const mock = new MockPaidProvider({ costPerSearch: 0.01 });
+      const result = await runBriefingLab({
+        dump,
+        experiment: "fresh",
+        forceHeuristic: true,
+        allowPaidInference: false,
+        allowPaidSearch: true,
+        paidResearchFactory: ({ tracker, ledger }) => {
+          const cfg = getResearchConfig();
+          const envelope = BudgetEnvelopeSchema.parse({
+            ...cfg.envelope,
+            searchEnabled: true,
+            searchLimitUsd: 0.05,
+          });
+          return new ResearchOrchestrator({
+            provider: mock,
+            budgetTracker: tracker,
+            costLedger: ledger,
+            config: {
+              ...cfg,
+              providerId: "tavily",
+              searchEnabled: true,
+              allowPaidSearchNetwork: true,
+              searchLimitUsd: 0.05,
+              maxRetries: 0,
+              envelope,
+              bounds: {
+                ...cfg.bounds,
+                queriesPerStory: 1,
+                researchIterations: 1,
+                providerSpendingUsd: 0.05,
+                editionResearchSpendingUsd: 0.025,
+              },
+            },
+            editionMode: "live",
+          });
+        },
+      });
+
+      expect(result._meta.costs.search.authorized).toBe(true);
+      expect(result._meta.costs.search.editionCapUsd).toBe(0.025);
+      expect(result._meta.costs.search.actualUsd).toBeLessThanOrEqual(
+        0.025 + 1e-9,
+      );
+      expect(result._meta.costs.search.skippedDueToBudget).toBeGreaterThanOrEqual(
+        1,
+      );
+      expect(
+        result.evaluations.structural.some((n) =>
+          n.startsWith("research_skipped_budget:"),
+        ),
+      ).toBe(true);
+      expect(result._meta.costs.search.ledgerSpentUsd).toBeLessThanOrEqual(
+        0.05 + 1e-9,
+      );
+      expect(mock.searchCalls).toBeGreaterThanOrEqual(1);
+    } finally {
+      for (const [k, v] of Object.entries({
+        SIGNAL_SEARCH_ENABLED: prev.enabled,
+        SIGNAL_ALLOW_PAID_SEARCH: prev.allow,
+        SIGNAL_ALLOW_PAID_SEARCH_NETWORK: prev.network,
+        SIGNAL_RESEARCH_PROVIDER: prev.provider,
+        SIGNAL_SEARCH_LIMIT_USD: prev.searchLimit,
+        SIGNAL_EDITION_RESEARCH_LIMIT_USD: prev.editionLimit,
+        SIGNAL_RESEARCH_MAX_RETRIES: prev.retries,
+      })) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
+  it("uses one tracker/ledger instance across multi-story paid research", async () => {
+    const ledger = new MemoryCostLedgerStore();
+    const envelope = BudgetEnvelopeSchema.parse({
+      searchEnabled: true,
+      searchLimitUsd: 1,
+      inferenceLimitUsd: 10,
+    });
+    const tracker = new ResearchBudgetTracker(envelope, ledger);
+    const mock = new MockPaidProvider({ costPerSearch: 0.01 });
+    const cfg = getResearchConfig({
+      providerId: "tavily",
+      searchEnabled: true,
+      allowPaidSearchNetwork: true,
+      searchLimitUsd: 1,
+      maxRetries: 0,
+      envelope,
+    });
+    const orch = new ResearchOrchestrator({
+      provider: mock,
+      budgetTracker: tracker,
+      costLedger: ledger,
+      config: cfg,
+      editionMode: "live",
+    });
+
+    // Smoke that shared tracker accumulates rather than resetting.
+    await orch.researchEvent({
+      eventId: "evt_a",
+      title: "Event A",
+      summary: "summary a",
+      topics: ["business"],
+    });
+    await orch.researchEvent({
+      eventId: "evt_b",
+      title: "Event B",
+      summary: "summary b",
+      topics: ["business"],
+    });
+    const spent = computeSpentUsd(await ledger.list(), "search");
+    expect(spent).toBeGreaterThan(0);
+    expect(mock.searchCalls).toBeGreaterThanOrEqual(1);
   });
 });

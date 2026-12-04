@@ -205,6 +205,7 @@ async function main() {
   // Full pre-selection corpus for Briefing Lab candidate cards.
   const corpusClusters = allClusters.map(clusterRow);
 
+  const exportedAt = new Date().toISOString();
   const dump = {
     _meta: {
       label: "edition-export",
@@ -212,13 +213,24 @@ async function main() {
       noPaidCalls: true,
       synthetic: Boolean(edition.isFixture),
       corpusScope: "full_preselection" as const,
+      /**
+       * corpus.* is the live DB at export time — not a frozen same-day snapshot
+       * of only what existed when the edition was built. Later articles/analyses/
+       * packets may be included. stories/clusters remain edition-scoped.
+       */
+      corpusKind: edition.isFixture
+        ? ("synthetic" as const)
+        : ("live_db_at_export" as const),
+      mayIncludePostEditionMaterial: true,
+      faithfulSameDayReplay: false,
+      editionCutoffAt: edition.editionDate,
       corpusClusterCount: corpusClusters.length,
       publishedClusterCount: publishedClusters.length,
       limitation: edition.isFixture
         ? "Fixture/synthetic edition — not a live founder edition dump."
-        : "Read-only export of persisted edition + full cluster corpus for unpaid Horizon replay and Briefing Lab.",
-      exportedAt: new Date().toISOString(),
-      note: "Offline evaluation artifact. Horizon: edition:replay-horizon. Briefing Lab: briefing:lab. stories/clusters remain edition-scoped for Horizon compatibility; corpus.* is the full pre-selection universe.",
+        : "Read-only export of persisted edition + live DB corpus at export time. Not a faithful same-day replay of the edition's original candidate pool.",
+      exportedAt,
+      note: "Offline evaluation artifact. Horizon: edition:replay-horizon. Briefing Lab: briefing:lab. Edition snapshot = stories/briefingIds; corpus.* = current DB clusters (may post-date the edition).",
     },
     edition: {
       id: edition.id,
