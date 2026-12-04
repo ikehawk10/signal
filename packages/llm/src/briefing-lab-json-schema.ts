@@ -99,6 +99,7 @@ export const LAB_STORY_OLLAMA_FORMAT = {
     "whyIncluded",
     "sourcesUsed",
     "factualClaims",
+    "citations",
     "packetId",
   ],
   properties: {
@@ -122,6 +123,18 @@ export const LAB_STORY_OLLAMA_FORMAT = {
         properties: {
           text: { type: "string", minLength: 1 },
           sourceIds: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
+    citations: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["label", "url"],
+        properties: {
+          label: { type: "string", minLength: 1 },
+          url: { type: "string" },
         },
       },
     },

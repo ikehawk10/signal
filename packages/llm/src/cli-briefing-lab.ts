@@ -9,8 +9,11 @@
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import type { BriefingLabDump, LabExperiment } from "@signal/domain";
-import { buildSyntheticLabCorpusDump } from "@signal/domain";
+import type { BriefingLabDump, LabExperiment, LabResult } from "@signal/domain";
+import {
+  buildSyntheticLabCorpusDump,
+  lockedSlateFromLabResult,
+} from "@signal/domain";
 import { loadRootEnv } from "./load-env.js";
 import { BriefingLabStageError, runBriefingLab } from "./briefing-lab.js";
 
@@ -54,10 +57,61 @@ async function main() {
     dump = JSON.parse(readFileSync(inPath, "utf8")) as BriefingLabDump;
   }
 
+  const slateFromPath = argValue("--slate-from");
+  let lockedSlate = undefined;
+  let compareWith: LabResult | undefined;
+  if (slateFromPath) {
+    const prior = JSON.parse(readFileSync(resolve(slateFromPath), "utf8"));
+    lockedSlate = lockedSlateFromLabResult(prior);
+    console.log(
+      `[briefing-lab] Locked slate from ${resolve(slateFromPath)} (${lockedSlate.selected.length} stories)`,
+    );
+  }
+  const comparePath = argValue("--compare-with");
+  if (comparePath) {
+    compareWith = JSON.parse(
+      readFileSync(resolve(comparePath), "utf8"),
+    ) as LabResult;
+    console.log(
+      `[briefing-lab] Will compare research quality against ${resolve(comparePath)}`,
+    );
+  }
+
+  const combinedRaw = argValue("--combined-limit");
+  const combinedLimitUsd = combinedRaw
+    ? Number(combinedRaw)
+    : Number(process.env.SIGNAL_LAB_COMBINED_LIMIT_USD ?? 0) || undefined;
+
   if (allowPaidInference || allowPaidSearch) {
     console.warn(
       "[briefing-lab] Paid flags set — requires founder-authorized env (SIGNAL_LLM_PROVIDER=openai / search opt-ins). Agents must not use these flags.",
     );
+  }
+
+  // Reconcile production DB search history with the Lab file ledger for paid fresh runs.
+  let productionSearchLedger = undefined;
+  if (allowPaidSearch && experiment === "fresh") {
+    if (process.env.SIGNAL_LAB_SKIP_PRODUCTION_LEDGER === "true") {
+      console.warn(
+        "[briefing-lab] SIGNAL_LAB_SKIP_PRODUCTION_LEDGER=true — skipping production DB ledger reconcile (founder override).",
+      );
+    } else {
+      try {
+        const dbMod = await import("@signal/db");
+        const db = await dbMod.getDb();
+        productionSearchLedger = new dbMod.DrizzleCostLedgerStore(db);
+        console.log(
+          "[briefing-lab] Loaded production DrizzleCostLedgerStore for search-history reconcile.",
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(
+          `[briefing-lab] Failed to open production search ledger (fail-closed): ${message}`,
+        );
+        process.exitCode = 1;
+        return;
+      }
+    }
   }
 
   const result = await runBriefingLab({
@@ -67,11 +121,28 @@ async function main() {
     allowPaidInference,
     allowPaidSearch,
     outDir,
+    lockedSlate,
+    compareWith,
+    combinedLimitUsd:
+      combinedLimitUsd && Number.isFinite(combinedLimitUsd)
+        ? combinedLimitUsd
+        : undefined,
+    productionSearchLedger,
+    skipProductionLedgerReconcile:
+      process.env.SIGNAL_LAB_SKIP_PRODUCTION_LEDGER === "true",
+    acceptLedgerMaxOnDivergence:
+      process.env.SIGNAL_LAB_ACCEPT_LEDGER_MAX === "true",
   });
 
   mkdirSync(outDir, { recursive: true });
   writeFileSync(resolve(outDir, "lab-result.json"), JSON.stringify(result, null, 2));
   writeFileSync(resolve(outDir, "briefing.md"), result.markdown);
+  if (result.experimentCompare) {
+    writeFileSync(
+      resolve(outDir, "ab-compare.json"),
+      JSON.stringify(result.experimentCompare, null, 2),
+    );
+  }
 
   console.log(
     `Briefing Lab (${experiment}) → ${outDir}/briefing.md + lab-result.json`,
@@ -79,6 +150,14 @@ async function main() {
   console.log(
     `candidates=${result._meta.candidatePoolSize} published=${result.publishedStories.length} shared_with_production=${result.compare.sharedCount} provider=${result._meta.provider} paid=${!result._meta.noPaidCalls}`,
   );
+  console.log(
+    `costs inference=$${result._meta.costs.inference.actualUsd} search=$${result._meta.costs.search.actualUsd} total=$${result._meta.costs.totalActualUsd}`,
+  );
+  if (result.experimentCompare) {
+    console.log(
+      `A/B info_gain_avg=${result.experimentCompare.averages.informationGain} depth_avg=${result.experimentCompare.averages.researchDepth} → ${outDir}/ab-compare.json`,
+    );
+  }
   if (result.editionReview.removed.length) {
     console.log(
       `removed=${result.editionReview.removed.length}: ${result.editionReview.removed.map((r) => r.id).join(", ")}`,

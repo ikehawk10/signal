@@ -5,14 +5,17 @@ import {
   LabSlateSchema,
   applyAccuracyGates,
   buildSyntheticLabCorpusDump,
+  compareLabExperiments,
   compareLabToProduction,
   describeCorpusProvenance,
   estimateLabDeferredOutputTokens,
   evaluateLabStoryEvidence,
   exportHasFullCorpus,
+  extractStatisticTokens,
   heuristicEditionReview,
   heuristicLabSlate,
   heuristicLabSynthesize,
+  lockedSlateFromLabResult,
   packetsByClusterId,
   parseLabPrefs,
   renderLabBriefingMarkdown,
@@ -129,6 +132,237 @@ describe("Briefing Lab domain", () => {
     expect(story.facts.length).toBeGreaterThan(20);
     expect(story.factualClaims.length).toBeGreaterThan(0);
     expect(story.sourcesUsed.length).toBeGreaterThan(0);
+  });
+
+  it("does not treat France 24 outlet numerals as unsupported statistics", () => {
+    expect(extractStatisticTokens("According to France 24, officials confirmed.")).toEqual(
+      [],
+    );
+    expect(extractStatisticTokens("Unemployment jumped 47.3% overnight.")).toContain(
+      "47.3%",
+    );
+
+    const packet = EvidencePacketSchema.parse({
+      packetId: "pkt_f24",
+      eventId: "evt_f24",
+      createdAt: "2026-12-04T12:00:00.000Z",
+      supportingEvidence: [
+        "Officials confirmed the timeline on 4 December 2026, France 24 reported.",
+      ],
+      documents: [
+        {
+          id: "doc_f24",
+          url: "https://www.france24.com/en/fixture",
+          title: "Officials confirm timeline",
+          publisher: "France 24",
+          retrievedAt: "2026-12-04T12:00:00.000Z",
+          sourceClass: "secondary",
+        },
+      ],
+      excerpts: [
+        {
+          id: "ex_f24",
+          text: "Officials confirmed the timeline on 4 December 2026, France 24 reported.",
+          sourceDocumentId: "doc_f24",
+          retrievedAt: "2026-12-04T12:00:00.000Z",
+        },
+      ],
+    });
+    const evalResult = evaluateLabStoryEvidence(
+      {
+        facts:
+          "According to France 24, officials confirmed the timeline on 4 December 2026.",
+        headline: "Timeline confirmed",
+        sourcesUsed: ["France 24", "doc_f24"],
+        factualClaims: [
+          {
+            text: "Officials confirmed the timeline on 4 December 2026",
+            sourceIds: ["doc_f24"],
+          },
+        ],
+      },
+      {
+        title: "Officials confirm timeline",
+        snippet: "Officials confirmed the timeline on 4 December 2026.",
+        publishers: ["France 24"],
+        packet,
+      },
+    );
+    expect(
+      evalResult.reasons.some((r) => r.startsWith("UNSUPPORTED_STATISTIC:24")),
+    ).toBe(false);
+    expect(evalResult.evidenceStatus).toBe("verified");
+  });
+
+  it("rejects publisher-name / candidate-summary-only evidence as insufficient", () => {
+    const evalResult = evaluateLabStoryEvidence(
+      {
+        facts: "Something notable happened according to early market chatter today.",
+        headline: "Markets",
+        sourcesUsed: ["Reuters"],
+        factualClaims: [
+          { text: "Something notable happened", sourceIds: ["Reuters"] },
+        ],
+      },
+      {
+        title: "Markets move",
+        snippet:
+          "Something notable happened according to early market chatter today.",
+        publishers: ["Reuters"],
+      },
+    );
+    expect(evalResult.evidenceStatus).toBe("insufficient_evidence");
+  });
+
+  it("locks Exp A slate and compares research quality vs Exp B", () => {
+    const dump = buildSyntheticLabCorpusDump({ clusterCount: 120 });
+    const prefs = parseLabPrefs(dump);
+    const { cards } = sampleLabCandidatePool(dump, prefs);
+    const slate = heuristicLabSlate(cards, prefs);
+    const packets = packetsByClusterId(dump);
+    const stories = applyAccuracyGates(
+      slate.selected.map((item) => {
+        const card = cards.find((c) => c.id === item.id)!;
+        return heuristicLabSynthesize({
+          card,
+          slateItem: item,
+          packet: packets.get(card.id),
+        });
+      }),
+      new Map(cards.map((c) => [c.id, c])),
+      packets,
+    );
+    const published = stories.filter((s) => s.evidenceStatus === "verified");
+    const baseline = {
+      publishedStories: published,
+      _meta: {
+        label: "briefing-lab" as const,
+        experiment: "cached" as const,
+        provider: "heuristic",
+        noPaidCalls: true,
+        candidatePoolSize: cards.length,
+        generatedAt: "2026-12-04T12:00:00.000Z",
+        costs: {
+          inference: {
+            authorized: false,
+            actualUsd: 0.128,
+            reservedUsd: 0,
+            cacheSavingsUsd: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            calls: 0,
+            cacheHits: 0,
+          },
+          search: {
+            authorized: false,
+            editionCapUsd: 0,
+            cumulativeLimitUsd: 0,
+            historicalSpentUsd: 0,
+            actualUsd: 0,
+            ledgerSpentUsd: 0,
+            skippedDueToBudget: 0,
+            editionOverageUsd: 0,
+            cumulativeOverageUsd: 0,
+            budgetViolations: [],
+            ledgerSource: "none",
+          },
+          totalActualUsd: 0.128,
+        },
+        corpusProvenance: describeCorpusProvenance(dump),
+        stageMethods: {
+          slate: { method: "llm" as const, model: "gpt" },
+          synthesis: {},
+          review: { method: "llm" as const, model: "gpt" },
+        },
+      },
+    };
+    const richer = published.map((s) => ({
+      ...s,
+      facts: `${s.facts} Officials later confirmed the mechanism and published the underlying order on 2026-12-03.`,
+      interpretation: `${s.interpretation} Previously similar episodes showed uneven follow-through; critics dispute the near-term impact.`,
+      packetId: `fresh_${s.packetId ?? s.id}`,
+      citations: [
+        {
+          label: "Reuters",
+          url: "https://www.reuters.com/fixture/lab",
+        },
+      ],
+      factualClaims: [
+        ...(s.factualClaims ?? []),
+        {
+          text: "Officials later confirmed the mechanism and published the underlying order on 2026-12-03.",
+          sourceIds: s.factualClaims[0]?.sourceIds?.length
+            ? s.factualClaims[0].sourceIds
+            : ["doc_grounded"],
+        },
+      ],
+    }));
+    const cmp = compareLabExperiments(baseline, {
+      publishedStories: richer,
+      _meta: {
+        ...baseline._meta,
+        experiment: "fresh",
+        costs: {
+          ...baseline._meta.costs,
+          inference: { ...baseline._meta.costs.inference, actualUsd: 0.11 },
+          search: {
+            ...baseline._meta.costs.search,
+            authorized: true,
+            actualUsd: 0.22,
+            editionCapUsd: 0.45,
+          },
+          totalActualUsd: 0.33,
+        },
+      },
+    });
+    expect(cmp.sharedStoryIds.length).toBe(published.length);
+    expect(cmp.scoringMethod).toBe("heuristic_proxy");
+    expect(cmp.substantiveJudgment).toBe("reserved_for_llm_or_human");
+    expect(cmp.averages.informationGain).toBeGreaterThanOrEqual(3);
+    expect(cmp.stories[0]?.newlyEstablishedFacts).toBeGreaterThanOrEqual(1);
+    expect(cmp.costs.baseline?.inference.actualUsd).toBe(0.128);
+    expect(cmp.costs.treatment?.search.actualUsd).toBe(0.22);
+
+    // Longer prose / packet-id / citations alone must not raise info gain.
+    const cosmeticOnly = published.map((s) => ({
+      ...s,
+      facts: `${s.facts} ${s.facts}`,
+      packetId: `cosmetic_${s.packetId ?? s.id}`,
+      citations: [
+        ...(s.citations ?? []),
+        { label: "Extra Outlet", url: "https://example.test/extra" },
+      ],
+    }));
+    const cosmeticCmp = compareLabExperiments(baseline, {
+      publishedStories: cosmeticOnly,
+      _meta: { ...baseline._meta, experiment: "fresh" },
+    });
+    expect(cosmeticCmp.averages.informationGain).toBeLessThanOrEqual(
+      cmp.averages.informationGain,
+    );
+    expect(
+      cosmeticCmp.stories.every((row) => row.newlyEstablishedFacts === 0),
+    ).toBe(true);
+    expect(
+      cosmeticCmp.stories.some((row) =>
+        row.notes.some((n) => n.includes("longer_prose_ignored")),
+      ),
+    ).toBe(true);
+
+    const locked = lockedSlateFromLabResult({
+      ...baseline,
+      slate,
+      stories: published,
+      publishedStories: published,
+      editionReview: { keptIds: published.map((s) => s.id), removed: [] },
+      compare: compareLabToProduction(dump.briefingIds ?? [], published.map((s) => s.id)),
+      rubric: { stories: {} },
+      evaluations: { structural: [], llm: [], human: [] },
+      markdown: "x",
+    });
+    expect(locked.selected.map((s) => s.id)).toEqual(
+      slate.selected.map((s) => s.id),
+    );
   });
 
   it("treats plausibility as structural only — not factual verification", () => {

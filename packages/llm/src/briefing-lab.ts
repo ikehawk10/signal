@@ -15,12 +15,15 @@ import {
   accountEditionResearchSpend,
   applyAccuracyGates,
   buildSyntheticLabCorpusDump,
+  citationsFromPacket,
+  compareLabExperiments,
   compareLabToProduction,
   describeCorpusProvenance,
   exportHasFullCorpus,
   heuristicEditionReview,
   heuristicLabSlate,
   heuristicLabSynthesize,
+  lockedSlateFromLabResult,
   packetsByClusterId,
   parseLabPrefs,
   renderLabBriefingMarkdown,
@@ -32,6 +35,7 @@ import {
   type LabCostReport,
   type LabEditionReview,
   type LabExperiment,
+  type LabExperimentCompare,
   type LabResult,
   type LabSlate,
   type LabStageMethod,
@@ -55,18 +59,29 @@ import {
   ResearchOrchestrator,
   createResearchPlan,
   createResearchProvider,
+  extendPlanWithLabObjectives,
   getResearchConfig,
   researchEventWithFixture,
   FileCostLedgerStore,
   MemoryCostLedgerStore,
   ResearchBudgetTracker,
   computeSpentUsd as computeSpentUsdFromLedger,
+  worstCaseHealthReserveUsd,
   worstCaseSearchReserveUsd,
   type CostLedgerStore,
   type ResearchOrchestrationResult,
 } from "./research/index.js";
 
-export const BRIEFING_LAB_PROMPT_VERSION = "signal-briefing-lab-v2";
+export const BRIEFING_LAB_PROMPT_VERSION = "signal-briefing-lab-v3";
+
+export { BriefingLabStageError } from "./briefing-lab-errors.js";
+import { BriefingLabStageError } from "./briefing-lab-errors.js";
+import {
+  CombinedCeilingBudgetTracker,
+  LabCombinedBudget,
+  readSearchSpendFromLedger,
+  reconcileSearchSpendReadings,
+} from "./briefing-lab-budget.js";
 
 /** Structured diagnostics for a failed Lab LLM stage (fail-closed). */
 export interface LabStageFailureDiagnostics {
@@ -89,27 +104,6 @@ export interface LabStageFailureDiagnostics {
   outputTokens?: number;
   estimatedCostUsd?: number;
   cacheHit?: boolean;
-}
-
-export class BriefingLabStageError extends Error {
-  readonly stage: string;
-  readonly diagnostics?: LabStageFailureDiagnostics;
-  /** Path to lab-failure.json when costs/diagnostics were persisted. */
-  readonly failureArtifactPath?: string;
-  constructor(
-    stage: string,
-    message: string,
-    opts?: {
-      diagnostics?: LabStageFailureDiagnostics;
-      failureArtifactPath?: string;
-    },
-  ) {
-    super(`[briefing-lab:${stage}] ${message}`);
-    this.name = "BriefingLabStageError";
-    this.stage = stage;
-    this.diagnostics = opts?.diagnostics;
-    this.failureArtifactPath = opts?.failureArtifactPath;
-  }
 }
 
 function formatStageFailureMessage(
@@ -274,12 +268,34 @@ export interface RunBriefingLabOptions {
   candidateMin?: number;
   candidateMax?: number;
   /**
+   * Lock the editorial slate from Experiment A (skip slate LLM).
+   * Enables controlled A→B research comparison on the same eight stories.
+   */
+  lockedSlate?: LabSlate;
+  /** Prior Exp A lab-result for story-by-story research-quality comparison. */
+  compareWith?: LabResult;
+  /**
+   * Combined inference+search ceiling for this Lab run (Experiment B default $0.75).
+   * Fail closed when authorization/ledger is unavailable; does not erase history.
+   */
+  combinedLimitUsd?: number;
+  /**
    * Inject a durable (or test) cost ledger for paid search.
    * Production paid path defaults to FileCostLedgerStore under SIGNAL_DATA_DIR.
    */
   costLedger?: CostLedgerStore;
   /** Optional path for FileCostLedgerStore when costLedger is not injected. */
   costLedgerPath?: string;
+  /**
+   * Additional searchable spend histories to reconcile (e.g. production
+   * DrizzleCostLedgerStore). Required for paid fresh search unless tests inject
+   * a single `costLedger` with `skipProductionLedgerReconcile`.
+   */
+  productionSearchLedger?: CostLedgerStore;
+  /** Test/founder escape: skip requiring production DB ledger reconciliation. */
+  skipProductionLedgerReconcile?: boolean;
+  /** Founder: accept max(file, db) when ledgers diverge slightly. */
+  acceptLedgerMaxOnDivergence?: boolean;
   /**
    * Test seam: inject a shared research orchestrator factory for paid fresh runs.
    * Production path builds one orchestrator with a shared budget tracker.
@@ -291,21 +307,36 @@ export interface RunBriefingLabOptions {
 }
 
 /**
- * Open the durable research cost ledger for paid Lab search.
+ * Open and reconcile durable research cost ledgers for paid Lab search.
+ * Requires file ledger + production DB ledger (unless explicitly skipped).
  * Fail closed if historical spending cannot be read or verified.
+ * Does not raise SIGNAL_SEARCH_LIMIT_USD.
  */
 export async function openDurableLabSearchLedger(opts?: {
   ledger?: CostLedgerStore;
   ledgerPath?: string;
-}): Promise<{ ledger: CostLedgerStore; source: string; historicalSpentUsd: number }> {
+  productionSearchLedger?: CostLedgerStore;
+  skipProductionLedgerReconcile?: boolean;
+  acceptLedgerMaxOnDivergence?: boolean;
+}): Promise<{
+  ledger: CostLedgerStore;
+  source: string;
+  historicalSpentUsd: number;
+  reconcileNotes: string[];
+}> {
+  const reconcileNotes: string[] = [];
+
+  // Primary write ledger for this Lab run (file or injected).
+  let writeLedger: CostLedgerStore;
+  let writeSource: string;
   if (opts?.ledger) {
+    writeLedger = opts.ledger;
+    writeSource = "injected";
+  } else {
     try {
-      const entries = await opts.ledger.list();
-      return {
-        ledger: opts.ledger,
-        source: "injected",
-        historicalSpentUsd: computeSpentUsdFromLedger(entries, "search"),
-      };
+      writeLedger = new FileCostLedgerStore(opts?.ledgerPath);
+      writeSource =
+        opts?.ledgerPath ?? "file:SIGNAL_DATA_DIR/cost-ledger/cost-stage-ledger.json";
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       throw new BriefingLabStageError(
@@ -314,21 +345,47 @@ export async function openDurableLabSearchLedger(opts?: {
       );
     }
   }
-  try {
-    const ledger = new FileCostLedgerStore(opts?.ledgerPath);
-    const entries = await ledger.list();
-    return {
-      ledger,
-      source: opts?.ledgerPath ?? "file:SIGNAL_DATA_DIR/cost-ledger/cost-stage-ledger.json",
-      historicalSpentUsd: computeSpentUsdFromLedger(entries, "search"),
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+
+  const fileReading = await readSearchSpendFromLedger(writeSource, writeLedger);
+  const readings = [fileReading];
+
+  const skipProd =
+    opts?.skipProductionLedgerReconcile === true ||
+    process.env.SIGNAL_LAB_SKIP_PRODUCTION_LEDGER === "true";
+  if (opts?.productionSearchLedger) {
+    readings.push(
+      await readSearchSpendFromLedger(
+        "production:drizzle_cost_stage_ledger",
+        opts.productionSearchLedger,
+      ),
+    );
+  } else if (!skipProd && !opts?.ledger) {
     throw new BriefingLabStageError(
       "budget",
-      `Historical search spending ledger unreadable (fail-closed): ${message}`,
+      "Paid Lab search requires reconciling production DB search history (DrizzleCostLedgerStore) with the file ledger. Pass productionSearchLedger or set SIGNAL_LAB_SKIP_PRODUCTION_LEDGER=true only after founder acknowledgment that DB history is unavailable.",
+    );
+  } else if (skipProd) {
+    reconcileNotes.push(
+      "production_ledger_reconcile_skipped:founder_or_test_override",
     );
   }
+
+  const acceptMax =
+    opts?.acceptLedgerMaxOnDivergence === true ||
+    process.env.SIGNAL_LAB_ACCEPT_LEDGER_MAX === "true";
+  const reconciled = reconcileSearchSpendReadings({
+    readings,
+    requireSources: skipProd || opts?.ledger ? undefined : [writeSource, "production:drizzle_cost_stage_ledger"],
+    acceptMaxOnDivergence: acceptMax,
+  });
+  reconcileNotes.push(...reconciled.notes);
+
+  return {
+    ledger: writeLedger,
+    source: `${writeSource}+reconciled`,
+    historicalSpentUsd: reconciled.historicalSpentUsd,
+    reconcileNotes,
+  };
 }
 
 function labModelLabel(): string {
@@ -481,18 +538,28 @@ async function llmLabSynthesize(input: {
 }): Promise<LabLlmStageResult<LabStory>> {
   const cfg = getLlmConfig();
   const system = `You are Signal Briefing Lab's story synthesizer (${BRIEFING_LAB_PROMPT_VERSION}).
-Write a coherent briefing story from the candidate card and evidence packet only.
-Do NOT invent experts, statistics, or events absent from the materials.
-Every factual claim MUST list sourceIds drawn only from provided document ids / publishers / urls.
+Write natural, engaging journalism from the candidate card and evidence packet only.
+Do NOT invent experts, statistics, dates, or events absent from the materials.
+ANSWER the research objectives when evidence supports answers — do not merely list open questions.
+If evidence is insufficient for an objective, say so briefly under uncertainty without inventing filler.
+Establish WHEN the development occurred (or that dating is unclear) before claiming contemporary relevance.
 Separate layers clearly:
-- facts: established, attributed developments
-- interpretation: why it matters / mechanism (label as interpretive)
-- uncertainty: gaps, disputes, confidence limits
-- implications: forward-looking watchpoints (inference, not fact)
+- facts: established, attributed, dated developments (not publisher-name-only claims)
+- interpretation: why it matters and broader consequences (label as interpretive)
+- uncertainty: genuine gaps and disputes only
+- implications: forward-looking watchpoints grounded in the evidence
+Reader-facing rules:
+- Prefer publisher names in prose; never dump internal document ids into facts/interpretation.
+- citations[] must use readable labels + http(s) urls from the packet when available.
+- sourcesUsed may include document ids for grounding; citations are for the reader.
+Every factual claim MUST list sourceIds drawn only from provided document ids / publishers / urls.
 Return ONE JSON object:
-{"id":"...","rank":1,"headline":"...","facts":"...","interpretation":"...","uncertainty":"...","implications":"...","theme":"...","groupId":"...","whyIncluded":"...","sourcesUsed":["doc_or_publisher"],"factualClaims":[{"text":"...","sourceIds":["..."]}],"packetId":""}`;
+{"id":"...","rank":1,"headline":"...","facts":"...","interpretation":"...","uncertainty":"...","implications":"...","theme":"...","groupId":"...","whyIncluded":"...","sourcesUsed":["publisher_or_doc"],"factualClaims":[{"text":"...","sourceIds":["..."]}],"citations":[{"label":"Reuters","url":"https://..."}],"packetId":""}`;
 
   const user = JSON.stringify({
+    researchObjectives: input.slateItem.researchObjectives,
+    editorialBrief:
+      "Leave the reader substantially better informed. Answer questions the slate asked research to resolve.",
     slate: input.slateItem,
     card: {
       id: input.card.id,
@@ -506,21 +573,24 @@ Return ONE JSON object:
       ? {
           packetId: input.packet.packetId,
           sufficiency: input.packet.sufficiency,
-          supportingEvidence: input.packet.supportingEvidence.slice(0, 6),
-          conflictingEvidence: input.packet.conflictingEvidence.slice(0, 4),
-          historicalContext: input.packet.historicalContext.slice(0, 4),
-          unresolvedQuestions: input.packet.unresolvedQuestions.slice(0, 4),
-          statistics: input.packet.statistics.slice(0, 4),
-          excerpts: input.packet.excerpts.slice(0, 6).map((e) => ({
-            text: e.text.slice(0, 400),
+          coverageLabel: input.packet.coverageLabel,
+          supportingEvidence: input.packet.supportingEvidence.slice(0, 8),
+          conflictingEvidence: input.packet.conflictingEvidence.slice(0, 6),
+          historicalContext: input.packet.historicalContext.slice(0, 6),
+          unresolvedQuestions: input.packet.unresolvedQuestions.slice(0, 6),
+          statistics: input.packet.statistics.slice(0, 6),
+          excerpts: input.packet.excerpts.slice(0, 8).map((e) => ({
+            text: e.text.slice(0, 500),
             sourceDocumentId: e.sourceDocumentId,
           })),
-          documents: input.packet.documents.slice(0, 6).map((d) => ({
+          documents: input.packet.documents.slice(0, 8).map((d) => ({
             id: d.id,
             publisher: d.publisher,
-            title: d.title.slice(0, 120),
+            title: d.title.slice(0, 160),
             url: d.url,
             sourceClass: d.sourceClass,
+            publishedAt: d.publishedAt,
+            retrievedAt: d.retrievedAt,
           })),
         }
       : null,
@@ -571,17 +641,32 @@ Return ONE JSON object:
     };
   }
 
+  const modelCitations = Array.isArray(raw.citations)
+    ? raw.citations
+        .map((c) => {
+          if (!c || typeof c !== "object") return null;
+          const row = c as { label?: unknown; url?: unknown };
+          const label = String(row.label ?? "").trim();
+          if (!label) return null;
+          return { label, url: String(row.url ?? "").trim() };
+        })
+        .filter((c): c is { label: string; url: string } => Boolean(c))
+    : [];
+  const citations =
+    modelCitations.length > 0 ? modelCitations : citationsFromPacket(input.packet);
+
   const parsed = LabStorySchema.safeParse({
     ...raw,
     id: input.card.id,
     rank: input.slateItem.rank,
-    facts: sanitizeReaderProse(String(raw.facts ?? ""), 800),
-    interpretation: sanitizeReaderProse(String(raw.interpretation ?? ""), 600),
+    facts: sanitizeReaderProse(String(raw.facts ?? ""), 900),
+    interpretation: sanitizeReaderProse(String(raw.interpretation ?? ""), 700),
     uncertainty: sanitizeReaderProse(String(raw.uncertainty ?? ""), 500),
     implications: sanitizeReaderProse(String(raw.implications ?? ""), 500),
     headline: sanitizeReaderProse(String(raw.headline ?? input.card.title), 140),
     sourcesUsed: Array.isArray(raw.sourcesUsed) ? raw.sourcesUsed : [],
     factualClaims: Array.isArray(raw.factualClaims) ? raw.factualClaims : [],
+    citations,
     packetId: input.packet?.packetId ?? (typeof raw.packetId === "string" ? raw.packetId || undefined : undefined),
   });
   if (!parsed.success) {
@@ -701,6 +786,8 @@ interface LabResearchContext {
   runSearchSpendUsd: number;
   skippedDueToBudget: number;
   budgetViolations: string[];
+  /** Combined Lab ceiling (inference + search); enforced per paid call. */
+  combinedBudget: LabCombinedBudget | null;
 }
 
 async function resolvePacketForStory(
@@ -717,9 +804,14 @@ async function resolvePacketForStory(
   packet: EvidencePacket | null;
   searchCostUsd: number;
   skippedBudget: boolean;
+  skippedCombinedLimit?: boolean;
 }> {
   if (ctx.experiment === "cached") {
-    return { packet: input.cached ?? null, searchCostUsd: 0, skippedBudget: false };
+    return {
+      packet: input.cached ?? null,
+      searchCostUsd: 0,
+      skippedBudget: false,
+    };
   }
 
   const event = {
@@ -737,16 +829,17 @@ async function resolvePacketForStory(
     researchCfg.allowPaidSearchNetwork &&
     (researchCfg.providerId === "tavily" || researchCfg.providerId === "exa");
 
-  const desiredQueries = researchQueriesForTier("briefing", 8);
+  // Briefing Lab stories get a fuller query budget so objectives can answer
+  // questions — not merely list them. Cap still respects edition affordability.
+  const desiredQueries = researchQueriesForTier("briefing_lead", 8);
 
   if (!paid) {
     const basePlan = createResearchPlan(event, { maxQueries: desiredQueries });
-    const plan = ResearchPlanSchema.parse({
-      ...basePlan,
-      objectives: [
-        ...new Set([...basePlan.objectives, ...input.researchObjectives]),
-      ],
-    });
+    const plan = extendPlanWithLabObjectives(
+      basePlan,
+      input.researchObjectives,
+      event,
+    );
     const result = await researchEventWithFixture(event, {
       editionMode: "fixture",
     });
@@ -791,16 +884,42 @@ async function resolvePacketForStory(
     researchCfg.providerId,
     researchCfg.maxRetries,
   );
-  const affordableQueries =
+  const healthReserve = worstCaseHealthReserveUsd(researchCfg.providerId);
+  let affordableQueries =
     perQueryReserve <= 0
       ? desiredQueries
       : Math.floor(remainingEdition / perQueryReserve);
+
+  // Combined Lab ceiling: require room for health probe + at least one search,
+  // and never plan more queries than remaining authorization can cover.
+  if (ctx.combinedBudget && ctx.combinedBudget.limitUsd > 0) {
+    const remainingCombined = ctx.combinedBudget.remainingUsd();
+    const minNeed = healthReserve + perQueryReserve;
+    if (remainingCombined + 1e-9 < minNeed) {
+      ctx.skippedDueToBudget += 1;
+      return {
+        packet: input.cached ?? null,
+        searchCostUsd: 0,
+        skippedBudget: true,
+        skippedCombinedLimit: true,
+      };
+    }
+    if (perQueryReserve > 0) {
+      const afterHealth = Math.max(0, remainingCombined - healthReserve);
+      const combinedAffordable = Math.floor(afterHealth / perQueryReserve);
+      affordableQueries = Math.min(affordableQueries, combinedAffordable);
+    }
+  }
+
   if (affordableQueries < 1) {
     ctx.skippedDueToBudget += 1;
     return {
       packet: input.cached ?? null,
       searchCostUsd: 0,
       skippedBudget: true,
+      skippedCombinedLimit: Boolean(
+        ctx.combinedBudget && ctx.combinedBudget.limitUsd > 0,
+      ),
     };
   }
 
@@ -833,16 +952,21 @@ async function resolvePacketForStory(
   const basePlan = createResearchPlan(event, {
     maxQueries: Math.min(desiredQueries, affordableQueries),
   });
-  const plan = ResearchPlanSchema.parse({
-    ...basePlan,
-    objectives: [
-      ...new Set([...basePlan.objectives, ...input.researchObjectives]),
-    ],
+  const plan = extendPlanWithLabObjectives(
+    ResearchPlanSchema.parse(basePlan),
+    input.researchObjectives,
+    event,
+  );
+  // Re-cap after Lab objective expansion so we never exceed affordability.
+  const affordablePlan = ResearchPlanSchema.parse({
+    ...plan,
+    queries: plan.queries.slice(0, Math.min(plan.queries.length, affordableQueries)),
+    maxQueries: Math.min(plan.maxQueries, affordableQueries),
   });
 
   const result: ResearchOrchestrationResult = await ctx.orchestrator.researchEvent(
     event,
-    plan,
+    affordablePlan,
   );
   const accounted = accountEditionResearchSpend({
     packetCostUsd: result.job.costUsd,
@@ -912,11 +1036,12 @@ export async function runBriefingLab(
     );
   }
 
-  const { cards, warnings } = sampleLabCandidatePool(dump, prefs, {
+  const sampled = sampleLabCandidatePool(dump, prefs, {
     min: opts.candidateMin,
     max: opts.candidateMax,
   });
-  structuralNotes.push(...warnings);
+  const cards = [...sampled.cards];
+  structuralNotes.push(...sampled.warnings);
 
   const cardMap = new Map(cards.map((c) => [c.id, c]));
   const cachedPackets = packetsByClusterId(dump);
@@ -924,13 +1049,22 @@ export async function runBriefingLab(
   const useLlm = paidEditorialMode || (!forceHeuristic && getLlmConfig().provider === "ollama");
   const providerLabel = useLlm ? labModelLabel() : "heuristic";
 
+  const combinedLimitUsd = Math.max(
+    0,
+    Number(
+      opts.combinedLimitUsd ?? process.env.SIGNAL_LAB_COMBINED_LIMIT_USD ?? 0,
+    ) || 0,
+  );
+
   // Shared research budget for the entire Lab run.
-  // Paid search uses the durable FileCostLedgerStore (cumulative history).
+  // Paid search reconciles production DB + file ledgers (cumulative history).
   // Unpaid/fixture paths use an empty in-memory ledger (no historical spend).
   const researchCfg = getResearchConfig();
   const editionCapUsd = allowPaidSearch
     ? researchCfg.bounds.editionResearchSpendingUsd || 0.35
     : 0;
+  // Do NOT silently raise the cumulative ceiling — preserve exhausted $1 unless
+  // founder explicitly sets SIGNAL_SEARCH_LIMIT_USD to a new authorized amount.
   const searchLimitUsd = allowPaidSearch ? researchCfg.searchLimitUsd : 0;
 
   let ledger: CostLedgerStore;
@@ -940,6 +1074,9 @@ export async function runBriefingLab(
     const opened = await openDurableLabSearchLedger({
       ledger: opts.costLedger,
       ledgerPath: opts.costLedgerPath,
+      productionSearchLedger: opts.productionSearchLedger,
+      skipProductionLedgerReconcile: opts.skipProductionLedgerReconcile,
+      acceptLedgerMaxOnDivergence: opts.acceptLedgerMaxOnDivergence,
     });
     ledger = opened.ledger;
     ledgerSource = opened.source;
@@ -947,6 +1084,7 @@ export async function runBriefingLab(
     structuralNotes.push(
       `search_ledger:${ledgerSource}:historical_spent=${historicalSpentUsd}`,
     );
+    structuralNotes.push(...opened.reconcileNotes);
   } else {
     ledger = opts.costLedger ?? new MemoryCostLedgerStore();
     ledgerSource = opts.costLedger ? "injected" : "memory:unpaid";
@@ -957,7 +1095,21 @@ export async function runBriefingLab(
     searchEnabled: Boolean(allowPaidSearch && researchCfg.searchEnabled),
     searchLimitUsd,
   };
-  const tracker = new ResearchBudgetTracker(envelope, ledger);
+
+  // Combined ceiling must wrap the search tracker so every paid search/health
+  // reservation is gated before network I/O.
+  const inferenceCheckpoint = beginRunMetrics();
+  const combinedBudget =
+    combinedLimitUsd > 0 && (allowPaidInference || allowPaidSearch)
+      ? new LabCombinedBudget(combinedLimitUsd, inferenceCheckpoint)
+      : null;
+  if (combinedBudget) {
+    structuralNotes.push(...combinedBudget.notes);
+  }
+
+  const tracker: ResearchBudgetTracker = combinedBudget
+    ? new CombinedCeilingBudgetTracker(envelope, ledger, combinedBudget)
+    : new ResearchBudgetTracker(envelope, ledger);
   let sharedOrch: ResearchOrchestrator | null = null;
   if (
     opts.experiment === "fresh" &&
@@ -1012,9 +1164,8 @@ export async function runBriefingLab(
     runSearchSpendUsd: 0,
     skippedDueToBudget: 0,
     budgetViolations: [],
+    combinedBudget,
   };
-
-  const inferenceCheckpoint = beginRunMetrics();
 
   const paidFailureCtx = {
     outDir: opts.outDir,
@@ -1038,8 +1189,79 @@ export async function runBriefingLab(
 
   let slate: LabSlate;
   let slateMethod: LabStageMethod;
-  if (useLlm) {
-    const llmSlate = await llmLabSlate(cards, prefs);
+  if (opts.lockedSlate) {
+    const allow = new Set(cards.map((c) => c.id));
+    // Also accept locked ids present in the full dump corpus (Exp A may
+    // have selected cards still in the export even if sampling differs).
+    for (const row of dump.corpus?.clusters ?? dump.stories ?? []) {
+      if (row?.id) allow.add(String(row.id));
+    }
+    const selected = opts.lockedSlate.selected.filter((s) => allow.has(s.id));
+    if (selected.length === 0) {
+      throw new BriefingLabStageError(
+        "slate",
+        "Locked Exp A slate has no selected ids present in the export corpus (fail-closed).",
+      );
+    }
+    // Ensure locked cards are in cardMap for synthesis (sample may have omitted some).
+    for (const item of selected) {
+      if (cardMap.has(item.id)) continue;
+      const fromCorpus = (dump.corpus?.clusters ?? dump.stories ?? []).find(
+        (c) => c.id === item.id,
+      );
+      if (!fromCorpus) continue;
+      const card = {
+        id: fromCorpus.id,
+        title: fromCorpus.title ?? item.id,
+        topics: fromCorpus.topics ?? [],
+        publishers: fromCorpus.publishers ?? [],
+        sourceCount: fromCorpus.sourceCount ?? 1,
+        globalImportance: fromCorpus.globalImportance ?? 0.5,
+        discoveryScore: fromCorpus.discoveryScore ?? 0.3,
+        snippet:
+          fromCorpus.summary ??
+          fromCorpus.representative?.snippet ??
+          "",
+        previouslyReported: Boolean(fromCorpus.previouslyReported),
+        materialUpdate: Boolean(fromCorpus.materialUpdate),
+        inProductionBriefing: Boolean(
+          (fromCorpus as { inPublishedEdition?: boolean }).inPublishedEdition,
+        ),
+        stratum: "production_anchor" as const,
+      };
+      cards.push(card);
+      cardMap.set(card.id, card);
+    }
+    slate = LabSlateSchema.parse({
+      ...opts.lockedSlate,
+      selected,
+      deferred: (opts.lockedSlate.deferred ?? []).filter((d) => allow.has(d.id)),
+    });
+    slateMethod = stageMethod("skipped", "locked_from_experiment_a");
+    structuralNotes.push(
+      `SLATE_LOCKED_REPLAY: reused ${selected.length} stories from Experiment A (research is the experimental variable).`,
+    );
+  } else if (useLlm) {
+    const slateReserve =
+      combinedBudget && paidEditorialMode
+        ? combinedBudget.estimateInferenceReserve({
+            system: "briefing_lab_slate",
+            user: cards.map((c) => c.id + c.title).join("|"),
+            numPredict: 4096,
+          })
+        : 0;
+    if (combinedBudget && paidEditorialMode) {
+      combinedBudget.reserve(slateReserve, "slate");
+    }
+    let llmSlate: Awaited<ReturnType<typeof llmLabSlate>>;
+    try {
+      llmSlate = await llmLabSlate(cards, prefs);
+    } finally {
+      if (combinedBudget && paidEditorialMode) {
+        combinedBudget.release(slateReserve);
+        combinedBudget.assertUsageLedgerHealthy();
+      }
+    }
     if (!llmSlate.ok) {
       if (paidEditorialMode) {
         throwPaidStageFailure({
@@ -1089,18 +1311,43 @@ export async function runBriefingLab(
     const card = cardMap.get(item.id);
     if (!card) continue;
 
-    // When cumulative is exhausted we still synthesize from cached packets only.
-    const skipPaidDispatch =
+    let skipPaidDispatch =
       allowPaidSearch &&
       opts.experiment === "fresh" &&
       searchLimitUsd > 0 &&
       historicalSpentUsd + 1e-9 >= searchLimitUsd;
+    let combinedPreflightSkip = false;
 
-    const { packet, searchCostUsd, skippedBudget } = skipPaidDispatch
+    // Combined ceiling preflight: remaining must cover health probe + one search.
+    // Per-call enforcement still happens inside CombinedCeilingBudgetTracker.
+    if (
+      !skipPaidDispatch &&
+      combinedBudget &&
+      allowPaidSearch &&
+      opts.experiment === "fresh" &&
+      sharedOrch
+    ) {
+      const minNeed =
+        worstCaseHealthReserveUsd(researchCfg.providerId) +
+        worstCaseSearchReserveUsd(
+          researchCfg.providerId,
+          researchCfg.maxRetries,
+        );
+      if (combinedBudget.remainingUsd() + 1e-9 < minNeed) {
+        skipPaidDispatch = true;
+        combinedPreflightSkip = true;
+        researchCtx.skippedDueToBudget += 1;
+        structuralNotes.push(
+          `research_skipped_combined_limit:${card.id}:remaining=$${combinedBudget.remainingUsd().toFixed(4)}<need=$${minNeed.toFixed(4)}`,
+        );
+      }
+    }
+
+    const { packet, skippedBudget, skippedCombinedLimit } = skipPaidDispatch
       ? {
           packet: cachedPackets.get(card.id) ?? null,
-          searchCostUsd: 0,
           skippedBudget: true,
+          skippedCombinedLimit: combinedPreflightSkip,
         }
       : await resolvePacketForStory(researchCtx, {
           clusterId: card.id,
@@ -1110,14 +1357,36 @@ export async function runBriefingLab(
           cached: cachedPackets.get(card.id),
           researchObjectives: item.researchObjectives,
         });
-    if (skippedBudget && !skipPaidDispatch) {
+    if (skippedCombinedLimit && !combinedPreflightSkip) {
+      structuralNotes.push(
+        `research_skipped_combined_limit:${card.id}:insufficient_remaining_authorization`,
+      );
+    } else if (skippedBudget && !skipPaidDispatch) {
       structuralNotes.push(`research_skipped_budget:${card.id}`);
     }
-    void searchCostUsd;
     if (packet) usedPackets.set(card.id, packet);
 
     if (useLlm) {
-      const llmStory = await llmLabSynthesize({ card, slateItem: item, packet });
+      const synthReserve =
+        combinedBudget && paidEditorialMode
+          ? combinedBudget.estimateInferenceReserve({
+              system: "briefing_lab_synthesize",
+              user: `${card.title}${card.snippet}${packet?.packetId ?? ""}`.repeat(2),
+              numPredict: 2048,
+            })
+          : 0;
+      if (combinedBudget && paidEditorialMode) {
+        combinedBudget.reserve(synthReserve, `synthesis:${card.id}`);
+      }
+      let llmStory: Awaited<ReturnType<typeof llmLabSynthesize>>;
+      try {
+        llmStory = await llmLabSynthesize({ card, slateItem: item, packet });
+      } finally {
+        if (combinedBudget && paidEditorialMode) {
+          combinedBudget.release(synthReserve);
+          combinedBudget.assertUsageLedgerHealthy();
+        }
+      }
       if (!llmStory.ok) {
         if (paidEditorialMode) {
           throwPaidStageFailure({
@@ -1155,7 +1424,26 @@ export async function runBriefingLab(
   let editionReview: LabEditionReview;
   let reviewMethod: LabStageMethod;
   if (useLlm) {
-    const llmReview = await llmEditionReview(gated);
+    const reviewReserve =
+      combinedBudget && paidEditorialMode
+        ? combinedBudget.estimateInferenceReserve({
+            system: "briefing_lab_edition_review",
+            user: gated.map((s) => s.id + s.headline + s.facts).join("|"),
+            numPredict: 2048,
+          })
+        : 0;
+    if (combinedBudget && paidEditorialMode) {
+      combinedBudget.reserve(reviewReserve, "edition_review");
+    }
+    let llmReview: Awaited<ReturnType<typeof llmEditionReview>>;
+    try {
+      llmReview = await llmEditionReview(gated);
+    } finally {
+      if (combinedBudget && paidEditorialMode) {
+        combinedBudget.release(reviewReserve);
+        combinedBudget.assertUsageLedgerHealthy();
+      }
+    }
     if (!llmReview.ok) {
       if (paidEditorialMode) {
         throwPaidStageFailure({
@@ -1247,15 +1535,6 @@ export async function runBriefingLab(
     });
   }
 
-  const markdown = renderLabBriefingMarkdown({
-    editionDate: dump.edition?.editionDate,
-    experiment: opts.experiment,
-    stories: publishedStories,
-    editionReview,
-    compare,
-    omissionsNote: slate.omissionsNote,
-  });
-
   const inferenceDelta = summarizeRunLedger(getRunLedgerDelta(inferenceCheckpoint));
   let ledgerSpentSearch = historicalSpentUsd;
   try {
@@ -1328,6 +1607,53 @@ export async function runBriefingLab(
     );
   }
 
+  if (
+    combinedLimitUsd > 0 &&
+    costs.totalActualUsd > combinedLimitUsd + 1e-9
+  ) {
+    structuralNotes.push(
+      `COMBINED_LAB_LIMIT_OVERAGE: actual $${costs.totalActualUsd} exceeded combined ceiling $${combinedLimitUsd}`,
+    );
+  }
+
+  let experimentCompare: LabExperimentCompare | undefined;
+  if (opts.compareWith) {
+    const researchObjectivesByStoryId: Record<string, string[]> = {};
+    for (const item of slate.selected) {
+      researchObjectivesByStoryId[item.id] = item.researchObjectives ?? [];
+    }
+    experimentCompare = compareLabExperiments(
+      {
+        publishedStories: opts.compareWith.publishedStories,
+        _meta: {
+          experiment: opts.compareWith._meta.experiment,
+          costs: opts.compareWith._meta.costs,
+        },
+      },
+      {
+        publishedStories,
+        _meta: {
+          experiment: opts.experiment,
+          costs,
+        },
+      },
+      { researchObjectivesByStoryId },
+    );
+    structuralNotes.push(
+      `experiment_compare:shared=${experimentCompare.sharedStoryIds.length}:info_gain_avg=${experimentCompare.averages.informationGain}`,
+    );
+  }
+
+  const markdown = renderLabBriefingMarkdown({
+    editionDate: dump.edition?.editionDate,
+    experiment: opts.experiment,
+    stories: publishedStories,
+    editionReview,
+    compare,
+    omissionsNote: slate.omissionsNote,
+    experimentCompare,
+  });
+
   const result = LabResultSchema.parse({
     _meta: {
       label: "briefing-lab",
@@ -1356,6 +1682,7 @@ export async function runBriefingLab(
     publishedStories,
     editionReview,
     compare,
+    experimentCompare,
     rubric: { stories: rubricStories },
     evaluations: {
       structural: structuralNotes,
@@ -1373,9 +1700,17 @@ export async function runBriefingLab(
       JSON.stringify(result, null, 2),
     );
     writeFileSync(resolve(dir, "briefing.md"), result.markdown);
+    if (experimentCompare) {
+      writeFileSync(
+        resolve(dir, "ab-compare.json"),
+        JSON.stringify(experimentCompare, null, 2),
+      );
+    }
   }
 
   return result;
 }
+
+export { lockedSlateFromLabResult, compareLabExperiments };
 
 export { buildSyntheticLabCorpusDump };

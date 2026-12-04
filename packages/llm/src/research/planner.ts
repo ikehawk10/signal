@@ -217,3 +217,94 @@ export function createResearchPlan(
     workflowVersion: opts.workflowVersion ?? RESEARCH_WORKFLOW_VERSION,
   });
 }
+
+/**
+ * Extend a research plan with Lab slate researchObjectives.
+ * Lab enums previously only mutated plan.objectives (cache key) without
+ * adding queries — this maps each objective to a targeted search.
+ */
+export function extendPlanWithLabObjectives(
+  plan: ResearchPlan,
+  labObjectives: string[],
+  event: ResearchEventInput,
+): ResearchPlan {
+  if (!labObjectives.length) return plan;
+  const base = [event.title, (event.entities ?? []).slice(0, 2).join(" ")]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  const maxResults = plan.queries[0]?.maxResults ?? 5;
+  const extras: ResearchQuery[] = [];
+  const objectives = [...plan.objectives];
+  const seenText = new Set(plan.queries.map((q) => q.text.toLowerCase()));
+
+  const push = (text: string, objective: string) => {
+    const key = text.toLowerCase();
+    if (seenText.has(key)) return;
+    seenText.add(key);
+    extras.push(makeQuery(event.eventId, text, objective, maxResults));
+    objectives.push(objective);
+  };
+
+  for (const obj of labObjectives) {
+    switch (obj) {
+      case "development":
+        push(
+          `${base} latest development what happened timeline`,
+          "Establish the core development and dated timeline",
+        );
+        break;
+      case "historical_context":
+        push(
+          `${base} historical context previous episodes background`,
+          "Retrieve historical context that explains significance",
+        );
+        break;
+      case "competing_perspectives":
+        push(
+          `${base} competing explanation OR alternative view OR dissent`,
+          "Surface competing explanations and dissenting views",
+        );
+        break;
+      case "evidence_gaps":
+        push(
+          `${base} unresolved OR unclear OR disputed OR evidence gap`,
+          "Investigate consequential evidence gaps and open questions",
+        );
+        break;
+      case "primary_source":
+        push(
+          `${base} primary source OR official statement OR original reporting OR filing`,
+          "Locate primary documents and original reporting",
+        );
+        break;
+      default:
+        break;
+    }
+  }
+
+  if (extras.length === 0) return plan;
+
+  const mergedQueries = [...plan.queries, ...extras].slice(
+    0,
+    Math.max(plan.maxQueries, plan.queries.length + extras.length),
+  );
+  // Raise maxQueries so Lab-directed extras are actually executed.
+  const maxQueries = Math.min(
+    Math.max(plan.maxQueries, mergedQueries.length),
+    plan.maxQueries + extras.length,
+  );
+
+  return ResearchPlanSchema.parse({
+    ...plan,
+    objectives: [...new Set(objectives)].slice(0, maxQueries + 4),
+    queries: mergedQueries.slice(0, maxQueries),
+    maxQueries,
+    // Allow one bounded follow-up pass when evidence remains thin.
+    maxIterations: Math.max(plan.maxIterations, 2),
+    seekCounterevidence:
+      plan.seekCounterevidence ||
+      labObjectives.includes("competing_perspectives") ||
+      labObjectives.includes("evidence_gaps"),
+  });
+}

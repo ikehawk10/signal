@@ -117,6 +117,13 @@ export const LabFactualClaimSchema = z.object({
 });
 export type LabFactualClaim = z.infer<typeof LabFactualClaimSchema>;
 
+/** Reader-facing citation — prefer publisher labels + clickable URLs over doc ids. */
+export const LabCitationSchema = z.object({
+  label: z.string().min(1),
+  url: z.string().default(""),
+});
+export type LabCitation = z.infer<typeof LabCitationSchema>;
+
 export const LabStorySchema = z.object({
   id: z.string().min(1),
   rank: z.number().int().positive(),
@@ -131,6 +138,8 @@ export const LabStorySchema = z.object({
   sourcesUsed: z.array(z.string()).default([]),
   /** Explicit evidence-linked claims when the synthesizer provides them. */
   factualClaims: z.array(LabFactualClaimSchema).default([]),
+  /** Readable citations for the briefing surface (not internal doc ids). */
+  citations: z.array(LabCitationSchema).default([]),
   packetId: z.string().optional(),
   /**
    * Evidence grounding status — publication requires `verified`.
@@ -198,6 +207,34 @@ export const LabCompareReportSchema = z.object({
 });
 export type LabCompareReport = z.infer<typeof LabCompareReportSchema>;
 
+/** Story-level A/B research-quality comparison (Exp A cached vs Exp B fresh). */
+export const LabStoryCompareSchema = z.object({
+  id: z.string(),
+  headlineA: z.string().default(""),
+  headlineB: z.string().default(""),
+  /**
+   * Heuristic proxy only — counts newly established, evidence-linked facts and
+   * answered research objectives. Not a substitute for LLM/human editorial judgment.
+   */
+  scoringMethod: z.literal("heuristic_proxy").default("heuristic_proxy"),
+  newlyEstablishedFacts: z.number().int().nonnegative().default(0),
+  answeredResearchQuestions: z.number().int().nonnegative().default(0),
+  /** Substantive information gain proxy (1–5) from grounded facts / answered objectives. */
+  informationGain: z.number().min(1).max(5),
+  researchDepth: z.number().min(1).max(5),
+  sourceQuality: z.number().min(1).max(5),
+  freshness: z.number().min(1).max(5),
+  readability: z.number().min(1).max(5),
+  answeredQuestionsDelta: z.number().int().default(0),
+  notes: z.array(z.string()).default([]),
+  proxyDisclaimer: z
+    .string()
+    .default(
+      "Heuristic proxy only. Substantive research-quality judgment is reserved for LLM or human editorial review.",
+    ),
+});
+export type LabStoryCompare = z.infer<typeof LabStoryCompareSchema>;
+
 export const LabStageMethodSchema = z.object({
   method: z.enum(["heuristic", "llm", "skipped", "failed"]),
   model: z.string().default("none"),
@@ -241,6 +278,33 @@ export const LabCostReportSchema = z.object({
   totalActualUsd: z.number().nonnegative().default(0),
 });
 export type LabCostReport = z.infer<typeof LabCostReportSchema>;
+
+export const LabExperimentCompareSchema = z.object({
+  baselineExperiment: LabExperimentSchema,
+  treatmentExperiment: LabExperimentSchema,
+  sharedStoryIds: z.array(z.string()),
+  baselineOnlyIds: z.array(z.string()),
+  treatmentOnlyIds: z.array(z.string()),
+  stories: z.array(LabStoryCompareSchema),
+  averages: z.object({
+    informationGain: z.number(),
+    researchDepth: z.number(),
+    sourceQuality: z.number(),
+    freshness: z.number(),
+    readability: z.number(),
+  }),
+  costs: z.object({
+    baseline: LabCostReportSchema.optional(),
+    treatment: LabCostReportSchema.optional(),
+  }),
+  overallNote: z.string().default(""),
+  /** Explicit label — averages are heuristic proxies, not editorial verdicts. */
+  scoringMethod: z.literal("heuristic_proxy").default("heuristic_proxy"),
+  substantiveJudgment: z
+    .literal("reserved_for_llm_or_human")
+    .default("reserved_for_llm_or_human"),
+});
+export type LabExperimentCompare = z.infer<typeof LabExperimentCompareSchema>;
 
 export const LabCorpusProvenanceSchema = z.object({
   /** Historical edition the Lab is comparing against. */
@@ -312,9 +376,20 @@ export const LabResultSchema = z.object({
     llm: z.array(z.string()).default([]),
     human: z.array(z.string()).default([]),
   }),
+  /** Present when Exp B was run with --compare-with Exp A. */
+  experimentCompare: LabExperimentCompareSchema.optional(),
   markdown: z.string(),
 });
 export type LabResult = z.infer<typeof LabResultSchema>;
+
+/** Load and validate a locked slate from a prior Lab result (Exp A → Exp B). */
+export function lockedSlateFromLabResult(raw: unknown): LabSlate {
+  const parsed = LabResultSchema.safeParse(raw);
+  if (parsed.success) return parsed.data.slate;
+  // Tolerate partial prior artifacts that still carry a slate.
+  const slate = (raw as { slate?: unknown })?.slate;
+  return LabSlateSchema.parse(slate);
+}
 
 /** Edition export shape consumed by Briefing Lab (corpus-aware). */
 export type BriefingLabDump = {
@@ -617,17 +692,53 @@ function evidenceAllowlist(evidence: {
   return ids;
 }
 
-function hasUsableEvidence(evidence: {
+/**
+ * Usable evidence for Lab publication grounding.
+ * Publisher names and candidate-card summaries alone are NOT sufficient —
+ * require packet documents, excerpts, supporting evidence, or statistics.
+ */
+export function hasUsableEvidence(evidence: {
   snippet?: string;
   packet?: EvidencePacket | null;
+  publishers?: string[];
 }): boolean {
-  return Boolean(
-    (evidence.snippet && evidence.snippet.length > 20) ||
-      (evidence.packet &&
-        (evidence.packet.documents.length > 0 ||
-          evidence.packet.supportingEvidence.length > 0 ||
-          evidence.packet.excerpts.length > 0 ||
-          evidence.packet.statistics.length > 0)),
+  void evidence.snippet;
+  void evidence.publishers;
+  const packet = evidence.packet;
+  if (!packet) return false;
+  return (
+    packet.documents.length > 0 ||
+    packet.supportingEvidence.length > 0 ||
+    packet.excerpts.length > 0 ||
+    packet.statistics.length > 0
+  );
+}
+
+/** True when facts or packet materials carry an event-date / contemporaneity signal. */
+export function hasEventDatingSignal(
+  story: Pick<LabStory, "facts" | "headline">,
+  evidence: { packet?: EvidencePacket | null; snippet?: string; title?: string },
+): boolean {
+  const blob = [
+    story.facts,
+    story.headline,
+    evidence.title ?? "",
+    evidence.snippet ?? "",
+    ...(evidence.packet?.supportingEvidence ?? []),
+    ...(evidence.packet?.excerpts ?? []).map((e) => e.text),
+    ...(evidence.packet?.documents ?? []).map(
+      (d) => `${d.title} ${d.publishedAt ?? ""} ${d.retrievedAt}`,
+    ),
+  ].join(" ");
+  return (
+    /\b(?:20\d{2}|19\d{2})\b/.test(blob) ||
+    /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i.test(
+      blob,
+    ) ||
+    /\b(?:today|yesterday|this week|last week|overnight|earlier (?:today|this week)|on \d{1,2}\b)/i.test(
+      blob,
+    ) ||
+    /\d{4}-\d{2}-\d{2}/.test(blob)
   );
 }
 
@@ -665,10 +776,28 @@ export function structuralPlausibilityCheck(
   return { pass: reasons.length === 0, reasons };
 }
 
+/**
+ * Mask outlet / brand numerals that are not quantitative claims
+ * (e.g. "France 24", "Channel 4", "BBC 2") before statistic extraction.
+ */
+export function maskNonStatisticNumerals(text: string): string {
+  return text
+    .replace(
+      /\b(?:france|channel|bbc|tv|rtl|nrk|sky|arte)\s*[- ]?\d{1,2}\b/gi,
+      " ",
+    )
+    .replace(/\b\d{1,2}\s*\/\s*7\b/gi, " ");
+}
+
 /** Extract numeric/statistic tokens for grounding checks. */
 export function extractStatisticTokens(text: string): string[] {
-  const found = text.match(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?%?|\b\d+(?:\.\d+)?%/g) ?? [];
-  const plain = text.match(/\b\d{2,}(?:\.\d+)?\b/g) ?? [];
+  const masked = maskNonStatisticNumerals(text);
+  // Percentages and thousands-separated figures.
+  const found =
+    masked.match(/\b\d{1,3}(?:,\d{3})+(?:\.\d+)?%?|\b\d+(?:\.\d+)?%/g) ?? [];
+  // Plain numbers: require 3+ digits so "24" from "France 24" never qualifies.
+  // Years (2024) and magnitudes (150, 1000) still match.
+  const plain = masked.match(/\b\d{3,}(?:\.\d+)?\b/g) ?? [];
   return [...new Set([...found, ...plain].map((s) => s.toLowerCase()))];
 }
 
@@ -751,6 +880,23 @@ export function evaluateLabStoryEvidence(
   for (const stat of extractStatisticTokens(facts)) {
     if (!corpus.includes(stat.toLowerCase())) {
       reasons.push(`UNSUPPORTED_STATISTIC:${stat}`);
+    }
+  }
+
+  // Publisher names / candidate summaries alone never count as dated evidence.
+  if (!hasEventDatingSignal(story, evidence)) {
+    reasons.push("MISSING_EVENT_DATING");
+  }
+
+  // If every source id is only a card publisher and the packet has no documents,
+  // treat as insufficient grounding even when allowlist matched.
+  const packetDocs = evidence.packet?.documents?.length ?? 0;
+  if (packetDocs === 0 && sources.length > 0) {
+    const publisherOnly = sources.every((src) =>
+      (evidence.publishers ?? []).some((p) => p.toLowerCase() === src.toLowerCase()),
+    );
+    if (publisherOnly) {
+      reasons.push("PUBLISHER_NAME_ONLY_EVIDENCE");
     }
   }
 
@@ -1145,10 +1291,14 @@ export function heuristicLabSynthesize(input: {
 
   const headline = sanitizeReaderProse(card.title, 120);
 
+  const citations = citationsFromPacket(packet);
   const sourcesUsed = [
+    ...citations.map((c) => c.label),
     ...card.publishers,
-    ...(packet?.documents ?? []).map((d) => d.id || d.publisher || d.url).filter(Boolean),
-  ].slice(0, 8) as string[];
+    ...(packet?.documents ?? []).map((d) => d.id).filter(Boolean),
+  ]
+    .filter(Boolean)
+    .slice(0, 8) as string[];
 
   const primarySource =
     packet?.documents[0]?.id ||
@@ -1165,11 +1315,17 @@ export function heuristicLabSynthesize(input: {
       ]
     : [];
 
+  // Prefer dated facts when the packet carries a retrieval timestamp.
+  const datedFacts =
+    packet?.documents[0]?.retrievedAt && !/\b20\d{2}\b/.test(facts)
+      ? `${facts} (reporting current as of ${packet.documents[0].retrievedAt.slice(0, 10)}.)`
+      : facts;
+
   return LabStorySchema.parse({
     id: card.id,
     rank: slateItem.rank,
     headline,
-    facts,
+    facts: sanitizeReaderProse(datedFacts, 800),
     interpretation: sanitizeReaderProse(interpretation, 480),
     uncertainty: sanitizeReaderProse(uncertainty || "Uncertainty not fully resolved from available evidence.", 360),
     implications: sanitizeReaderProse(implications, 360),
@@ -1178,6 +1334,7 @@ export function heuristicLabSynthesize(input: {
     whyIncluded: slateItem.whySelected,
     sourcesUsed,
     factualClaims,
+    citations,
     packetId: packet?.packetId,
   });
 }
@@ -1201,6 +1358,285 @@ export function compareLabToProduction(
     labCount: labBriefingIds.length,
     productionCount: productionBriefingIds.length,
   });
+}
+
+function looksLikeDocId(s: string): boolean {
+  return /^doc[_-]/i.test(s) || /^pkt_/i.test(s) || /^[a-f0-9]{8,}$/i.test(s);
+}
+
+/** Normalize claim text for set comparison (ignore length/formatting churn). */
+export function normalizeLabClaimText(text: string): string {
+  return sanitizeReaderProse(text, 400)
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Evidence-linked factual claims only — publisher-only lines do not count. */
+export function groundedFactKeys(story: LabStory): Set<string> {
+  const keys = new Set<string>();
+  for (const claim of story.factualClaims ?? []) {
+    if (!claim.sourceIds?.length) continue;
+    const norm = normalizeLabClaimText(claim.text);
+    if (norm.length < 24) continue;
+    keys.add(norm);
+  }
+  return keys;
+}
+
+const OBJECTIVE_ANSWER_HINTS: Record<string, RegExp> = {
+  development:
+    /\b(?:announced|confirmed|signed|ruled|voted|filed|said|according to|on \d{1,2}|20\d{2})\b/i,
+  historical_context:
+    /\b(?:previously|earlier|prior|histor(?:y|ical)|precedent|in 20\d{2}|last (?:year|decade))\b/i,
+  competing_perspectives:
+    /\b(?:however|critics|dissent|alternative|competing|dispute|rebut|deny|whereas)\b/i,
+  evidence_gaps:
+    /\b(?:remains unclear|still unknown|unresolved|evidence gap|cannot (?:yet )?confirm|insufficient)\b/i,
+  primary_source:
+    /\b(?:official|filing|order|statute|press release|primary|agency|court|commission)\b/i,
+};
+
+/**
+ * Count research objectives that treatment appears to answer with grounded claims
+ * more clearly than baseline. Heuristic proxy only.
+ */
+export function countAnsweredResearchObjectives(
+  baseline: LabStory,
+  treatment: LabStory,
+  objectives: string[],
+): number {
+  let answered = 0;
+  const bGrounded = [...groundedFactKeys(treatment)];
+  const aText = `${baseline.facts} ${baseline.interpretation} ${baseline.uncertainty}`;
+  const bText = `${treatment.facts} ${treatment.interpretation} ${treatment.uncertainty}`;
+  for (const obj of objectives) {
+    const hint = OBJECTIVE_ANSWER_HINTS[obj];
+    if (!hint) continue;
+    const bHas = hint.test(bText) && bGrounded.length > 0;
+    const aHas = hint.test(aText) && groundedFactKeys(baseline).size > 0;
+    if (obj === "evidence_gaps") {
+      const aGaps = (aText.match(/\b(?:unclear|unresolved|unknown|open)\b/gi) ?? [])
+        .length;
+      const bGaps = (bText.match(/\b(?:unclear|unresolved|unknown|open)\b/gi) ?? [])
+        .length;
+      if (bGrounded.length > groundedFactKeys(baseline).size && bGaps <= aGaps) {
+        answered += 1;
+      }
+      continue;
+    }
+    if (bHas && !aHas) answered += 1;
+  }
+  return answered;
+}
+
+function scoreReadabilityProxy(story: LabStory): number {
+  let score = 3;
+  if (story.citations.some((c) => c.url.startsWith("http"))) score += 1;
+  if (story.sourcesUsed.some(looksLikeDocId) && story.citations.length === 0) {
+    score -= 2;
+  }
+  if (/importance \d\.\d{2}|stratum|packetId|evidenceStatus/i.test(
+    `${story.facts} ${story.interpretation}`,
+  )) {
+    score -= 2;
+  }
+  return Math.min(5, Math.max(1, score));
+}
+
+function scoreSourceQualityProxy(story: LabStory): number {
+  let score = 2;
+  const grounded = [...(story.factualClaims ?? [])].filter(
+    (c) => c.sourceIds.length > 0 && normalizeLabClaimText(c.text).length >= 24,
+  );
+  if (grounded.length >= 1) score += 1;
+  if (grounded.length >= 3) score += 1;
+  const labels = [
+    ...story.citations.map((c) => c.label),
+    ...story.sourcesUsed,
+  ].join(" ");
+  if (/reuters|ap\b|bloomberg|ft\b|wsj|bbc|official|gov\b|sec\.gov/i.test(labels)) {
+    score += 1;
+  }
+  return Math.min(5, Math.max(1, score));
+}
+
+/**
+ * Compare Experiment A (baseline) vs Experiment B (treatment) story-by-story.
+ *
+ * Heuristic proxy only: scores newly established evidence-linked facts and
+ * answered research objectives. Longer prose, changed packetIds, and extra
+ * citations alone do NOT improve scores. Substantive judgment is reserved for
+ * LLM or human editorial review.
+ */
+export function compareLabExperiments(
+  baseline: {
+    publishedStories: LabStory[];
+    _meta: { experiment: LabExperiment; costs: LabCostReport };
+  },
+  treatment: {
+    publishedStories: LabStory[];
+    _meta: { experiment: LabExperiment; costs: LabCostReport };
+  },
+  opts?: {
+    researchObjectivesByStoryId?: Record<string, string[]>;
+  },
+): LabExperimentCompare {
+  const aMap = new Map(baseline.publishedStories.map((s) => [s.id, s]));
+  const bMap = new Map(treatment.publishedStories.map((s) => [s.id, s]));
+  const sharedStoryIds = [...aMap.keys()].filter((id) => bMap.has(id));
+  const baselineOnlyIds = [...aMap.keys()].filter((id) => !bMap.has(id));
+  const treatmentOnlyIds = [...bMap.keys()].filter((id) => !aMap.has(id));
+
+  const stories: LabStoryCompare[] = sharedStoryIds.map((id) => {
+    const a = aMap.get(id)!;
+    const b = bMap.get(id)!;
+    const aKeys = groundedFactKeys(a);
+    const bKeys = groundedFactKeys(b);
+    let newlyEstablishedFacts = 0;
+    for (const key of bKeys) {
+      if (!aKeys.has(key)) newlyEstablishedFacts += 1;
+    }
+    const objectives =
+      opts?.researchObjectivesByStoryId?.[id] ??
+      ([
+        "development",
+        "historical_context",
+        "competing_perspectives",
+        "evidence_gaps",
+      ] as string[]);
+    const answeredResearchQuestions = countAnsweredResearchObjectives(
+      a,
+      b,
+      objectives,
+    );
+    const answeredQuestionsDelta = answeredResearchQuestions;
+
+    const infoGain = Math.min(
+      5,
+      Math.max(
+        1,
+        1 +
+          Math.min(2, newlyEstablishedFacts) +
+          Math.min(2, answeredResearchQuestions),
+      ),
+    );
+    const researchDepth = Math.min(
+      5,
+      Math.max(
+        1,
+        1 +
+          Math.min(2, answeredResearchQuestions) +
+          (newlyEstablishedFacts > 0 ? 1 : 0) +
+          (b.evidenceStatus === "verified" && a.evidenceStatus !== "verified"
+            ? 1
+            : 0),
+      ),
+    );
+    const bHasDating = /\b(?:20\d{2}|yesterday|today|this week)\b/i.test(b.facts);
+    const aHasDating = /\b(?:20\d{2}|yesterday|today|this week)\b/i.test(a.facts);
+    const freshness =
+      newlyEstablishedFacts > 0 && bHasDating && !aHasDating
+        ? 4
+        : newlyEstablishedFacts > 0
+          ? 3
+          : 2;
+
+    const notes: string[] = [
+      "scoringMethod=heuristic_proxy",
+      "substantiveJudgment=reserved_for_llm_or_human",
+    ];
+    if (newlyEstablishedFacts > 0) {
+      notes.push(`newly_established_grounded_facts=${newlyEstablishedFacts}`);
+    }
+    if (answeredResearchQuestions > 0) {
+      notes.push(`answered_research_objectives=${answeredResearchQuestions}`);
+    }
+    if (b.facts.length > a.facts.length * 1.25 && newlyEstablishedFacts === 0) {
+      notes.push("longer_prose_ignored_without_new_grounded_facts");
+    }
+    if (b.packetId && b.packetId !== a.packetId && newlyEstablishedFacts === 0) {
+      notes.push("packet_id_change_ignored_without_new_grounded_facts");
+    }
+    if (
+      b.citations.length > a.citations.length &&
+      newlyEstablishedFacts === 0
+    ) {
+      notes.push("additional_citations_ignored_without_new_grounded_facts");
+    }
+    if (infoGain <= 2) notes.push("little substantive information gain (proxy)");
+
+    return LabStoryCompareSchema.parse({
+      id,
+      headlineA: a.headline,
+      headlineB: b.headline,
+      scoringMethod: "heuristic_proxy",
+      newlyEstablishedFacts,
+      answeredResearchQuestions,
+      informationGain: infoGain,
+      researchDepth,
+      sourceQuality: scoreSourceQualityProxy(b),
+      freshness,
+      readability: scoreReadabilityProxy(b),
+      answeredQuestionsDelta,
+      notes,
+    });
+  });
+
+  const avg = (key: keyof LabStoryCompare) =>
+    stories.length === 0
+      ? 0
+      : Number(
+          (
+            stories.reduce((s, row) => s + Number(row[key] ?? 0), 0) /
+            stories.length
+          ).toFixed(2),
+        );
+
+  return LabExperimentCompareSchema.parse({
+    baselineExperiment: baseline._meta.experiment,
+    treatmentExperiment: treatment._meta.experiment,
+    sharedStoryIds,
+    baselineOnlyIds,
+    treatmentOnlyIds,
+    stories,
+    averages: {
+      informationGain: avg("informationGain"),
+      researchDepth: avg("researchDepth"),
+      sourceQuality: avg("sourceQuality"),
+      freshness: avg("freshness"),
+      readability: avg("readability"),
+    },
+    costs: {
+      baseline: baseline._meta.costs,
+      treatment: treatment._meta.costs,
+    },
+    scoringMethod: "heuristic_proxy",
+    substantiveJudgment: "reserved_for_llm_or_human",
+    overallNote:
+      stories.length === 0
+        ? "No shared published stories to compare."
+        : `Compared ${stories.length} shared stories using a heuristic proxy over newly established evidence-linked facts and answered research objectives. Longer prose, packet-id changes, and citation counts alone do not raise scores. Substantive research-quality judgment is reserved for LLM or human editorial review.`,
+  });
+}
+
+/** Build reader-facing citations from an evidence packet. */
+export function citationsFromPacket(
+  packet?: EvidencePacket | null,
+): LabCitation[] {
+  if (!packet) return [];
+  const out: LabCitation[] = [];
+  const seen = new Set<string>();
+  for (const d of packet.documents) {
+    const label = (d.publisher || d.title || "Source").trim();
+    const url = (d.url ?? "").trim();
+    const key = `${label}|${url}`;
+    if (!label || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ label, url });
+  }
+  return out.slice(0, 8);
 }
 
 export function structuralRubricForStory(
@@ -1242,6 +1678,7 @@ export function renderLabBriefingMarkdown(input: {
   editionReview: LabEditionReview;
   compare: LabCompareReport;
   omissionsNote?: string;
+  experimentCompare?: LabExperimentCompare;
 }): string {
   const date = input.editionDate ?? "unknown date";
   const lines: string[] = [
@@ -1274,8 +1711,17 @@ export function renderLabBriefingMarkdown(input: {
     lines.push("**Implications**");
     lines.push(s.implications);
     lines.push("");
-    if (s.sourcesUsed.length) {
-      lines.push(`Sources: ${s.sourcesUsed.join("; ")}`);
+    const citationLines =
+      s.citations.length > 0
+        ? s.citations.map((c) =>
+            c.url ? `- [${c.label}](${c.url})` : `- ${c.label}`,
+          )
+        : s.sourcesUsed
+            .filter((src) => !looksLikeDocId(src))
+            .map((src) => `- ${src}`);
+    if (citationLines.length) {
+      lines.push("**Sources**");
+      lines.push(...citationLines);
       lines.push("");
     }
     i += 1;
@@ -1304,6 +1750,32 @@ export function renderLabBriefingMarkdown(input: {
 
   if (input.omissionsNote) {
     lines.push(`_Slate note: ${input.omissionsNote}_`, "");
+  }
+
+  if (input.experimentCompare) {
+    const cmp = input.experimentCompare;
+    lines.push("---", "", "## Experiment A vs B (research quality)", "");
+    lines.push(
+      `_Scoring: **${cmp.scoringMethod}** — substantive judgment **${cmp.substantiveJudgment}.**_`,
+      "",
+    );
+    lines.push(cmp.overallNote, "");
+    lines.push(
+      `| Metric (proxy) | Avg |`,
+      `| --- | ---: |`,
+      `| Information gain | ${cmp.averages.informationGain} |`,
+      `| Research depth | ${cmp.averages.researchDepth} |`,
+      `| Source quality | ${cmp.averages.sourceQuality} |`,
+      `| Freshness | ${cmp.averages.freshness} |`,
+      `| Readability | ${cmp.averages.readability} |`,
+      "",
+    );
+    if (cmp.costs.baseline || cmp.costs.treatment) {
+      lines.push(
+        `Costs — A inference $${cmp.costs.baseline?.inference.actualUsd ?? "?"} / search $${cmp.costs.baseline?.search.actualUsd ?? "?"} · B inference $${cmp.costs.treatment?.inference.actualUsd ?? "?"} / search $${cmp.costs.treatment?.search.actualUsd ?? "?"}`,
+        "",
+      );
+    }
   }
 
   return lines.join("\n");
