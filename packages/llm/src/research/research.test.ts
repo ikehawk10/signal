@@ -137,6 +137,56 @@ describe("research config", () => {
       else process.env.TAVILY_API_KEY = prevTavily;
     }
   });
+
+  it("separates renewable edition research budget from cumulative search limit", () => {
+    const prev = {
+      enabled: process.env.SIGNAL_SEARCH_ENABLED,
+      allow: process.env.SIGNAL_ALLOW_PAID_SEARCH,
+      network: process.env.SIGNAL_ALLOW_PAID_SEARCH_NETWORK,
+      searchLimit: process.env.SIGNAL_SEARCH_LIMIT_USD,
+      editionLimit: process.env.SIGNAL_EDITION_RESEARCH_LIMIT_USD,
+    };
+    process.env.SIGNAL_SEARCH_ENABLED = "true";
+    process.env.SIGNAL_ALLOW_PAID_SEARCH = "true";
+    delete process.env.SIGNAL_ALLOW_PAID_SEARCH_NETWORK;
+    process.env.SIGNAL_SEARCH_LIMIT_USD = "1";
+    process.env.SIGNAL_EDITION_RESEARCH_LIMIT_USD = "0.35";
+    try {
+      const cfg = getResearchConfig();
+      expect(cfg.searchEnabled).toBe(true);
+      expect(cfg.envelope.searchLimitUsd).toBe(1);
+      expect(cfg.bounds.providerSpendingUsd).toBe(1);
+      expect(cfg.bounds.editionResearchSpendingUsd).toBe(0.35);
+      expect(cfg.bounds.editionResearchSpendingUsd).toBeLessThan(
+        cfg.envelope.searchLimitUsd,
+      );
+
+      // Exhausted cumulative $1 history must not zero the renewable edition cap
+      // when the founder still authorizes search at the cumulative ceiling.
+      const exhaustedCumulative = getResearchConfig({
+        searchEnabled: true,
+        searchLimitUsd: 1,
+        bounds: {
+          ...cfg.bounds,
+          // edition cap stays renewable even if cumulative ledger is spent
+          editionResearchSpendingUsd: 0.35,
+        },
+      });
+      expect(exhaustedCumulative.bounds.editionResearchSpendingUsd).toBe(0.35);
+      expect(exhaustedCumulative.envelope.searchLimitUsd).toBe(1);
+    } finally {
+      for (const [k, v] of Object.entries({
+        SIGNAL_SEARCH_ENABLED: prev.enabled,
+        SIGNAL_ALLOW_PAID_SEARCH: prev.allow,
+        SIGNAL_ALLOW_PAID_SEARCH_NETWORK: prev.network,
+        SIGNAL_SEARCH_LIMIT_USD: prev.searchLimit,
+        SIGNAL_EDITION_RESEARCH_LIMIT_USD: prev.editionLimit,
+      })) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
 });
 
 describe("research planner", () => {

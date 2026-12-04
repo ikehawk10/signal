@@ -1,4 +1,7 @@
-import type { HorizonEntry } from "@signal/domain";
+import {
+  isPersistedTrendIneligibleForReader,
+  type HorizonEntry,
+} from "@signal/domain";
 import { DevPanel } from "@/components/DevPanel";
 import { EditionBanner } from "@/components/EditionBanner";
 import { SiteHeader } from "@/components/SiteHeader";
@@ -35,11 +38,25 @@ export default async function HorizonPage() {
   const entriesFromTrends = trends
     .map((t) => t.entry)
     .filter((e): e is HorizonEntry => Boolean(e))
+    .filter(
+      (e) =>
+        !isPersistedTrendIneligibleForReader({
+          title: e.title,
+          entry: e,
+        }),
+    )
     .slice(0, 5);
 
   const entriesFromItems = items
     .map((i) => i.analysis.horizonEntry)
-    .filter((e): e is HorizonEntry => Boolean(e));
+    .filter((e): e is HorizonEntry => Boolean(e))
+    .filter(
+      (e) =>
+        !isPersistedTrendIneligibleForReader({
+          title: e.title,
+          entry: e,
+        }),
+    );
 
   const entries =
     entriesFromTrends.length > 0
@@ -286,6 +303,25 @@ function EntryBlock({ label, body }: { label: string; body: string }) {
   );
 }
 
+const HORIZON_DIAGNOSTIC_RE =
+  /\b(PACKET_|RESEARCH_|BRIEFING_|VERIFICATION_|DEGRADED:|INSUFFICIENT_EVIDENCE|Provider |prompt signal-analyze)\b/i;
+
+function readerFacingLines(items: string[] | undefined): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of items ?? []) {
+    const t = raw.trim();
+    if (!t || t.length < 12) continue;
+    if (HORIZON_DIAGNOSTIC_RE.test(t)) continue;
+    if (/^\|/.test(t) || /\|[-:]+\|/.test(t)) continue;
+    const key = t.toLowerCase().slice(0, 72);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(t);
+  }
+  return out;
+}
+
 function EntryList({
   label,
   items,
@@ -295,14 +331,15 @@ function EntryList({
   items: string[];
   badge?: string;
 }) {
-  if (!items?.length) return null;
+  const clean = readerFacingLines(items);
+  if (!clean.length) return null;
   return (
     <div className="horizon-entry-block">
       <div className="kicker">
         {badge ? <span className={`badge ${badge}`}>{label}</span> : label}
       </div>
       <ul className="horizon-chip-list">
-        {items.map((item) => (
+        {clean.map((item) => (
           <li key={item}>{item}</li>
         ))}
       </ul>

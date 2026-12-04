@@ -83,7 +83,9 @@ const ELIGIBILITY_PATTERNS: Array<{
   },
   {
     kind: "technological_development",
-    re: /\b(ai|artificial intelligence|semiconductor|software engineering|inference|automation|platform shift)\b/i,
+    // Prefer sustained tech shifts — bare "AI" alone is handled with a lower
+    // weight and must still clear the sustained-pattern gate below.
+    re: /\b(artificial intelligence|semiconductor|software engineering|inference|automation|platform shift|ai tooling|ai (?:labor|employment|governance|safety))\b/i,
     weight: 0.18,
     label: "Sustained technological development signal",
   },
@@ -119,7 +121,9 @@ const ELIGIBILITY_PATTERNS: Array<{
   },
   {
     kind: "persistent_pattern",
-    re: /\b(trend|trajectory|multi[- ]year|years?|decade|ongoing|sustained|across (?:multiple|several) )\b/i,
+    // Do NOT match bare "year" / "years" — that false-positives App of the Year
+    // and anniversary retrospectives as structural trends.
+    re: /\b(trend|trajectory|multi[- ]year|decade(?:-scale)?|ongoing|sustained|across (?:multiple|several) )\b/i,
     weight: 0.2,
     label: "Persistent pattern across time / events",
   },
@@ -130,6 +134,17 @@ const BREAKING_RE =
 
 const TRIVIAL_RE =
   /\b(box office|red carpet|celebrity|gossip|viral meme|game recap|lottery)\b/i;
+
+/** Commemorative / retrospective packaging — not a structural trend. */
+export const COMMEMORATIVE_RE =
+  /\b(anniversary|centennial|commemorat(?:e|es|ing|ion)?|retrospect(?:ive)?|looks? back|over the years|years of (?:innovation|progress|service|coverage)|hall of fame|lifetime achievement|celebrates?\s+\d+)\b/i;
+
+/** Awards / "App of the Year" packaging — Briefing-or-Discovery, not Horizon. */
+export const AWARD_CEREMONY_RE =
+  /\b(app of the year|awards?|awarded|awardee|wins? (?:an? )?(?:oscar|emmy|grammy)|best (?:app|product|game) of(?: the)? year|named .{0,40} of the year)\b/i;
+
+/** Weak lone "AI" mention — insufficient without sustained pattern evidence. */
+const BARE_AI_RE = /\bai\b/i;
 
 const CONFIRM_RE =
   /\b(confirm(?:ed|s)?|materializ(?:e|ed)|came to pass|as (?:predicted|forecast)|held|stabiliz(?:e|ed))\b/i;
@@ -201,9 +216,18 @@ export function stableTrendKey(input: {
     .sort();
   const stems = [...tokenize(input.title)]
     .filter((t) =>
-      /ai|software|employment|inference|energy|trade|housing|climate|health|policy|chip|labor|diplomacy|research/.test(
+      /ai|software|employment|inference|energy|trade|housing|climate|health|policy|chip|semiconductor|fabricat|capacity|export|labor|diplomacy|research|underwrit|insur/.test(
         t,
       ),
+    )
+    .map((t) =>
+      t.startsWith("chip")
+        ? "chip"
+        : t.startsWith("semiconductor")
+          ? "semiconductor"
+          : t.startsWith("fabricat")
+            ? "fabricat"
+            : t,
     )
     .sort()
     .slice(0, 4);
@@ -237,6 +261,30 @@ export function assessHorizonEligibility(
     };
   }
 
+  if (COMMEMORATIVE_RE.test(hay)) {
+    return {
+      eligible: false,
+      score: 0,
+      kinds: ["ineligible_isolated_event"],
+      reasons: [
+        "Commemorative / anniversary packaging — not evidence of a sustained structural trend.",
+      ],
+      exclusionReason: "commemorative_event",
+    };
+  }
+
+  if (AWARD_CEREMONY_RE.test(hay)) {
+    return {
+      eligible: false,
+      score: 0,
+      kinds: ["ineligible_isolated_event"],
+      reasons: [
+        "Awards / App-of-the-Year packaging — isolated news event, not a Horizon trend.",
+      ],
+      exclusionReason: "award_ceremony",
+    };
+  }
+
   if (BREAKING_RE.test(hay) && !ELIGIBILITY_PATTERNS.some((p) => p.re.test(hay))) {
     return {
       eligible: false,
@@ -255,7 +303,17 @@ export function assessHorizonEligibility(
     }
   }
 
-  if ((story.sourceCount ?? 1) >= 2) {
+  // Bare "AI" is a weak hint only — never enough alone for Horizon.
+  if (
+    BARE_AI_RE.test(hay) &&
+    !kinds.includes("technological_development")
+  ) {
+    score += 0.06;
+    reasons.push("Mentions AI — weak signal pending sustained-pattern evidence.");
+  }
+
+  const multiSource = (story.sourceCount ?? 1) >= 2;
+  if (multiSource) {
     score += 0.08;
     reasons.push("Multi-source cluster supports pattern competition.");
   }
@@ -274,6 +332,7 @@ export function assessHorizonEligibility(
   }
 
   // Packet / analysis structural signals — prefer durable trends over single events.
+  // Still insufficient alone for commemoratives (already excluded above).
   const structuralFromAnalysis = assessStructuralSignals(story);
   if (structuralFromAnalysis.kinds.length) {
     for (const k of structuralFromAnalysis.kinds) {
@@ -309,6 +368,27 @@ export function assessHorizonEligibility(
   }
 
   const uniqueKinds = [...new Set(kinds)];
+  // Require sustained-pattern evidence before classifying as a structural trend.
+  const sustainedEvidence =
+    multiSource ||
+    Boolean(story.previouslyReported || story.materialUpdate) ||
+    uniqueKinds.length >= 2 ||
+    (structuralFromAnalysis.kinds.length > 0 &&
+      (notesHaveSustainedLanguage(story) || multiSource));
+
+  if (!sustainedEvidence) {
+    return {
+      eligible: false,
+      score: clamp01(score * 0.5),
+      kinds: ["ineligible_isolated_event"],
+      reasons: [
+        ...reasons,
+        "Lacks sustained-pattern evidence (multi-source, continuity, or multiple structural kinds).",
+      ],
+      exclusionReason: "no_sustained_pattern",
+    };
+  }
+
   const eligible = clamp01(score) >= HORIZON_QUALITY_FLOOR;
   return {
     eligible,
@@ -317,6 +397,17 @@ export function assessHorizonEligibility(
     reasons,
     exclusionReason: eligible ? undefined : "below_quality_floor",
   };
+}
+
+function notesHaveSustainedLanguage(story: HorizonFitStory): boolean {
+  const blob = [
+    ...(story.analysis?.horizonNotes?.structuralChanges ?? []),
+    ...(story.analysis?.horizonNotes?.emergingTrends ?? []),
+    ...(story.analysis?.layers?.context ?? []),
+  ].join(" ");
+  return /\b(multi[- ]year|decade|sustained|ongoing|trajectory|structural|secular)\b/i.test(
+    blob,
+  );
 }
 
 /** @deprecated Prefer assessHorizonEligibility — kept for prior call sites. */
@@ -390,14 +481,110 @@ export function selectHorizon(
     selected.push(story);
   }
 
-  // Prefer fewer strong entries over padding with weak ones.
+  // Prefer fewer meaningful trends — never pad the slate with weak near-misses.
   const strong = selected.filter((s) => s.eligibility.eligible);
-  if (strong.length >= HORIZON_ENTRY_MIN) return strong.slice(0, HORIZON_ENTRY_MAX);
-  return selected.slice(0, Math.min(count, selected.length));
+  return strong.slice(0, Math.min(count, HORIZON_ENTRY_MAX));
+}
+
+/**
+ * Classify whether two clusters are independent developments across time,
+ * duplicate coverage of one event, or merely same-topic but unrelated.
+ * Text similarity / publisher count alone must not invent a structural trend.
+ */
+export type DevelopmentRelation = "independent" | "same_event" | "unrelated";
+
+export function classifyDevelopmentRelation(
+  a: HorizonFitStory,
+  b: HorizonFitStory,
+): DevelopmentRelation {
+  const titleOverlap = textOverlap(a.title, b.title);
+  const hayOverlap = textOverlap(
+    `${a.title} ${a.summary ?? ""}`,
+    `${b.title} ${b.summary ?? ""}`,
+  );
+  // Near-duplicate packaging = multiple reports of one event, not multi-event support.
+  if (titleOverlap >= 0.55 || hayOverlap >= 0.62) return "same_event";
+
+  const sharedTopics = (a.topics ?? []).filter((t) =>
+    (b.topics ?? []).includes(t),
+  );
+  if (!sharedTopics.length) return "unrelated";
+
+  const stemsA = trendStems(a.title);
+  const stemsB = trendStems(b.title);
+  const sharedStems = stemsA.filter((s) => stemsB.includes(s));
+  const continuity =
+    Boolean(a.previouslyReported || a.materialUpdate) ||
+    Boolean(b.previouslyReported || b.materialUpdate);
+
+  // Shared topic only (e.g. both "technology") without shared stems or continuity
+  // is not enough — avoids merging unrelated AI/tech articles.
+  if (!sharedStems.length && hayOverlap < 0.18 && !continuity) {
+    return "unrelated";
+  }
+
+  // Independent developments: related theme with distinct wording, or continuity
+  // across editions, without collapsing into near-duplicate coverage.
+  if (
+    (sharedStems.length > 0 && hayOverlap >= 0.14 && hayOverlap < 0.62) ||
+    (continuity && hayOverlap >= 0.12 && hayOverlap < 0.62) ||
+    (hayOverlap >= 0.22 && hayOverlap < 0.55 && sharedStems.length > 0)
+  ) {
+    return "independent";
+  }
+
+  if (hayOverlap < 0.14) return "unrelated";
+  return "same_event";
+}
+
+function trendStems(title: string): string[] {
+  return [...tokenize(title)]
+    .filter((t) =>
+      /ai|software|employment|inference|energy|trade|housing|climate|health|policy|chip|semiconductor|fabricat|capacity|export|labor|diplomacy|research|underwrit|insur/.test(
+        t,
+      ),
+    )
+    .map((t) =>
+      t.startsWith("chip")
+        ? "chip"
+        : t.startsWith("semiconductor")
+          ? "semiconductor"
+          : t.startsWith("fabricat")
+            ? "fabricat"
+            : t,
+    );
+}
+
+/**
+ * Distinct independent developments inside an association (dedupes same-event
+ * coverage so publisher fan-out cannot inflate multi-event support).
+ */
+export function countIndependentDevelopments(
+  stories: HorizonFitStory[],
+): number {
+  if (!stories.length) return 0;
+  const reps: HorizonFitStory[] = [];
+  for (const story of stories) {
+    const dup = reps.some(
+      (r) => classifyDevelopmentRelation(r, story) === "same_event",
+    );
+    if (!dup) reps.push(story);
+  }
+  // Drop unrelated stragglers that only share a broad topic with the lead.
+  if (reps.length <= 1) return reps.length;
+  const lead = reps[0]!;
+  const independent = reps.filter(
+    (s, i) =>
+      i === 0 || classifyDevelopmentRelation(lead, s) === "independent",
+  );
+  return Math.max(1, independent.length);
 }
 
 /**
  * Group eligible clusters into durable trend identities (multi-event themes).
+ * Exact stable keys merge first; only *independent* developments with shared
+ * thematic stems are folded — not duplicate-event coverage or unrelated
+ * same-topic articles.
  */
 export function associateClustersToTrends(
   stories: HorizonFitStory[],
@@ -409,6 +596,8 @@ export function associateClustersToTrends(
     const trendKey = stableTrendKey({ title: story.title, topics: story.topics });
     const existing = map.get(trendKey);
     if (existing) {
+      // Same durable key can still be duplicate coverage — keep the cluster id
+      // for provenance but independence is evaluated later for support counts.
       existing.clusterIds.push(story.id);
       existing.stories.push(story);
       for (const t of story.topics) {
@@ -424,9 +613,56 @@ export function associateClustersToTrends(
       });
     }
   }
-  return [...map.values()].sort(
+  return mergeRelatedTrendAssociations([...map.values()]).sort(
     (a, b) => b.stories.length - a.stories.length || b.clusterIds.length - a.clusterIds.length,
   );
+}
+
+function mergeRelatedTrendAssociations(
+  associations: TrendAssociation[],
+): TrendAssociation[] {
+  if (associations.length <= 1) return associations;
+  const merged: TrendAssociation[] = [];
+  const used = new Set<number>();
+
+  for (let i = 0; i < associations.length; i++) {
+    if (used.has(i)) continue;
+    let current = associations[i]!;
+    for (let j = i + 1; j < associations.length; j++) {
+      if (used.has(j)) continue;
+      const other = associations[j]!;
+      if (!trendsAreIndependentDevelopments(current, other)) continue;
+      used.add(j);
+      current = {
+        trendKey: current.trendKey,
+        title: current.stories.length >= other.stories.length ? current.title : other.title,
+        topics: [...new Set([...current.topics, ...other.topics])],
+        clusterIds: [...current.clusterIds, ...other.clusterIds],
+        stories: [...current.stories, ...other.stories],
+      };
+    }
+    merged.push(current);
+  }
+  return merged;
+}
+
+function trendsAreIndependentDevelopments(
+  a: TrendAssociation,
+  b: TrendAssociation,
+): boolean {
+  const sharedTopics = a.topics.filter((t) => b.topics.includes(t));
+  if (!sharedTopics.length) return false;
+  // Compare lead stories — require at least one independent pair, and reject
+  // if every pair is same_event or unrelated.
+  let sawIndependent = false;
+  for (const sa of a.stories) {
+    for (const sb of b.stories) {
+      const rel = classifyDevelopmentRelation(sa, sb);
+      if (rel === "same_event") return false;
+      if (rel === "independent") sawIndependent = true;
+    }
+  }
+  return sawIndependent;
 }
 
 function themeTitleFromStory(story: HorizonFitStory): string {
@@ -440,10 +676,10 @@ function themeTitleFromStory(story: HorizonFitStory): string {
     const word = cut.lastIndexOf(" ");
     return (word > 40 ? cut.slice(0, word) : cut).replace(/\.$/, "");
   }
+  const tokens = [...tokenize(story.title)].slice(0, 5).join(" ");
+  if (tokens) return `Trend: ${tokens}`;
   const topics = story.topics.slice(0, 2).join(" / ");
-  if (topics) return `${topics}: structural trajectory`;
-  const tokens = [...tokenize(story.title)].slice(0, 4).join(" ");
-  return tokens ? `Trend: ${tokens}` : story.title;
+  return topics ? `${topics} developments` : story.title;
 }
 
 function assessStructuralSignals(story: HorizonFitStory): {
