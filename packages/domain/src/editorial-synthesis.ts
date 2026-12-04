@@ -104,6 +104,14 @@ export function stripPublisherPrefix(line: string): string {
   const idx = line.indexOf(": ");
   if (idx > 0 && idx < 48) {
     const prefix = line.slice(0, idx);
+    // Keep editorial markers we author ourselves.
+    if (
+      /^(watch next|reporting alleges|context|evidence|disagreement|from research)$/i.test(
+        prefix.trim(),
+      )
+    ) {
+      return line.trim();
+    }
     // Keep time-like or URL-ish prefixes; strip when it looks like a publisher label.
     if (!/https?|^\d/.test(prefix) && /^[\w .&'-]+$/.test(prefix)) {
       return line.slice(idx + 2).trim();
@@ -327,46 +335,65 @@ export function synthesizeBriefingFromPacket(
     (q) => !/coverage completeness is not factual verification/i.test(q),
   );
 
-  // whatHappened: prefer researched primary substance when RSS prose is thin
-  // or overlaps poorly with packet evidence (RSS paraphrase of the headline).
-  let what = whatBase;
-  const researchedWhat = primaryExcerpt
+  // whatHappened: preserve the original event / attribution / uncertainty.
+  // Never replace with a primary excerpt solely due to low token overlap —
+  // that can turn an unrelated source statement or allegation into "fact".
+  const what = whatBase || sanitizeReaderProse(analysis.whatHappened, 560);
+  const researchedCandidate = primaryExcerpt
     ? sanitizeReaderProse(primaryExcerpt.text, 520)
     : supportLine;
-  if (researchedWhat) {
-    const overlap = tokenOverlap(whatBase, researchedWhat);
-    if (whatBase.length < 100 || overlap < 0.4) {
-      // Merge: lead with researched facts; keep unique RSS detail if any.
-      what =
-        overlap < 0.25 || whatBase.length < 80
-          ? researchedWhat
-          : sanitizeReaderProse(`${researchedWhat} ${whatBase}`, 560);
-      warnings.push("BRIEFING_SYNTH:what_happened_from_packet");
+  if (researchedCandidate) {
+    const overlap = tokenOverlap(what, researchedCandidate);
+    if (overlap < 0.28) {
+      warnings.push(
+        "BRIEFING_SYNTH:primary_excerpt_not_merged_low_overlap — preserved original whatHappened",
+      );
+    } else if (
+      looksLikeAllegation(researchedCandidate) &&
+      !alreadyReflects(what, researchedCandidate)
+    ) {
+      warnings.push(
+        "BRIEFING_SYNTH:allegation_not_promoted_to_fact — preserved original whatHappened",
+      );
     }
   }
 
   // whyItMatters: weave mechanism + historical context into one paragraph.
+  // Only merge packet lines relevant to the established story (what + why) —
+  // never swap whatHappened, and never attach unrelated primary excerpts.
+  const storyAnchor = `${what} ${whyBase}`;
   const whyParts: string[] = [];
   if (whyBase && !isGenericFiller(whyBase)) whyParts.push(whyBase);
-  if (contextLine && !alreadyReflects(whyParts.join(" "), contextLine)) {
+  if (
+    contextLine &&
+    packetLineRelevant(storyAnchor, contextLine) &&
+    !alreadyReflects(whyParts.join(" "), contextLine)
+  ) {
     whyParts.push(contextLine);
     warnings.push("BRIEFING_SYNTH:historical_context");
   } else if (
     supportLine &&
     !contextLine &&
+    packetLineRelevant(storyAnchor, supportLine) &&
     !alreadyReflects(whyParts.join(" "), supportLine)
   ) {
-    whyParts.push(supportLine);
+    // Keep attribution language; do not restate allegations as bare facts.
+    whyParts.push(
+      looksLikeAllegation(supportLine)
+        ? ensureAttributedClaim(supportLine)
+        : supportLine,
+    );
     warnings.push("BRIEFING_SYNTH:supporting_evidence");
   }
   let why = sanitizeReaderProse(whyParts.join(" "), 720);
-  if (!why) why = whyBase || supportLine || what;
+  if (!why) why = whyBase || what;
 
   // implications: disagreement + watch next as coherent close, not labeled dump.
   const implParts: string[] = [];
   if (implBase && !isGenericFiller(implBase)) implParts.push(implBase);
   if (conflictLine && !alreadyReflects(implParts.join(" "), conflictLine)) {
-    implParts.push(conflictLine);
+    // Conflicting evidence stays framed as disagreement, not established fact.
+    implParts.push(ensureAttributedClaim(conflictLine));
     warnings.push("BRIEFING_SYNTH:disagreement");
   }
   if (watchLine && !alreadyReflects(implParts.join(" "), watchLine)) {
@@ -417,10 +444,81 @@ function tokenOverlap(a: string, b: string): number {
   return inter / Math.min(ta.size, tb.size);
 }
 
+/** Soft relevance: token overlap or shared stems (smuggl/export/chip/…). */
+function packetLineRelevant(storyText: string, line: string): boolean {
+  if (tokenOverlap(storyText, line) >= 0.16) return true;
+  const stems = [
+    "smuggl",
+    "divert",
+    "diversion",
+    "export",
+    "chip",
+    "semiconductor",
+    "senate",
+    "hearing",
+    "nvidia",
+    "inflat",
+    "federal",
+    "reserv",
+    "alleg",
+    "diplomat",
+  ];
+  const a = normalizeForDedupe(storyText);
+  const b = normalizeForDedupe(line);
+  let hits = 0;
+  for (const stem of stems) {
+    if (a.includes(stem) && b.includes(stem)) hits += 1;
+  }
+  return hits >= 1;
+}
+
 function isGenericFiller(text: string): boolean {
   return /\b(highlights growing concerns|remains to be seen|in today's world|raises questions|sparked debate|a developing story)\b/i.test(
     text,
   );
+}
+
+const ALLEGATION_RE =
+  /\b(alleg(?:e|es|ed|edly)|accused|claimed that|suspected|reportedly|witnesses? (?:told|said|testified)|according to)\b/i;
+
+/** True when text reads as a claim/allegation rather than an established event. */
+export function looksLikeAllegation(text: string): boolean {
+  return ALLEGATION_RE.test(text);
+}
+
+function ensureAttributedClaim(text: string): string {
+  const t = text.trim();
+  if (!t) return t;
+  if (ALLEGATION_RE.test(t) || /\b(senators?|lawmakers?|officials?|analysts?) (argued|warned|said)\b/i.test(t)) {
+    return t;
+  }
+  return `Reporting alleges: ${t}`;
+}
+
+/**
+ * Edition paid-search spend accounting — new spend vs cached packet cost labels.
+ * Cache hits must not consume the edition paid-search cap.
+ */
+export function accountEditionResearchSpend(input: {
+  packetCostUsd: number;
+  cacheHit: boolean;
+}): { newSpendUsd: number; cachedPacketCostUsd: number } {
+  const cost = Math.max(0, input.packetCostUsd);
+  if (input.cacheHit) {
+    return { newSpendUsd: 0, cachedPacketCostUsd: cost };
+  }
+  return { newSpendUsd: cost, cachedPacketCostUsd: 0 };
+}
+
+/** Whether the pipeline may issue paid search for another story this edition. */
+export function shouldIssuePaidResearch(input: {
+  paidResearchAllowed: boolean;
+  editionCapUsd: number;
+  newSpendUsd: number;
+}): boolean {
+  if (!input.paidResearchAllowed) return true; // fixture / zero-cost path
+  if (input.editionCapUsd <= 0) return true; // unbounded (envelope still gates)
+  return input.newSpendUsd + 1e-9 < input.editionCapUsd;
 }
 
 /** Research query budget by editorial experience tier. */

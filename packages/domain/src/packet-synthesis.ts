@@ -241,36 +241,59 @@ export function liftBriefingFromPacket(
   };
 }
 
+const GENERIC_DISCOVERY_RE =
+  /\b(sits outside breaking-news tempo|aggregators under-weight|outside the briefing core|concrete under-covered detail|curiosity,? not bait|overlooked stories? in the latest edition|verify evidence before treating as settled|offers an unfamiliar angle that counters a narrow news diet|shows constructive capacity outside the usual)\b/i;
+
 function scrubDiscoveryAngle(
   angle: StoryAnalysis["discoveryAngle"],
 ): StoryAnalysis["discoveryAngle"] | undefined {
   if (!angle) return undefined;
-  const whyOverlooked = sanitizeReaderProse(angle.whyOverlooked ?? "", 280);
-  const curiosityHook = sanitizeReaderProse(angle.curiosityHook ?? "", 240);
-  const worldviewExpansion = angle.worldviewExpansion
+  const whyRaw = sanitizeReaderProse(angle.whyOverlooked ?? "", 280);
+  const curiosityRaw = sanitizeReaderProse(angle.curiosityHook ?? "", 240);
+  const worldviewRaw = angle.worldviewExpansion
     ? sanitizeReaderProse(angle.worldviewExpansion, 240)
-    : undefined;
-  if (
-    isEmptyDiscoverySection(whyOverlooked) &&
-    isUnsupportedCuriosityPrompt(curiosityHook) &&
-    isEmptyDiscoverySection(worldviewExpansion)
-  ) {
+    : "";
+
+  const whyOverlooked =
+    !isEmptyDiscoverySection(whyRaw) &&
+    !isUnsupportedCuriosityPrompt(whyRaw) &&
+    !GENERIC_DISCOVERY_RE.test(whyRaw)
+      ? whyRaw
+      : undefined;
+  const curiosityHook =
+    !isUnsupportedCuriosityPrompt(curiosityRaw) &&
+    !GENERIC_DISCOVERY_RE.test(curiosityRaw)
+      ? curiosityRaw
+      : undefined;
+  const worldviewExpansion =
+    !isEmptyDiscoverySection(worldviewRaw) &&
+    !GENERIC_DISCOVERY_RE.test(worldviewRaw)
+      ? worldviewRaw
+      : undefined;
+
+  // Suppress the whole block when nothing substantive remains — no generic fillers.
+  if (!whyOverlooked && !curiosityHook && !worldviewExpansion) {
     return undefined;
   }
+
   return {
-    whyOverlooked: isEmptyDiscoverySection(whyOverlooked)
-      ? "Outside the Briefing core — verify evidence before treating as settled."
-      : whyOverlooked,
-    curiosityHook: isUnsupportedCuriosityPrompt(curiosityHook)
-      ? worldviewExpansion ||
-        "A concrete under-covered detail from available excerpts — not a teaser."
-      : curiosityHook,
+    // Keep required string fields, but leave unsupported ones empty so the UI
+    // can suppress them — never invent generic curiosity / overlooked copy.
+    whyOverlooked: whyOverlooked ?? "",
+    curiosityHook: curiosityHook ?? "",
     positiveOrConstructive: angle.positiveOrConstructive,
-    worldviewExpansion:
-      worldviewExpansion && !isEmptyDiscoverySection(worldviewExpansion)
-        ? worldviewExpansion
-        : undefined,
+    worldviewExpansion,
   };
+}
+
+/** Test helper — true when discovery scrub would drop generic fallback copy. */
+export function isGenericDiscoveryCopy(text: string | undefined): boolean {
+  if (!text?.trim()) return true;
+  return (
+    isEmptyDiscoverySection(text) ||
+    isUnsupportedCuriosityPrompt(text) ||
+    GENERIC_DISCOVERY_RE.test(text)
+  );
 }
 
 /** @deprecated Prefer sanitizeReaderProse / stripPublisherPrefix from editorial-synthesis. */

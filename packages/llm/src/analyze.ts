@@ -283,7 +283,8 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
         }
       : undefined,
     discoveryAngle: input.experienceHints?.discovery
-      ? discoveryAngleFor(primary.title, primary.snippet, input.topics)
+      ? discoveryAngleFor(primary.title, primary.snippet, input.topics) ??
+        undefined
       : undefined,
     layers: undefined,
     analysisMode: "heuristic",
@@ -969,28 +970,32 @@ function predictionLinesFrom(sources: AnalyzeSource[]): string[] {
   return lines;
 }
 
+/**
+ * Discovery education — only emit when a concrete snippet supports it.
+ * Never invent generic "overlooked / curiosity" boilerplate.
+ */
 function discoveryAngleFor(
   title: string,
   snippet: string,
-  topics: string[],
+  _topics: string[],
 ): {
   whyOverlooked: string;
   curiosityHook: string;
   positiveOrConstructive: boolean;
-  worldviewExpansion: string;
-} {
-  const constructive = /restor|digitiz|recover|community|pilot|online for public|reflective/i.test(
+  worldviewExpansion?: string;
+} | null {
+  const constructive = /restor|digitiz|recover|community|pilot|online for public|reflective|open-source|peer[- ]reviewed/i.test(
     `${title} ${snippet}`,
   );
-  const hookDetail = cleanNarrativeProse(snippet || title, 160, []);
+  const hookDetail = cleanNarrativeProse(snippet, 160, []);
+  // Suppress when snippet is empty/thin — UI should omit the aside entirely.
+  if (!hookDetail || hookDetail.length < 28) {
+    return null;
+  }
+  // Concrete excerpt only — no generic overlooked/curiosity templates.
   return {
-    whyOverlooked: `“${focalPhraseFromTitle(title, 100)}” sits outside breaking-news tempo${topics.length ? ` (${topics.join(", ")})` : ""}, so aggregators under-weight it relative to conflict and markets.`,
-    curiosityHook: constructive
-      ? `Constructive detail worth noticing: ${hookDetail}`
-      : `An under-covered angle: ${hookDetail}`,
+    whyOverlooked: "",
+    curiosityHook: hookDetail,
     positiveOrConstructive: constructive,
-    worldviewExpansion: constructive
-      ? "Shows constructive capacity outside the usual conflict/markets frame."
-      : "Offers an unfamiliar angle that counters a narrow news diet.",
   };
 }

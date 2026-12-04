@@ -200,7 +200,9 @@ describe("packet synthesis", () => {
     expect(before.implications).not.toMatch(/Disagreement:|Watch: How large/i);
 
     const lifted = liftBriefingFromPacket(rssOnly, syntheticPacket);
-    expect(lifted.whatHappened).toMatch(/transshipment|enforcement|restricted/i);
+    // whatHappened preserves the original event — not replaced by primary excerpt.
+    expect(lifted.whatHappened).toMatch(/Senate questions|smuggled|restricted AI chips/i);
+    expect(lifted.whatHappened).not.toMatch(/falsified end-user certificates/i);
     expect(lifted.whyItMatters).toMatch(/diversion|smuggl|export|transshipment/i);
     expect(lifted.implications).toMatch(/porous|disputed|Watch next/i);
     expect(lifted.headline).toBeTruthy();
@@ -212,7 +214,7 @@ describe("packet synthesis", () => {
       true,
     );
     expect(after.analysis.headline).toBeTruthy();
-    expect(after.analysis.whatHappened).toMatch(/transshipment|enforcement|restricted/i);
+    expect(after.analysis.whatHappened).toMatch(/Senate questions|smuggled|restricted AI chips/i);
     expect(after.analysis.layers?.context?.[0] ?? "").toMatch(
       /diversion|smuggl|export/i,
     );
@@ -221,12 +223,9 @@ describe("packet synthesis", () => {
         /transshipment|know-your-customer|smuggl/i.test(e),
       ),
     ).toBe(true);
-    expect(after.analysis.whyItMatters.length).toBeGreaterThan(
-      before.significance.length,
-    );
-    expect(after.analysis.whyItMatters + after.analysis.implications).toMatch(
-      /transshipment|porous|diversion|Watch next/i,
-    );
+    const afterGain = `${after.analysis.whyItMatters} ${after.analysis.implications}`;
+    expect(afterGain.length).toBeGreaterThan(before.significance.length);
+    expect(afterGain).toMatch(/transshipment|porous|diversion|Watch next/i);
   });
 
   it("following assessment uses packet conflicts", () => {

@@ -44,8 +44,10 @@ import {
   primaryConnectorsForTopics,
   projectHorizonNotes,
   revisitForecastRegister,
+  accountEditionResearchSpend,
   researchQueriesForTier,
   researchTierForCluster,
+  shouldIssuePaidResearch,
   selectBriefing,
   selectDiscoveryStories,
   selectHorizon,
@@ -1006,6 +1008,7 @@ async function analyzeClusters(
   let researchCacheMisses = 0;
   const researchWarnings: string[] = [];
   let editionSearchSpentUsd = 0;
+  let editionCachedPacketCostUsd = 0;
   let editionSearchCalls = 0;
 
   const briefingIdsOrdered = editionTargets.briefing.map((b) => b.id);
@@ -1013,9 +1016,9 @@ async function analyzeClusters(
   const discoveryIds = new Set(editionTargets.discovery.map((d) => d.id));
   const queriesCap = researchCfg.bounds.queriesPerStory;
 
-  // Edition-scoped research spending bound (quality allocation, not just global envelope).
+  // Edition-scoped research spending bound — counts NEW paid spend only (not cache).
   const editionResearchCap = researchCfg.bounds.editionResearchSpendingUsd;
-  let editionResearchSpent = 0;
+  let editionNewResearchSpendUsd = 0;
 
   const modelInfos = new Set<string>();
   let idx = 0;
@@ -1067,17 +1070,18 @@ async function analyzeClusters(
           discovery: [...discoveryIds],
         });
         const maxQueries = researchQueriesForTier(tier, queriesCap);
-        // Skip paid-depth research when edition research budget is exhausted;
-        // still allow fixture/zero-cost paths via orchestrator.
-        if (
-          paidResearchAllowed &&
-          editionResearchCap > 0 &&
-          editionResearchSpent >= editionResearchCap
-        ) {
+        const mayIssuePaid = shouldIssuePaidResearch({
+          paidResearchAllowed,
+          editionCapUsd: editionResearchCap,
+          newSpendUsd: editionNewResearchSpendUsd,
+        });
+        // When the edition paid-search cap is exhausted, do not issue more paid
+        // queries (still allow fixture/zero-cost orchestrator paths).
+        if (paidResearchAllowed && !mayIssuePaid) {
           researchWarnings.push(
-            `EDITION_RESEARCH_BUDGET: skipped deep research for ${clusterId} (tier=${tier}; spent $${editionResearchSpent.toFixed(4)} / $${editionResearchCap}).`,
+            `EDITION_RESEARCH_BUDGET: skipped paid research for ${clusterId} (tier=${tier}; newSpend $${editionNewResearchSpendUsd.toFixed(4)} / cap $${editionResearchCap}).`,
           );
-        }
+        } else {
         const plan = createResearchPlan(
           {
             eventId: durableResearchEventId,
@@ -1090,12 +1094,7 @@ async function analyzeClusters(
           },
           {
             bounds: researchCfg.bounds,
-            maxQueries:
-              paidResearchAllowed &&
-              editionResearchCap > 0 &&
-              editionResearchSpent >= editionResearchCap
-                ? 1
-                : maxQueries,
+            maxQueries,
           },
         );
         const researchResult: ResearchOrchestrationResult =
@@ -1114,10 +1113,16 @@ async function analyzeClusters(
           );
         evidencePacket = researchResult.packet;
         const packetSearchCost = researchResult.packet.researchCostUsd ?? 0;
-        editionSearchSpentUsd += packetSearchCost;
-        editionSearchCalls +=
-          researchResult.diagnostics.researchQueriesExecuted ?? 0;
-        editionResearchSpent += packetSearchCost;
+        const spend = accountEditionResearchSpend({
+          packetCostUsd: packetSearchCost,
+          cacheHit: Boolean(researchResult.packet.cacheHit),
+        });
+        editionSearchSpentUsd += spend.newSpendUsd;
+        editionCachedPacketCostUsd += spend.cachedPacketCostUsd;
+        editionNewResearchSpendUsd += spend.newSpendUsd;
+        editionSearchCalls += researchResult.packet.cacheHit
+          ? 0
+          : researchResult.diagnostics.researchQueriesExecuted ?? 0;
         researchMetrics.researchQueriesExecuted +=
           researchResult.diagnostics.researchQueriesExecuted;
         researchMetrics.documentsRetrieved +=
@@ -1155,6 +1160,7 @@ async function analyzeClusters(
           packet: researchResult.packet,
           contentFingerprints: fingerprints,
         });
+        } // end mayIssuePaid else
       } catch (err) {
         researchWarnings.push(
           `Research degraded for cluster ${clusterId}: ${err instanceof Error ? err.message : String(err)}`,
@@ -1376,6 +1382,12 @@ async function analyzeClusters(
           : researchCfg.searchLimitUsd
         : 0,
       calls: editionSearchCalls,
+    },
+    {
+      // Historical cost recorded on cache-hit packets — not new edition spend.
+      stage: "search_cached_packet_cost",
+      spentUsd: editionCachedPacketCostUsd,
+      calls: researchCacheHits,
     },
     {
       stage: "search_cumulative",

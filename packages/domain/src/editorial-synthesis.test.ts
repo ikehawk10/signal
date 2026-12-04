@@ -5,16 +5,23 @@ import { fileURLToPath } from "node:url";
 import { EvidencePacketSchema } from "./phase4/evidence-packet.js";
 import { StoryAnalysisSchema } from "./schemas.js";
 import {
+  accountEditionResearchSpend,
   decodeHtmlEntities,
   dedupeNarrativeParagraphs,
   deriveEditorialHeadline,
   flagMisleadingHeadline,
+  looksLikeAllegation,
   researchQueriesForTier,
   researchTierForCluster,
   sanitizeReaderProse,
+  shouldIssuePaidResearch,
   stripRawMarkupArtifacts,
   synthesizeBriefingFromPacket,
 } from "./editorial-synthesis.js";
+import {
+  enrichAnalysisFromPacket,
+  isGenericDiscoveryCopy,
+} from "./packet-synthesis.js";
 
 /** Synthetic packet — not a live edition-v6 replay (none persisted on worker VMs). */
 const syntheticPacket = EvidencePacketSchema.parse(
@@ -120,7 +127,9 @@ describe("editorial synthesis quality (Phase 5)", () => {
     expect(before).not.toMatch(/transshipment|falsified end-user|porous/i);
 
     const synth = synthesizeBriefingFromPacket(rssOnly, syntheticPacket);
-    expect(synth.whatHappened).toMatch(/transshipment|enforcement gaps|restricted/i);
+    // Preserve original event; lift research into why/implications.
+    expect(synth.whatHappened).toMatch(/Senate questions|smuggled|restricted AI chips/i);
+    expect(synth.whatHappened).not.toMatch(/falsified end-user certificates/i);
     expect(synth.whyItMatters).toMatch(/diversion|export|smuggl/i);
     expect(synth.implications).toMatch(/porous|disputed|Watch next/i);
     expect(synth.headline).toBeTruthy();
@@ -128,6 +137,233 @@ describe("editorial synthesis quality (Phase 5)", () => {
     expect(synth.whyItMatters).not.toMatch(/\bContext:\s/);
     expect(synth.implications).not.toMatch(/\bDisagreement:\s/);
     expect(synth.whatHappened).not.toMatch(/^Reuters:/);
+  });
+
+  it("does not replace whatHappened with an unrelated primary excerpt", () => {
+    const analysis = StoryAnalysisSchema.parse({
+      whatHappened:
+        "The Federal Reserve held rates steady and cited sticky services inflation.",
+      whyItMatters: "Borrowing costs stay restrictive for households and firms.",
+      implications: "Watch the next CPI print and FOMC dots.",
+      claims: [
+        {
+          id: "c1",
+          text: "Fed held rates",
+          label: "fact",
+          citations: [
+            {
+              articleId: "a1",
+              url: "https://www.federalreserve.gov/fixture/hold",
+              publisher: "Federal Reserve",
+              title: "Rates held",
+            },
+          ],
+        },
+      ],
+      framing: {
+        tone: "neutral",
+        emotionalLanguage: [],
+        selectiveEmphasis: [],
+        coverageDifferences: [],
+        summary: "policy",
+        confidence: "medium",
+        evidence: [],
+      },
+    });
+    const unrelated = EvidencePacketSchema.parse({
+      packetId: "pkt_unrelated_primary",
+      eventId: "evt_unrelated",
+      createdAt: new Date().toISOString(),
+      sufficiency: "partial",
+      coverageLabel: "partial_research",
+      primarySourceCoverage: true,
+      supportingEvidence: [
+        "Witnesses told the committee that advanced AI accelerators continue to reach restricted end users.",
+      ],
+      conflictingEvidence: [],
+      historicalContext: ["Prior export-control debates focused on node bans."],
+      unresolvedQuestions: ["How large is diversion?"],
+      documents: [
+        {
+          id: "d1",
+          url: "https://www.commerce.senate.gov/fixture/unrelated",
+          title: "Senate hearing on chip diversion",
+          publisher: "Senate",
+          retrievedAt: new Date().toISOString(),
+          sourceClass: "primary",
+        },
+      ],
+      excerpts: [
+        {
+          id: "e1",
+          sourceDocumentId: "d1",
+          text: "Witnesses told the committee that advanced AI accelerators continue to reach restricted end users through third-country transshipment.",
+          retrievedAt: new Date().toISOString(),
+        },
+      ],
+    });
+    const synth = synthesizeBriefingFromPacket(analysis, unrelated);
+    expect(synth.whatHappened).toMatch(/Federal Reserve|rates steady|services inflation/i);
+    expect(synth.whatHappened).not.toMatch(/transshipment|AI accelerators/i);
+    expect(synth.warnings.some((w) => /not_merged_low_overlap|preserved original/i.test(w))).toBe(
+      true,
+    );
+  });
+
+  it("does not promote attributed allegations into established fact", () => {
+    const analysis = StoryAnalysisSchema.parse({
+      whatHappened:
+        "Investigators said some reports remain unexplained; no directed-energy weapon has been confirmed.",
+      whyItMatters: "Public claims outrun established evidence on cause.",
+      implications: "Watch peer-reviewed assessments before treating cause as settled.",
+      claims: [
+        {
+          id: "c1",
+          text: "Cause undetermined",
+          label: "claim",
+          citations: [
+            {
+              articleId: "a1",
+              url: "https://www.reuters.com/fixture/allegation",
+              publisher: "Reuters",
+              title: "Cause undetermined",
+            },
+          ],
+        },
+      ],
+      framing: {
+        tone: "neutral",
+        emotionalLanguage: [],
+        selectiveEmphasis: [],
+        coverageDifferences: [],
+        summary: "uncertain",
+        confidence: "low",
+        evidence: [],
+      },
+    });
+    const packet = EvidencePacketSchema.parse({
+      packetId: "pkt_allegation",
+      eventId: "evt_allegation",
+      createdAt: new Date().toISOString(),
+      sufficiency: "partial",
+      coverageLabel: "partial_research",
+      primarySourceCoverage: true,
+      supportingEvidence: [
+        "Advocacy groups alleged a covert directed-energy weapon was used against diplomats.",
+      ],
+      conflictingEvidence: [
+        "Intelligence assessments disagree on whether a foreign adversary was involved.",
+      ],
+      historicalContext: [],
+      unresolvedQuestions: ["Has a causal mechanism been established?"],
+      documents: [
+        {
+          id: "d1",
+          url: "https://example.org/allegation",
+          title: "Allegation filing",
+          publisher: "Advocacy Org",
+          retrievedAt: new Date().toISOString(),
+          sourceClass: "primary",
+        },
+      ],
+      excerpts: [
+        {
+          id: "e1",
+          sourceDocumentId: "d1",
+          text: "The group alleged a covert weapon caused the incidents.",
+          retrievedAt: new Date().toISOString(),
+        },
+      ],
+    });
+    const synth = synthesizeBriefingFromPacket(analysis, packet);
+    expect(synth.whatHappened).toMatch(/unexplained|not been confirmed|undetermined/i);
+    expect(synth.whatHappened).not.toMatch(/^The group alleged/i);
+    expect(synth.implications).toMatch(/disagree|Watch next|assessments/i);
+    expect(looksLikeAllegation("Advocacy groups alleged a covert weapon")).toBe(true);
+  });
+
+  it("accounts edition research spend separately for cache hits vs new spend", () => {
+    expect(
+      accountEditionResearchSpend({ packetCostUsd: 0.12, cacheHit: true }),
+    ).toEqual({ newSpendUsd: 0, cachedPacketCostUsd: 0.12 });
+    expect(
+      accountEditionResearchSpend({ packetCostUsd: 0.08, cacheHit: false }),
+    ).toEqual({ newSpendUsd: 0.08, cachedPacketCostUsd: 0 });
+    expect(
+      shouldIssuePaidResearch({
+        paidResearchAllowed: true,
+        editionCapUsd: 0.1,
+        newSpendUsd: 0.1,
+      }),
+    ).toBe(false);
+    expect(
+      shouldIssuePaidResearch({
+        paidResearchAllowed: true,
+        editionCapUsd: 0.1,
+        newSpendUsd: 0.05,
+      }),
+    ).toBe(true);
+    expect(
+      shouldIssuePaidResearch({
+        paidResearchAllowed: false,
+        editionCapUsd: 0.1,
+        newSpendUsd: 0.1,
+      }),
+    ).toBe(true);
+  });
+
+  it("scrubs generic discovery fallback copy instead of inventing text", () => {
+    expect(
+      isGenericDiscoveryCopy(
+        "“Reef toolkit” sits outside breaking-news tempo (science), so aggregators under-weight it relative to conflict and markets.",
+      ),
+    ).toBe(true);
+    expect(
+      isGenericDiscoveryCopy(
+        "A concrete under-covered detail from available excerpts — not a teaser.",
+      ),
+    ).toBe(true);
+    const scrubbed = enrichAnalysisFromPacket(
+      StoryAnalysisSchema.parse({
+        whatHappened: "Open toolkit released for reef monitoring.",
+        whyItMatters: "Shared methods help coastal labs.",
+        implications: "Watch agency uptake.",
+        claims: [
+          {
+            id: "c1",
+            text: "Toolkit released",
+            label: "fact",
+            citations: [
+              {
+                articleId: "a1",
+                url: "https://example.org/reef",
+                publisher: "Nature News",
+                title: "Reef toolkit",
+              },
+            ],
+          },
+        ],
+        framing: {
+          tone: "optimistic",
+          emotionalLanguage: [],
+          selectiveEmphasis: [],
+          coverageDifferences: [],
+          summary: "science",
+          confidence: "medium",
+          evidence: [],
+        },
+        discoveryAngle: {
+          whyOverlooked:
+            "Item sits outside breaking-news tempo, so aggregators under-weight it relative to conflict and markets.",
+          curiosityHook: "Curiosity",
+          positiveOrConstructive: true,
+          worldviewExpansion:
+            "Offers an unfamiliar angle that counters a narrow news diet.",
+        },
+      }),
+      null,
+    );
+    expect(scrubbed.analysis.discoveryAngle).toBeUndefined();
   });
 
   it("allocates research queries by editorial tier", () => {

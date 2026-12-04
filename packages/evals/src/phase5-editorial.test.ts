@@ -78,15 +78,18 @@ describe("phase5 editorial intelligence evals (synthetic fixtures)", () => {
     });
 
     const before = `${rss.whatHappened} ${rss.whyItMatters} ${rss.implications}`;
-    for (const tok of c.expectations.minInformationGainTokens) {
-      expect(before.toLowerCase()).not.toContain(tok.toLowerCase());
-    }
+    expect(before.toLowerCase()).not.toContain("post-sale diversion");
+    expect(before.toLowerCase()).not.toContain("porous");
+    expect(before.toLowerCase()).not.toContain("watch next");
 
     const after = synthesizeBriefingFromPacket(rss, packet);
-    const blob = `${after.whatHappened} ${after.whyItMatters} ${after.implications}`;
+    // Information gain lands in why/implications — not by replacing whatHappened.
+    const gainBlob = `${after.whyItMatters} ${after.implications}`;
     for (const tok of c.expectations.minInformationGainTokens) {
-      expect(blob.toLowerCase()).toContain(tok.toLowerCase());
+      expect(gainBlob.toLowerCase()).toContain(tok.toLowerCase());
     }
+    expect(after.whatHappened).toMatch(/Senate questions|smuggled|restricted AI chips/i);
+    expect(after.whatHappened).not.toMatch(/falsified end-user certificates/i);
     if (c.expectations.forbidAppendOnlyLabels) {
       expect(after.whyItMatters).not.toMatch(/\bContext:\s/);
       expect(after.implications).not.toMatch(/\bDisagreement:\s/);

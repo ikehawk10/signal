@@ -76,6 +76,9 @@ describe("commercial inference safety", () => {
     expect(src).toMatch(/cumulativeSpendUsd/);
     expect(src).toMatch(/runtimeProvider/);
     expect(src).toMatch(/researchQueriesForTier/);
+    expect(src).toMatch(/shouldIssuePaidResearch/);
+    expect(src).toMatch(/accountEditionResearchSpend/);
+    expect(src).toMatch(/search_cached_packet_cost/);
   });
 
   it("benchmark CLI source never calls resetCostLedgerForTests", () => {

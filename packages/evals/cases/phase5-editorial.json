@@ -21,7 +21,8 @@
       "forbidAppendOnlyLabels": true,
       "requireContextDisagreementWatch": true,
       "forbidPublisherPrefixedNarrative": true,
-      "minInformationGainTokens": ["transshipment", "porous", "falsified"]
+      "preserveWhatHappenedEvent": true,
+      "minInformationGainTokens": ["post-sale diversion", "porous", "Watch next"]
     }
   },
   {

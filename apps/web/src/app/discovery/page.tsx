@@ -51,33 +51,44 @@ export default async function DiscoveryPage() {
                     variant={index === 0 ? "lead" : "standard"}
                     experience="discovery"
                   />
-                  {item.analysis.discoveryAngle ? (
-                    <aside className="discovery-aside animate-rise">
-                      {item.analysis.discoveryAngle.whyOverlooked?.trim() ? (
-                        <p style={{ marginTop: 0 }}>
-                          <strong>Why it may be overlooked.</strong>{" "}
-                          {item.analysis.discoveryAngle.whyOverlooked}
-                        </p>
-                      ) : null}
-                      {item.analysis.discoveryAngle.curiosityHook?.trim() &&
-                      item.analysis.discoveryAngle.curiosityHook.trim().length >=
-                        24 ? (
-                        <p>
-                          <strong>Curiosity, not bait.</strong>{" "}
-                          {item.analysis.discoveryAngle.curiosityHook}
-                        </p>
-                      ) : null}
-                      {item.analysis.discoveryAngle.worldviewExpansion?.trim() ? (
-                        <p>
-                          <strong>Worldview expansion.</strong>{" "}
-                          {item.analysis.discoveryAngle.worldviewExpansion}
-                        </p>
-                      ) : null}
-                      {item.analysis.discoveryAngle.positiveOrConstructive ? (
-                        <span className="badge accent">Constructive / positive angle</span>
-                      ) : null}
-                    </aside>
-                  ) : null}
+                  {(() => {
+                    const angle = item.analysis.discoveryAngle;
+                    if (!angle) return null;
+                    const why = angle.whyOverlooked?.trim() ?? "";
+                    const curiosity = angle.curiosityHook?.trim() ?? "";
+                    const worldview = angle.worldviewExpansion?.trim() ?? "";
+                    if (
+                      why.length < 12 &&
+                      curiosity.length < 24 &&
+                      worldview.length < 12
+                    ) {
+                      return null;
+                    }
+                    return (
+                      <aside className="discovery-aside animate-rise">
+                        {why.length >= 12 ? (
+                          <p style={{ marginTop: 0 }}>
+                            <strong>Why it may be overlooked.</strong> {why}
+                          </p>
+                        ) : null}
+                        {curiosity.length >= 24 ? (
+                          <p>
+                            <strong>From the reporting.</strong> {curiosity}
+                          </p>
+                        ) : null}
+                        {worldview.length >= 12 ? (
+                          <p>
+                            <strong>Worldview expansion.</strong> {worldview}
+                          </p>
+                        ) : null}
+                        {angle.positiveOrConstructive ? (
+                          <span className="badge accent">
+                            Constructive / positive angle
+                          </span>
+                        ) : null}
+                      </aside>
+                    );
+                  })()}
                 </div>
               ))}
             </div>
