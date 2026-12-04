@@ -123,7 +123,22 @@ export function enrichAnalysisFromPacket(
     };
   }
 
-  // Re-project layers after horizon merge.
+  // Briefing-visible synthesis: weave researched watchpoints into implications
+  // when the packet has substance the RSS-only prose did not already cover.
+  if (usable) {
+    const briefingLift = liftBriefingFromPacket(next, effective);
+    next = {
+      ...next,
+      whyItMatters: briefingLift.whyItMatters,
+      implications: briefingLift.implications,
+    };
+    warnings.push(
+      ...briefingLift.warnings,
+      `RESEARCH_PACKET_CONSUMED:${effective.packetId}:${effective.coverageLabel}:${effective.sufficiency}`,
+    );
+  }
+
+  // Re-project layers after horizon merge + briefing lift.
   next = {
     ...next,
     layers: projectStoryLayers(next, {
@@ -175,6 +190,76 @@ function uniqueLines(lines: string[]): string[] {
     out.push(t);
   }
   return out;
+}
+
+function alreadyReflects(haystack: string, needle: string): boolean {
+  const h = haystack.toLowerCase();
+  const n = needle.toLowerCase().replace(/\s+/g, " ").trim();
+  if (n.length < 24) return h.includes(n);
+  return h.includes(n.slice(0, Math.min(48, n.length)));
+}
+
+/**
+ * Deterministic briefing lift from a researched packet — used when LLM prompts
+ * could not run or still paraphrase headlines. Never invents facts.
+ */
+export function liftBriefingFromPacket(
+  analysis: StoryAnalysis,
+  packet: EvidencePacket,
+): {
+  whyItMatters: string;
+  implications: string;
+  warnings: string[];
+} {
+  const warnings: string[] = [];
+  let why = analysis.whyItMatters.trim();
+  let impl = analysis.implications.trim();
+
+  const contextLine = packet.historicalContext[0]?.trim();
+  if (contextLine && !alreadyReflects(`${why} ${impl}`, contextLine)) {
+    const clause = stripPublisherPrefix(contextLine);
+    why = `${why} Context: ${clause}`;
+    warnings.push("BRIEFING_LIFTED:historical_context");
+  }
+
+  const supportLine = packet.supportingEvidence[0]?.trim();
+  if (
+    supportLine &&
+    !contextLine &&
+    !alreadyReflects(`${why} ${impl}`, supportLine)
+  ) {
+    const clause = stripPublisherPrefix(supportLine);
+    why = `${why} Evidence: ${clause}`;
+    warnings.push("BRIEFING_LIFTED:supporting_evidence");
+  }
+
+  const conflict = packet.conflictingEvidence[0]?.trim();
+  if (conflict && !alreadyReflects(impl, conflict)) {
+    impl = `${impl} Disagreement: ${stripPublisherPrefix(conflict)}`;
+    warnings.push("BRIEFING_LIFTED:conflicting_evidence");
+  }
+
+  const watch = packet.unresolvedQuestions.find(
+    (q) =>
+      !/coverage completeness is not factual verification/i.test(q) &&
+      !alreadyReflects(impl, q),
+  );
+  if (watch) {
+    impl = `${impl} Watch: ${watch}`;
+    warnings.push("BRIEFING_LIFTED:unresolved_question");
+  }
+
+  return {
+    whyItMatters: why.slice(0, 720),
+    implications: impl.slice(0, 720),
+    warnings,
+  };
+}
+
+function stripPublisherPrefix(line: string): string {
+  const idx = line.indexOf(": ");
+  if (idx > 0 && idx < 48) return line.slice(idx + 2).trim();
+  return line.trim();
 }
 
 export type FollowingPacketAssessment = {

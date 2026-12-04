@@ -2,6 +2,9 @@ import {
   EvidenceDocumentSchema,
   EvidenceExcerptSchema,
   EvidencePacketSchema,
+  assessSourceIndependence,
+  contentHash,
+  gateRetrievalUrl,
   type EvidenceDocument,
   type EvidenceExcerpt,
   type EvidencePacket,
@@ -11,8 +14,6 @@ import {
   type ResearchResult,
   type SourceClass,
 } from "@signal/domain";
-import { contentHash } from "@signal/domain";
-import { gateRetrievalUrl } from "@signal/domain";
 import type { FixtureDocument, FixtureResearchProvider } from "./providers/fixture.js";
 
 export interface BuiltQueryRecord {
@@ -240,18 +241,22 @@ export function buildEvidencePacket(
     "Publisher count reflects coverage diversity, not verified factual corroboration.",
   );
 
-  const independentNonSyndicate = new Set(
-    documents
-      .filter((d) => !d.syndicateFingerprint)
-      .map((d) => d.independenceGroup ?? d.publisher),
+  // Collapse syndicated / near-duplicate / same-publisher rows — hostname
+  // diversity alone previously inflated independentSourceCount.
+  const independence = assessSourceIndependence(
+    documents.map((d) => ({
+      publisher: d.publisher,
+      url: d.url,
+      title: d.title,
+      snippet: excerpts.find((e) => e.sourceDocumentId === d.id)?.text,
+      syndicateFingerprint: d.syndicateFingerprint,
+      contentFingerprint: d.contentFingerprint,
+    })),
   );
-  // Syndicated clusters count as one group at most
-  for (const [fp] of syndicateGroups) {
-    independentNonSyndicate.add(`syn:${fp}`);
-  }
+  independenceNotes.push(...independence.notes);
 
   const primarySourceCoverage = documents.some((d) => d.sourceClass === "primary");
-  const independentSourceCount = independentNonSyndicate.size;
+  const independentSourceCount = independence.independentCount;
   const degraded =
     Boolean(input.forceDegraded) ||
     (blockedCount > 0 && documents.length === 0);

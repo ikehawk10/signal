@@ -69,6 +69,39 @@ export function partitionWarnings(warnings: string[]): {
   return { consumer, technical };
 }
 
+/**
+ * Stable React list keys for warning strings that often collide
+ * (e.g. many MIT News rows share the same aiProcessingPermission reason).
+ * Prefer index-qualified keys over raw warning text.
+ */
+export function warningListKeys(warnings: string[]): Array<{ key: string; warning: string }> {
+  const seen = new Map<string, number>();
+  return warnings.map((warning, index) => {
+    const base = warning.trim() || `warning-${index}`;
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return {
+      key: count === 0 ? `${index}:${base}` : `${index}:${base}#${count}`,
+      warning,
+    };
+  });
+}
+
+/** Collapse identical publisher:reason diagnostics while preserving order. */
+export function dedupeWarningMessages(warnings: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of warnings) {
+    const w = raw.trim();
+    if (!w) continue;
+    const key = w.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(w);
+  }
+  return out;
+}
+
 function consumerParaphrase(w: string): string | null {
   if (/RSS|HTTP|fetch|404|503|401/i.test(w)) {
     return "Some news sources were unavailable for this edition. Remaining coverage may be thinner.";

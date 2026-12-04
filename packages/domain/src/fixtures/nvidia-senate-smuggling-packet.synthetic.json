@@ -1,0 +1,151 @@
+{
+  "_meta": {
+    "label": "synthetic",
+    "notLiveReplay": true,
+    "note": "Synthetic evidence packet for regression tests. Modeled on the edition-v5 Nvidia lead theme (Senate testimony on AI chip smuggling / export diversion). Not a dump of a persisted live packet — live DB was unavailable on the worker VM. Do not describe this as a replay of saved live evidence."
+  },
+  "packetId": "pkt_nvidia_senate_smuggling_synthetic",
+  "eventId": "evt_nvidia_senate_chip_smuggling",
+  "durableEventKey": "evt_nvidia_senate_chip_smuggling",
+  "createdAt": "2026-12-03T18:00:00.000Z",
+  "workflowVersion": "phase4-v1",
+  "sufficiency": "partial",
+  "coverageLabel": "partial_research",
+  "primarySourceCoverage": true,
+  "independentSourceCount": 3,
+  "researchCostUsd": 0.05,
+  "researchLatencyMs": 4200,
+  "cacheHit": false,
+  "researchObjectives": [
+    "Locate primary or authoritative reporting on the event",
+    "Retrieve independent reporting from distinct publishers",
+    "Identify relevant historical context",
+    "Search for conflicting evidence and dissenting interpretations"
+  ],
+  "queriesExecuted": [
+    {
+      "id": "q_primary",
+      "text": "Nvidia Senate testimony AI chip smuggling official OR primary source",
+      "objective": "Locate primary or authoritative reporting on the event",
+      "resultCount": 3
+    },
+    {
+      "id": "q_indep",
+      "text": "Nvidia Senate testimony chip smuggling export controls reporting analysis",
+      "objective": "Retrieve independent reporting from distinct publishers",
+      "resultCount": 4
+    },
+    {
+      "id": "q_hist",
+      "text": "Nvidia chip smuggling export diversion historical context previous",
+      "objective": "Identify relevant historical context",
+      "resultCount": 2
+    },
+    {
+      "id": "q_counter",
+      "text": "Nvidia Senate chip smuggling dispute OR deny OR contradict OR criticism OR skepticism",
+      "objective": "Search for conflicting evidence and dissenting interpretations",
+      "resultCount": 2
+    }
+  ],
+  "documents": [
+    {
+      "id": "doc_senate",
+      "url": "https://www.commerce.senate.gov/2026/12/hearing-ai-chip-diversion",
+      "title": "Senate hearing: AI semiconductor diversion and smuggling risks",
+      "publisher": "U.S. Senate Committee on Commerce",
+      "publishedAt": "2026-12-02T14:00:00.000Z",
+      "retrievedAt": "2026-12-03T17:55:00.000Z",
+      "sourceClass": "primary",
+      "independenceGroup": "senate.gov",
+      "coverageMode": "extended_excerpt",
+      "provider": "tavily"
+    },
+    {
+      "id": "doc_reuters",
+      "url": "https://www.reuters.com/technology/nvidia-executives-senate-chip-smuggling-2026-12-02/",
+      "title": "Nvidia executives pressed in Senate over AI chip smuggling routes",
+      "publisher": "Reuters",
+      "publishedAt": "2026-12-02T16:20:00.000Z",
+      "retrievedAt": "2026-12-03T17:55:10.000Z",
+      "sourceClass": "secondary",
+      "independenceGroup": "reuters.com",
+      "coverageMode": "excerpt",
+      "provider": "tavily"
+    },
+    {
+      "id": "doc_wsj",
+      "url": "https://www.wsj.com/tech/nvidia-export-controls-senate-testimony-2026",
+      "title": "Lawmakers split on whether smuggling proves export controls are failing",
+      "publisher": "Wall Street Journal",
+      "publishedAt": "2026-12-02T19:00:00.000Z",
+      "retrievedAt": "2026-12-03T17:55:20.000Z",
+      "sourceClass": "secondary",
+      "independenceGroup": "wsj.com",
+      "coverageMode": "excerpt",
+      "provider": "tavily"
+    },
+    {
+      "id": "doc_ap_wire",
+      "url": "https://apnews.com/article/nvidia-senate-chip-smuggling-wire",
+      "title": "Nvidia executives pressed in Senate over AI chip smuggling routes",
+      "publisher": "Associated Press",
+      "publishedAt": "2026-12-02T16:22:00.000Z",
+      "retrievedAt": "2026-12-03T17:55:12.000Z",
+      "sourceClass": "wire",
+      "independenceGroup": "apnews.com",
+      "syndicateFingerprint": "wire:nvidia-senate-smuggling-2026-12-02",
+      "coverageMode": "excerpt",
+      "provider": "tavily"
+    }
+  ],
+  "excerpts": [
+    {
+      "id": "ex_senate",
+      "sourceDocumentId": "doc_senate",
+      "text": "Witnesses told the committee that advanced AI accelerators continue to reach restricted end users through third-country transshipment and falsified end-user certificates, and that enforcement gaps—not wafer starts—are now the binding diversion risk.",
+      "location": "snippet",
+      "retrievedAt": "2026-12-03T17:55:00.000Z"
+    },
+    {
+      "id": "ex_reuters",
+      "sourceDocumentId": "doc_reuters",
+      "text": "Nvidia executives told senators the company has expanded know-your-customer checks, while lawmakers cited investigative reporting on smuggling corridors that allegedly move restricted GPUs through intermediary markets.",
+      "location": "snippet",
+      "retrievedAt": "2026-12-03T17:55:10.000Z"
+    },
+    {
+      "id": "ex_wsj",
+      "sourceDocumentId": "doc_wsj",
+      "text": "Some senators argued smuggling proves current export controls are too porous; others warned tighter licensing could push customers to non-U.S. suppliers without reducing diversion, and that evidence of scale remains disputed.",
+      "location": "snippet",
+      "retrievedAt": "2026-12-03T17:55:20.000Z"
+    },
+    {
+      "id": "ex_ap",
+      "sourceDocumentId": "doc_ap_wire",
+      "text": "Nvidia executives told senators the company has expanded know-your-customer checks, while lawmakers cited investigative reporting on smuggling corridors that allegedly move restricted GPUs through intermediary markets.",
+      "location": "snippet",
+      "retrievedAt": "2026-12-03T17:55:12.000Z"
+    }
+  ],
+  "supportingEvidence": [
+    "U.S. Senate Committee on Commerce: Witnesses told the committee that advanced AI accelerators continue to reach restricted end users through third-country transshipment and falsified end-user certificates, and that enforcement gaps—not wafer starts—are now the binding diversion risk.",
+    "Reuters: Nvidia executives told senators the company has expanded know-your-customer checks, while lawmakers cited investigative reporting on smuggling corridors that allegedly move restricted GPUs through intermediary markets."
+  ],
+  "conflictingEvidence": [
+    "Wall Street Journal: Some senators argued smuggling proves current export controls are too porous; others warned tighter licensing could push customers to non-U.S. suppliers without reducing diversion, and that evidence of scale remains disputed."
+  ],
+  "historicalContext": [
+    "Prior export-control debates focused on cutting-edge node bans; the researched packet shows the hearing centered on post-sale diversion and smuggling corridors rather than fab capacity alone."
+  ],
+  "unresolvedQuestions": [
+    "How large is documented diversion relative to total restricted-SKU shipments?",
+    "Coverage completeness is not factual verification — claims require claim-verification workflow."
+  ],
+  "statistics": [],
+  "independenceNotes": [
+    "Syndicate fingerprint wire:nvidia-senate-smuggling-2026-12-02 shared by Reuters/AP-style copies — not independent corroboration.",
+    "Publisher count reflects coverage diversity, not verified factual corroboration."
+  ]
+}

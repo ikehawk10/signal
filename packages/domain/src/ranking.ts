@@ -272,21 +272,19 @@ export function explainInclusion(
     : "";
 
   const placement = classifyRelevancePlacement(story, prefs);
-  const badge = relevanceBadgeLabel(placement.placement);
-  const personalBadgeNote = placement.showRelevantToYouBadge
-    ? " (personal badge: Relevant to you)"
-    : " (no personal badge)";
+  // Placement badge copy lives on relevancePlacement / UI badges — do not
+  // restate “Relevant to you” inside whyIncluded (was tripling the same label).
 
   const why =
     opts.experience === "discovery"
-      ? `Included in Discovery for novelty/overlooked or constructive value (worldview ${((byKey.worldview_expansion?.score ?? 0) * 100) | 0}/100 ordinal). Placement: ${placement.placement}. Top signals: ${topBrief}.${pubNote}`
+      ? `Included in Discovery for novelty/overlooked or constructive value (worldview ${((byKey.worldview_expansion?.score ?? 0) * 100) | 0}/100 ordinal). Top signals: ${topBrief}.${pubNote}`
       : opts.experience === "horizon"
-        ? `Included in Horizon for structural / forecast fit (global ${(byKey.global_consequence?.score ?? 0).toFixed(2)}, long-term ${(byKey.long_term_relevance?.score ?? 0).toFixed(2)}) — not a recycled Briefing headline. Placement: ${placement.placement}. Top signals: ${topBrief}.${pubNote}`
-        : opts.experience === "following"
-          ? `Attached to a followed narrative because title/topic tokens matched tracked continuity. Placement: ${placement.placement}. Top signals: ${topBrief}.${pubNote}`
+        ? `Included in Horizon for structural / forecast fit (global ${(byKey.global_consequence?.score ?? 0).toFixed(2)}, long-term ${(byKey.long_term_relevance?.score ?? 0).toFixed(2)}) — not a recycled Briefing headline. Top signals: ${topBrief}.${pubNote}`
+      : opts.experience === "following"
+          ? `Attached to a followed narrative because title/topic tokens matched tracked continuity. Top signals: ${topBrief}.${pubNote}`
           : consequential
-            ? `Lead/briefing inclusion: globally consequential floor applied so importance is not buried by preference or popularity. Placement: ${placement.placement}${personalBadgeNote}${badge && !placement.showRelevantToYouBadge ? `; surface: ${badge}` : ""}. Top signals: ${topBrief}.${pubNote}`
-            : `Briefing inclusion: editorial blend of personal relevance and importance (rank ${opts.rank}) — personal never dominates global. Placement: ${placement.placement}${personalBadgeNote}. Top signals: ${topBrief}.${pubNote}`;
+            ? `Lead/briefing inclusion: globally consequential floor applied so importance is not buried by preference or popularity. Top signals: ${topBrief}.${pubNote}`
+            : `Briefing inclusion: editorial blend of personal relevance and importance (rank ${opts.rank}) — personal never dominates global. Top signals: ${topBrief}.${pubNote}`;
 
   const topCats = [...prefs.categories]
     .sort((a, b) => b.weight - a.weight)

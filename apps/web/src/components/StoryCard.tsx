@@ -52,6 +52,10 @@ export function StoryCard({
       : placement === "worth_discovering"
         ? "Worth discovering"
         : null;
+  const researchContextLine =
+    analysis.layers?.context?.[0] ??
+    analysis.layers?.evidence?.[0] ??
+    null;
 
   const meta = (
     <div className="story-meta-row">
@@ -85,6 +89,14 @@ export function StoryCard({
         <p className="muted" style={{ margin: "0.25rem 0 0", maxWidth: "40rem" }}>
           <strong style={{ color: "var(--ink-soft)", fontWeight: 560 }}>Why it matters.</strong>{" "}
           {analysis.whyItMatters}
+        </p>
+      ) : null}
+      {!isCompact && researchContextLine ? (
+        <p className="muted" style={{ margin: "0.35rem 0 0", maxWidth: "40rem" }}>
+          <strong style={{ color: "var(--ink-soft)", fontWeight: 560 }}>
+            From research.
+          </strong>{" "}
+          {researchContextLine}
         </p>
       ) : null}
       {showWhyForYou && whyForYou && !isCompact ? (

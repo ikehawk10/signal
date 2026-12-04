@@ -1,13 +1,31 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { EvidencePacketSchema } from "./phase4/evidence-packet.js";
 import { StoryAnalysisSchema } from "./schemas.js";
 import {
   assessFollowingFromPacket,
   enrichAnalysisFromPacket,
   filterFabricatedHorizonForecasts,
+  liftBriefingFromPacket,
   scoreDiscoveryWorldview,
 } from "./packet-synthesis.js";
 import { buildNarrativeKnowledge } from "./narrative-memory.js";
+import { briefingDigest } from "./story-layers.js";
+
+/** Synthetic Senate chip-smuggling packet — not a live edition-v5 replay. */
+const syntheticPacket = EvidencePacketSchema.parse(
+  JSON.parse(
+    readFileSync(
+      path.join(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "fixtures/nvidia-senate-smuggling-packet.synthetic.json",
+      ),
+      "utf8",
+    ),
+  ),
+);
 
 function baseAnalysis() {
   return StoryAnalysisSchema.parse({
@@ -137,6 +155,73 @@ describe("packet synthesis", () => {
     expect(good.alarming).toBe(false);
     expect(good.score).toBeGreaterThan(bad.score);
     expect(bad.alarming).toBe(true);
+  });
+
+  it("synthetic Senate smuggling packet: before/after briefing understanding lift", () => {
+    // Correct event theme for edition-v5 Nvidia lead (Senate testimony / chip
+    // smuggling). Fixture is explicitly synthetic — not a persisted live replay.
+    const rssOnly = StoryAnalysisSchema.parse({
+      whatHappened:
+        "Nvidia executives faced Senate questions on whether restricted AI chips are being smuggled to barred buyers.",
+      whyItMatters:
+        "Export-control credibility and AI accelerator access both hinge on diversion enforcement.",
+      implications: "Watch follow-up legislation and company compliance disclosures.",
+      claims: [
+        {
+          id: "c1",
+          text: "Senate pressed Nvidia on AI chip smuggling",
+          label: "claim",
+          citations: [
+            {
+              articleId: "a1",
+              url: "https://www.reuters.com/technology/nvidia-senate-smuggling",
+              publisher: "Reuters",
+              title:
+                "Nvidia executives face Senate questions on AI chip smuggling",
+            },
+          ],
+        },
+      ],
+      framing: {
+        tone: "neutral",
+        emotionalLanguage: [],
+        selectiveEmphasis: [],
+        coverageDifferences: [],
+        summary: "Hearing-focused framing.",
+        confidence: "low",
+        evidence: [],
+      },
+    });
+
+    const before = briefingDigest(rssOnly);
+    expect(before.significance).not.toMatch(
+      /transshipment|falsified end-user|porous|non-U\.S\. suppliers/i,
+    );
+    expect(before.implications).not.toMatch(/Disagreement:|Watch: How large/i);
+
+    const lifted = liftBriefingFromPacket(rssOnly, syntheticPacket);
+    expect(lifted.whyItMatters).toMatch(/diversion|smuggl|export|transshipment/i);
+    expect(lifted.implications).toMatch(/porous|disputed|Watch:/i);
+
+    const after = enrichAnalysisFromPacket(rssOnly, syntheticPacket);
+    expect(after.usedPacket).toBe(true);
+    expect(after.analysis.warnings.some((w) => /RESEARCH_PACKET_CONSUMED/.test(w))).toBe(
+      true,
+    );
+    expect(after.analysis.layers?.context?.[0] ?? "").toMatch(
+      /diversion|smuggl|export/i,
+    );
+    expect(
+      after.analysis.layers?.evidence.some((e) =>
+        /transshipment|know-your-customer|smuggl/i.test(e),
+      ),
+    ).toBe(true);
+    expect(after.analysis.whyItMatters.length).toBeGreaterThan(
+      before.significance.length,
+    );
+    expect(after.analysis.whyItMatters + after.analysis.implications).toMatch(
+      /transshipment|porous|diversion|Watch: How large/i,
+    );
   });
 
   it("following assessment uses packet conflicts", () => {

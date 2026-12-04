@@ -1,4 +1,4 @@
-import { partitionWarnings } from "@signal/domain";
+import { partitionWarnings, warningListKeys } from "@signal/domain";
 
 function isDegraded(modelInfo?: string, warnings: string[] = []): boolean {
   const blob = `${modelInfo ?? ""} ${warnings.join(" ")}`.toLowerCase();
@@ -74,8 +74,8 @@ export function EditionBanner({
           ) : null}
           {consumerNotes.length ? (
             <ul style={{ margin: degraded ? "0.45rem 0 0" : 0, paddingLeft: "1.1rem" }}>
-              {consumerNotes.map((w) => (
-                <li key={w}>{w}</li>
+              {warningListKeys(consumerNotes).map(({ key, warning }) => (
+                <li key={key}>{warning}</li>
               ))}
             </ul>
           ) : null}

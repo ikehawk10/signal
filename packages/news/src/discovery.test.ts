@@ -1,6 +1,49 @@
 import { describe, expect, it, vi } from "vitest";
-import { runGlobalDiscovery } from "./discovery.js";
+import type { NormalizedArticle } from "@signal/domain";
+import { applyAcquisitionTiers, runGlobalDiscovery } from "./discovery.js";
 import type { SourceRegistryEntry } from "./registry.js";
+
+describe("applyAcquisitionTiers", () => {
+  it("emits one MIT News AI-permission diagnostic instead of one per article", () => {
+    const feed: SourceRegistryEntry = {
+      id: "mit-news-ai",
+      kind: "rss",
+      name: "MIT News AI RSS",
+      publisher: "MIT News",
+      url: "https://news.mit.edu/rss/topic/artificial-intelligence2",
+      topics: ["technology"],
+      categories: ["science"],
+      coverageMode: "excerpt",
+      scheduleMinutes: 60,
+      licenseNotes: "test",
+      coverageLimitations: "test",
+      enabledByDefault: true,
+      retrievalPermission: "rss_excerpt",
+      aiProcessingPermission: "unknown",
+    };
+    const articles: NormalizedArticle[] = Array.from({ length: 42 }, (_, i) => ({
+      externalId: `mit-${i}`,
+      title: `MIT AI story ${i}`,
+      url: `https://news.mit.edu/story-${i}`,
+      canonicalUrl: `https://news.mit.edu/story-${i}`,
+      publisher: "MIT News",
+      snippet: "Research update from campus labs.",
+      publishedAt: "2026-12-03T12:00:00.000Z",
+      contentHash: `hash-mit-${i}`,
+      topics: ["technology"],
+      coverageMode: "excerpt" as const,
+      language: "en",
+      rejected: false,
+      isFixture: false,
+      provenance: { feedId: feed.id, fetchedAt: "2026-12-03T12:05:00.000Z" },
+    }));
+    const { warnings } = applyAcquisitionTiers(articles, [feed]);
+    const mitAi = warnings.filter((w) =>
+      /MIT News: aiProcessingPermission=unknown/.test(w),
+    );
+    expect(mitAi).toHaveLength(1);
+  });
+});
 
 describe("runGlobalDiscovery", () => {
   it("records disabled Reuters without fabricating fills", async () => {

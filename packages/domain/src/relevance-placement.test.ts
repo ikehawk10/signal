@@ -58,7 +58,7 @@ describe("relevance placement", () => {
       { experience: "briefing", rank: 1 },
     );
     expect(explanation.relevancePlacement).toBe("globally_important");
-    expect(explanation.whyIncluded).toMatch(/no personal badge/i);
+    expect(explanation.whyIncluded).not.toMatch(/Relevant to you|personal badge/i);
     expect(explanation.dimensions.map((d) => d.key)).toEqual(
       expect.arrayContaining([
         "geographic_importance",

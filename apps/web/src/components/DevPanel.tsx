@@ -1,4 +1,8 @@
-import { partitionWarnings, type PipelineMetrics } from "@signal/domain";
+import {
+  partitionWarnings,
+  warningListKeys,
+  type PipelineMetrics,
+} from "@signal/domain";
 import { LlmStatus } from "./LlmStatus";
 
 export function DevPanel({
@@ -202,9 +206,9 @@ export function DevPanel({
           <div>
             Pipeline warnings (full — including feed/HTTP/provider detail withheld from the banner):
             <ul style={{ margin: "0.35rem 0 0", paddingLeft: "1.1rem" }}>
-              {panelWarnings.map((w) => (
-                <li key={w}>
-                  <code>{w}</code>
+              {warningListKeys(panelWarnings).map(({ key, warning }) => (
+                <li key={key}>
+                  <code>{warning}</code>
                 </li>
               ))}
             </ul>

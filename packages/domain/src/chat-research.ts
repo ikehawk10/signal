@@ -49,7 +49,11 @@ function packetSufficient(packet: EvidencePacket | null | undefined): boolean {
   );
 }
 
-function formatPacketBlock(packet: EvidencePacket): string {
+/**
+ * Compact trusted packet block for chat / story-analysis prompts.
+ * Never invents fields — only projects what the packet already contains.
+ */
+export function formatEvidencePacketForPrompt(packet: EvidencePacket): string {
   return JSON.stringify(
     {
       packetId: packet.packetId,
@@ -57,6 +61,7 @@ function formatPacketBlock(packet: EvidencePacket): string {
       coverageLabel: packet.coverageLabel,
       primarySourceCoverage: packet.primarySourceCoverage,
       independentSourceCount: packet.independentSourceCount,
+      researchObjectives: (packet.researchObjectives ?? []).slice(0, 6),
       supportingEvidence: packet.supportingEvidence.slice(0, 6),
       conflictingEvidence: packet.conflictingEvidence.slice(0, 4),
       historicalContext: packet.historicalContext.slice(0, 4),
@@ -78,6 +83,11 @@ function formatPacketBlock(packet: EvidencePacket): string {
     null,
     0,
   );
+}
+
+/** @deprecated Prefer formatEvidencePacketForPrompt — kept as alias for chat call sites. */
+function formatPacketBlock(packet: EvidencePacket): string {
+  return formatEvidencePacketForPrompt(packet);
 }
 
 /**

@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { StoryAnalysisSchema } from "@signal/domain";
-import { heuristicAnalyze } from "./analyze.js";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { EvidencePacketSchema, StoryAnalysisSchema } from "@signal/domain";
+import { heuristicAnalyze, packetGroundingSources } from "./analyze.js";
+
+/** Synthetic Senate chip-smuggling packet — not a live edition-v5 replay. */
+const syntheticPacket = EvidencePacketSchema.parse(
+  JSON.parse(
+    readFileSync(
+      path.join(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "../../domain/src/fixtures/nvidia-senate-smuggling-packet.synthetic.json",
+      ),
+      "utf8",
+    ),
+  ),
+);
 
 describe("llm analyze", () => {
   const input = {
@@ -39,6 +55,60 @@ describe("llm analyze", () => {
     expect(stages.every((s) => s.execution === "single_pass_checklist")).toBe(true);
     expect(parsed.evidenceIntegrity?.groundedClaimCount).toBeGreaterThan(0);
     expect(parsed.warnings.some((w) => /DEGRADED/i.test(w))).toBe(true);
+  });
+
+  it("consumes synthetic Senate smuggling packet into heuristic briefing layers", () => {
+    const without = heuristicAnalyze({
+      clusterTitle:
+        "Nvidia executives face Senate questions on AI chip smuggling",
+      topics: ["technology", "security"],
+      sources: [
+        {
+          articleId: "a1",
+          url: "https://www.reuters.com/technology/nvidia-senate-smuggling",
+          title:
+            "Nvidia executives face Senate questions on AI chip smuggling",
+          snippet:
+            "Lawmakers pressed company leaders on diversion of restricted accelerators.",
+          publisher: "Reuters",
+        },
+      ],
+    });
+    const withPacket = heuristicAnalyze({
+      clusterTitle:
+        "Nvidia executives face Senate questions on AI chip smuggling",
+      topics: ["technology", "security"],
+      sources: [
+        {
+          articleId: "a1",
+          url: "https://www.reuters.com/technology/nvidia-senate-smuggling",
+          title:
+            "Nvidia executives face Senate questions on AI chip smuggling",
+          snippet:
+            "Lawmakers pressed company leaders on diversion of restricted accelerators.",
+          publisher: "Reuters",
+        },
+      ],
+      evidencePacket: syntheticPacket,
+    });
+
+    expect(without.analysis.warnings.some((w) => /PACKET_INSUFFICIENT/.test(w))).toBe(
+      true,
+    );
+    expect(
+      withPacket.analysis.warnings.some((w) => /RESEARCH_PACKET_CONSUMED/.test(w)),
+    ).toBe(true);
+    expect(withPacket.analysis.layers?.context?.[0] ?? "").toMatch(
+      /diversion|smuggl|export/i,
+    );
+    expect(
+      (withPacket.analysis.whyItMatters + withPacket.analysis.implications).length,
+    ).toBeGreaterThan(
+      (without.analysis.whyItMatters + without.analysis.implications).length,
+    );
+    expect(packetGroundingSources(syntheticPacket).map((s) => s.url)).toContain(
+      syntheticPacket.documents[0]!.url,
+    );
   });
 
   it("rejects malformed llm-shaped payloads via zod", () => {

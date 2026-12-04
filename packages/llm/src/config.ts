@@ -10,7 +10,7 @@ export type OpenAiReasoningEffort =
   | "max";
 
 /** Bump when prompt text or expected output shape changes (invalidates cache). */
-export const ANALYZE_PROMPT_VERSION = "signal-analyze-v6-adaptive-depth";
+export const ANALYZE_PROMPT_VERSION = "signal-analyze-v7-packet-aware";
 export const CHAT_PROMPT_VERSION = "signal-chat-v5-packet-aware";
 
 /**

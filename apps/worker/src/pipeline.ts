@@ -864,12 +864,36 @@ async function analyzeClusters(
   const clusterLinks = await db.select().from(schema.clusterArticles);
   const articleRows = await db.select().from(schema.rawArticles);
   const publishersByCluster = new Map<string, string[]>();
+  const freshnessByCluster = new Map<string, number>();
+  const nowMs = Date.now();
   for (const link of clusterLinks) {
     const article = articleRows.find((a) => a.id === link.articleId);
-    if (!article?.publisher) continue;
-    const list = publishersByCluster.get(link.clusterId) ?? [];
-    if (!list.includes(article.publisher)) list.push(article.publisher);
-    publishersByCluster.set(link.clusterId, list);
+    if (!article) continue;
+    if (article.publisher) {
+      const list = publishersByCluster.get(link.clusterId) ?? [];
+      if (!list.includes(article.publisher)) list.push(article.publisher);
+      publishersByCluster.set(link.clusterId, list);
+    }
+    const publishedMs = article.publishedAt?.getTime?.() ?? null;
+    if (publishedMs && Number.isFinite(publishedMs)) {
+      const hours = Math.max(0, (nowMs - publishedMs) / 3_600_000);
+      const prev = freshnessByCluster.get(link.clusterId);
+      freshnessByCluster.set(
+        link.clusterId,
+        prev == null ? hours : Math.min(prev, hours),
+      );
+    } else if (
+      typeof article.freshnessHours === "number" &&
+      Number.isFinite(article.freshnessHours)
+    ) {
+      const prev = freshnessByCluster.get(link.clusterId);
+      freshnessByCluster.set(
+        link.clusterId,
+        prev == null
+          ? article.freshnessHours
+          : Math.min(prev, article.freshnessHours),
+      );
+    }
   }
   const rankable = inScope.map((c) => ({
     id: c.id,
@@ -878,6 +902,7 @@ async function analyzeClusters(
     globalImportance: c.globalImportance,
     discoveryScore: c.discoveryScore,
     publishers: publishersByCluster.get(c.id) ?? [],
+    freshnessHours: freshnessByCluster.get(c.id),
   }));
   const briefingSelected = selectBriefing(rankable, prefs);
   const horizonSelected = selectHorizon(rankable, prefs, {
@@ -1278,6 +1303,9 @@ async function analyzeClusters(
   const searchSpent = ledgerSnapshot
     .filter((e) => e.stage === "search")
     .reduce((s, e) => s + (e.actualUsd ?? e.estimatedUsd), 0);
+  // Inference spend lives in the LLM usage store — previously hard-coded to $0
+  // which made DevPanel cost stages disagree with the founder-visible ~$0.115 figure.
+  const usageTotals = getUsageTotals();
   researchMetrics.costByStage = [
     {
       stage: "search",
@@ -1287,9 +1315,9 @@ async function analyzeClusters(
     },
     {
       stage: "inference",
-      spentUsd: 0,
-      limitUsd: 10,
-      calls: 0,
+      spentUsd: usageTotals.spentUsd,
+      limitUsd: usageTotals.limitUsd,
+      calls: usageTotals.calls,
     },
   ];
 
@@ -1508,6 +1536,8 @@ async function buildEdition(
   const sourceCountByCluster = new Map<string, number>();
   const relationKindsByCluster = new Map<string, string[]>();
   const publishersByCluster = new Map<string, string[]>();
+  const freshnessByCluster = new Map<string, number>();
+  const editionNowMs = Date.now();
   for (const l of links) {
     sourceCountByCluster.set(
       l.clusterId,
@@ -1517,10 +1547,20 @@ async function buildEdition(
     kinds.push(l.relationKind);
     relationKindsByCluster.set(l.clusterId, kinds);
     const article = editionArticles.find((a) => a.id === l.articleId);
-    if (article?.publisher) {
+    if (!article) continue;
+    if (article.publisher) {
       const pubs = publishersByCluster.get(l.clusterId) ?? [];
       if (!pubs.includes(article.publisher)) pubs.push(article.publisher);
       publishersByCluster.set(l.clusterId, pubs);
+    }
+    const publishedMs = article.publishedAt?.getTime?.() ?? null;
+    if (publishedMs && Number.isFinite(publishedMs)) {
+      const hours = Math.max(0, (editionNowMs - publishedMs) / 3_600_000);
+      const prev = freshnessByCluster.get(l.clusterId);
+      freshnessByCluster.set(
+        l.clusterId,
+        prev == null ? hours : Math.min(prev, hours),
+      );
     }
   }
 
@@ -1547,6 +1587,7 @@ async function buildEdition(
     sourceCount: sourceCountByCluster.get(c.id) ?? 1,
     relationKinds: relationKindsByCluster.get(c.id) ?? [],
     publishers: publishersByCluster.get(c.id) ?? [],
+    freshnessHours: freshnessByCluster.get(c.id),
     informationCompleteness: completenessByCluster.get(c.id),
     summary: String(
       (analysisByCluster.get(c.id) as { whatHappened?: string } | undefined)
