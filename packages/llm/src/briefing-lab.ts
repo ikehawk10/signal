@@ -308,10 +308,14 @@ export interface RunBriefingLabOptions {
 }
 
 /**
- * Open the unified durable search ledger for paid Lab search.
- * Production DB (`DrizzleCostLedgerStore`) is authoritative. Unique historical
- * file-ledger rows are imported without double-counting (merge by entry id).
- * Every subsequent reservation sees the full merged history via list().
+ * Open the unified durable search ledger.
+ * Production DB (`DrizzleCostLedgerStore`) is authoritative.
+ *
+ * - `readOnly: true` (preflight): in-memory union by entry id only — never
+ *   calls append/updateEntry/import on either store.
+ * - paid execution (default): imports unique historical file rows into the DB
+ *   so every reservation sees durable full history via list().
+ *
  * Fail closed if history cannot be read. Does not raise SIGNAL_SEARCH_LIMIT_USD.
  */
 export async function openDurableLabSearchLedger(opts?: {
@@ -320,6 +324,8 @@ export async function openDurableLabSearchLedger(opts?: {
   productionSearchLedger?: CostLedgerStore;
   skipProductionLedgerReconcile?: boolean;
   acceptLedgerMaxOnDivergence?: boolean;
+  /** When true, compute union in memory only — no persistent ledger mutation. */
+  readOnly?: boolean;
 }): Promise<{
   ledger: CostLedgerStore;
   source: string;
@@ -385,14 +391,26 @@ export async function openDurableLabSearchLedger(opts?: {
     };
   }
 
+  const readOnly = opts.readOnly === true;
   const unified = new UnifiedCostLedgerStore(
     opts.productionSearchLedger,
     fileLedger,
-    { mirrorWritesToSecondary: true },
+    { mirrorWritesToSecondary: !readOnly, readOnly },
   );
-  const imported = await unified.importUniqueSecondaryEntries();
-  reconcileNotes.push(...imported.notes);
-  reconcileNotes.push("unified_ledger:authoritative=production:drizzle_cost_stage_ledger");
+
+  if (readOnly) {
+    const inspected = await unified.inspectMerge();
+    reconcileNotes.push(...inspected.notes);
+    reconcileNotes.push(
+      "unified_ledger:authoritative=production:drizzle_cost_stage_ledger:mode=read_only_in_memory_union",
+    );
+  } else {
+    const imported = await unified.importUniqueSecondaryEntries();
+    reconcileNotes.push(...imported.notes);
+    reconcileNotes.push(
+      "unified_ledger:authoritative=production:drizzle_cost_stage_ledger:mode=paid_import",
+    );
+  }
 
   // Diagnostic: raw per-source sums (union spend is authoritative).
   const prodReading = await readSearchSpendFromLedger(
@@ -438,7 +456,9 @@ export async function openDurableLabSearchLedger(opts?: {
 
   return {
     ledger: unified,
-    source: "unified:production_db+file",
+    source: readOnly
+      ? "unified:production_db+file:read_only"
+      : "unified:production_db+file",
     historicalSpentUsd,
     reconcileNotes,
   };
@@ -1904,6 +1924,8 @@ export async function preflightBriefingLab(opts: {
     ledgerPath: opts.costLedgerPath,
     productionSearchLedger: opts.productionSearchLedger,
     skipProductionLedgerReconcile: opts.skipProductionLedgerReconcile,
+    // Preflight must never mutate persistent spending records.
+    readOnly: true,
   });
 
   const historicalSearchSpentUsd = opened.historicalSpentUsd;

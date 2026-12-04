@@ -914,4 +914,65 @@ describe("Briefing Lab unified search ledger", () => {
     expect(report.projected.stages.some((s) => s.stage === "slate")).toBe(false);
     expect(report.notes.some((n) => n.includes("no_paid_calls"))).toBe(true);
   });
+
+  it("preflight leaves production and file ledgers byte-identical (including unique file rows)", async () => {
+    const shared = searchEntry("pre_shared", 0.35);
+    const dbOnly = searchEntry("pre_db_only", 0.2, "2026-03-02T00:00:00.000Z");
+    const fileOnly = searchEntry(
+      "pre_file_only",
+      0.15,
+      "2026-03-03T00:00:00.000Z",
+    );
+    const production = new MemoryCostLedgerStore([shared, dbOnly]);
+    const file = new MemoryCostLedgerStore([shared, fileOnly]);
+
+    const snapshot = async (store: CostLedgerStore) =>
+      JSON.stringify(await store.list());
+
+    const beforeProd = await snapshot(production);
+    const beforeFile = await snapshot(file);
+
+    const dump = buildSyntheticLabCorpusDump({ clusterCount: 60 });
+    const prior = await runBriefingLab({
+      dump,
+      experiment: "cached",
+      forceHeuristic: true,
+      allowPaidInference: false,
+      allowPaidSearch: false,
+    });
+
+    process.env.SIGNAL_SEARCH_LIMIT_USD = "1";
+    const report = await preflightBriefingLab({
+      dump,
+      lockedSlate: lockedSlateFromLabResult(prior),
+      combinedLimitUsd: 0.75,
+      costLedger: file,
+      productionSearchLedger: production,
+    });
+
+    // Union includes unique file spend without persisting it.
+    expect(report.historicalSearchSpentUsd).toBeCloseTo(0.7, 5);
+    expect(report.ledgerSource).toContain("read_only");
+    expect(
+      report.reconcileNotes.some((n) => n.includes("read_only")),
+    ).toBe(true);
+
+    expect(await snapshot(production)).toBe(beforeProd);
+    expect(await snapshot(file)).toBe(beforeFile);
+    // Unique file row must still be absent from production after preflight.
+    expect(
+      (await production.list()).some((e) => e.id === "pre_file_only"),
+    ).toBe(false);
+
+    // Paid open path still imports (contrast).
+    const paidOpen = await openDurableLabSearchLedger({
+      ledger: file,
+      productionSearchLedger: production,
+      readOnly: false,
+    });
+    expect(paidOpen.historicalSpentUsd).toBeCloseTo(0.7, 5);
+    expect(
+      (await production.list()).some((e) => e.id === "pre_file_only"),
+    ).toBe(true);
+  });
 });

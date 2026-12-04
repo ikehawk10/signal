@@ -57,34 +57,86 @@ export function mergeCostLedgerEntriesById(
 
 /**
  * Unified search-spend ledger: production DB is authoritative for writes.
- * Unique historical file-ledger rows are imported into primary (no double-count).
- * list() always returns the id-union so every reservation sees full history.
+ * list() always returns the in-memory id-union (no double-count).
+ * Persisting unique file rows into primary is opt-in via
+ * importUniqueSecondaryEntries() — never used by read-only preflight.
  */
 export class UnifiedCostLedgerStore implements CostLedgerStore {
   readonly primary: CostLedgerStore;
   readonly secondary: CostLedgerStore | null;
+  readonly readOnly: boolean;
   private readonly mirrorWritesToSecondary: boolean;
   private importedSecondaryIds = new Set<string>();
 
   constructor(
     primary: CostLedgerStore,
     secondary: CostLedgerStore | null = null,
-    opts?: { mirrorWritesToSecondary?: boolean },
+    opts?: { mirrorWritesToSecondary?: boolean; readOnly?: boolean },
   ) {
     this.primary = primary;
     this.secondary = secondary;
     this.mirrorWritesToSecondary = opts?.mirrorWritesToSecondary ?? true;
+    this.readOnly = opts?.readOnly === true;
+  }
+
+  /**
+   * In-memory union diagnostics only — never mutates either store.
+   */
+  async inspectMerge(): Promise<{
+    primaryCount: number;
+    secondaryCount: number;
+    secondaryOnlyIds: string[];
+    sharedIds: string[];
+    unionSearchSpentUsd: number;
+    notes: string[];
+  }> {
+    const notes: string[] = [];
+    let primaryEntries: CostLedgerEntry[];
+    let secondaryEntries: CostLedgerEntry[] = [];
+    try {
+      primaryEntries = await this.primary.list();
+      if (this.secondary) secondaryEntries = await this.secondary.list();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new BriefingLabStageError(
+        "budget",
+        `Unified search ledger unreadable during inspect (fail-closed): ${message}`,
+      );
+    }
+    const { merged, secondaryOnly, sharedIds } = mergeCostLedgerEntriesById(
+      primaryEntries,
+      secondaryEntries,
+    );
+    const unionSearchSpentUsd = computeSpentUsdFromLedger(merged, "search");
+    notes.push(
+      `unified_ledger_inspect:primary_entries=${primaryEntries.length}:secondary_entries=${secondaryEntries.length}:secondary_only=${secondaryOnly.length}:shared=${sharedIds.length}:union_search=$${unionSearchSpentUsd.toFixed(6)}`,
+    );
+    if (this.readOnly) notes.push("unified_ledger:read_only:no_persist");
+    return {
+      primaryCount: primaryEntries.length,
+      secondaryCount: secondaryEntries.length,
+      secondaryOnlyIds: secondaryOnly.map((e) => e.id),
+      sharedIds,
+      unionSearchSpentUsd,
+      notes,
+    };
   }
 
   /**
    * Persist secondary-only rows into the authoritative primary store.
-   * Idempotent: duplicate ids are skipped by store.append / local set.
+   * Paid execution only — refused when this store is read-only.
    */
   async importUniqueSecondaryEntries(): Promise<{
     importedIds: string[];
     sharedIds: string[];
     notes: string[];
   }> {
+    if (this.readOnly) {
+      throw new BriefingLabStageError(
+        "budget",
+        "Read-only unified ledger refuses importUniqueSecondaryEntries (no persistent mutation).",
+      );
+    }
     const notes: string[] = [];
     if (!this.secondary) {
       notes.push("unified_ledger:no_secondary_file_ledger");
@@ -141,6 +193,12 @@ export class UnifiedCostLedgerStore implements CostLedgerStore {
   }
 
   async append(entry: CostLedgerEntry): Promise<void> {
+    if (this.readOnly) {
+      throw new BriefingLabStageError(
+        "budget",
+        "Read-only unified ledger refuses append (no persistent mutation).",
+      );
+    }
     await this.primary.append(entry);
     if (this.secondary && this.mirrorWritesToSecondary) {
       try {
@@ -152,6 +210,12 @@ export class UnifiedCostLedgerStore implements CostLedgerStore {
   }
 
   async updateEntry(entry: CostLedgerEntry): Promise<void> {
+    if (this.readOnly) {
+      throw new BriefingLabStageError(
+        "budget",
+        "Read-only unified ledger refuses updateEntry (no persistent mutation).",
+      );
+    }
     await this.primary.updateEntry(entry);
     if (this.secondary && this.mirrorWritesToSecondary) {
       try {

@@ -100,7 +100,7 @@ pnpm briefing:lab -- \
 | Edition search | **$0.45** | `SIGNAL_EDITION_RESEARCH_LIMIT_USD` (renewable per Lab run) |
 | Cumulative search | **$1.00** (exhausted) | Keep `SIGNAL_SEARCH_LIMIT_USD=1` unless the founder **explicitly** authorizes a higher amount. History is never erased. |
 
-**Unified search ledger:** production DB (`DrizzleCostLedgerStore` / `cost_stage_ledger`) is authoritative. Unique historical rows from the Lab file ledger are imported by entry id (no double-counting). Every paid search reservation sees the full merged history. Missing history **fails closed**. Do not set `SIGNAL_SEARCH_LIMIT_USD=10` to unblock Exp B — that silently expands the exhausted $1 ceiling.
+**Unified search ledger:** production DB (`DrizzleCostLedgerStore` / `cost_stage_ledger`) is authoritative. `--preflight` computes the DB∪file union **in memory only** (no `append` / `updateEntry` / import). Authorized paid runs import unique historical file rows by entry id into the DB (no double-counting) so every reservation sees durable full history. Missing history **fails closed**. Do not set `SIGNAL_SEARCH_LIMIT_USD=10` to unblock Exp B — that silently expands the exhausted $1 ceiling.
 
 Inference reserves use the **actual request payload** (system + user including research evidence + JSON schema), not abbreviated prompt stubs.
 
