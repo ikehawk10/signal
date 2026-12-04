@@ -11,10 +11,21 @@ Isolated experimental Briefing workflow for editorial-intelligence quality. **Do
 5. Runs an **edition-wide review** that may remove weak / redundant / accuracy-failing stories.
 6. Writes `briefing.md` (reading experience) + `lab-result.json` (diagnostics).
 
+## Paths (PNPM workspaces)
+
+`pnpm briefing:lab` and `pnpm edition:export` run via `pnpm --filter` with the **package** as `cwd` (`packages/llm`, `packages/db`). Relative `--in` / `--out` paths therefore resolve under those packages, not the monorepo root.
+
+**Always pass absolute paths** (or `$PWD/...` from the repo root):
+
+```bash
+# From the signal monorepo root:
+REPO_ROOT="$(pwd)"
+```
+
 ## Export prerequisite
 
 ```bash
-pnpm edition:export -- --out ./edition-export.json
+pnpm edition:export -- --out "$REPO_ROOT/edition-export.json"
 ```
 
 Exports now include `corpus.*` with `_meta.corpusScope: "full_preselection"`. `stories` / `clusters` remain edition-scoped for Horizon replay compatibility.
@@ -23,12 +34,12 @@ Exports now include `corpus.*` with `_meta.corpusScope: "full_preselection"`. `s
 
 ```bash
 # Synthetic 120-cluster corpus (no DB required)
-pnpm briefing:lab -- --synthetic --experiment cached --out ./lab-out-cached
-pnpm briefing:lab -- --synthetic --experiment fresh --out ./lab-out-fresh
+pnpm briefing:lab -- --synthetic --experiment cached --out "$REPO_ROOT/lab-out-cached"
+pnpm briefing:lab -- --synthetic --experiment fresh --out "$REPO_ROOT/lab-out-fresh"
 
 # Against a real export (heuristic editors; fixture research on fresh)
-pnpm briefing:lab -- --in ./edition-export.json --experiment cached --out ./lab-out-cached
-pnpm briefing:lab -- --in ./edition-export.json --experiment fresh --out ./lab-out-fresh
+pnpm briefing:lab -- --in "$REPO_ROOT/edition-export.json" --experiment cached --out "$REPO_ROOT/lab-out-cached"
+pnpm briefing:lab -- --in "$REPO_ROOT/edition-export.json" --experiment fresh --out "$REPO_ROOT/lab-out-fresh"
 ```
 
 These paths do **not** call OpenAI or paid search.
@@ -38,21 +49,25 @@ These paths do **not** call OpenAI or paid search.
 ### A — Cached evidence only (isolate editorial quality)
 
 ```bash
+REPO_ROOT="$(pwd)"
 SIGNAL_LLM_PROVIDER=openai \
 OPENAI_API_KEY=… \
 SIGNAL_ALLOW_HEURISTIC_FALLBACK=false \
 pnpm briefing:lab -- \
-  --in ./edition-export.json \
+  --in "$REPO_ROOT/edition-export.json" \
   --experiment cached \
   --allow-paid-inference \
-  --out ./lab-out-cached-paid
+  --out "$REPO_ROOT/lab-out-cached-paid"
 ```
 
 Est. inference: **~$0.35–0.45** / edition at `gpt-6.2-sol` list rates (150-card slate + ~8 syntheses + edition review; worst-case, zero cache). Search: **$0**.
 
+On editorial stage failure the Lab **fails closed**, prints provider/truncation/parse/Zod diagnostics, and writes `$OUT/lab-failure.json` with token usage and cost so far (does not silent-fallback to heuristics).
+
 ### B — Fresh research (maximum intelligence quality)
 
 ```bash
+REPO_ROOT="$(pwd)"
 SIGNAL_LLM_PROVIDER=openai \
 OPENAI_API_KEY=… \
 SIGNAL_ALLOW_HEURISTIC_FALLBACK=false \
@@ -64,11 +79,11 @@ TAVILY_API_KEY=… \
 SIGNAL_SEARCH_LIMIT_USD=10 \
 SIGNAL_EDITION_RESEARCH_LIMIT_USD=0.35 \
 pnpm briefing:lab -- \
-  --in ./edition-export.json \
+  --in "$REPO_ROOT/edition-export.json" \
   --experiment fresh \
   --allow-paid-inference \
   --allow-paid-search \
-  --out ./lab-out-fresh-paid
+  --out "$REPO_ROOT/lab-out-fresh-paid"
 ```
 
 Est. inference: **~$0.35–0.45** · search this edition: **≤ $0.35** · **total ~$0.70–0.80** / edition (subject to remaining cumulative headroom).
@@ -101,13 +116,17 @@ Publication requires `evidenceStatus: verified`. Diagnostics distinguish:
 
 Founder-paid inference mode **fails closed** on editorial stage failure (no silent heuristic fallback).
 
+## Slate output budget
+
+Slate `numPredict` is capped at **4096** output tokens. `deferred[]` is limited to **12 near-misses**; the model must not explain every rejected candidate (that dump alone exceeds the budget on a 100–150 card pool). Remaining omissions go in `omissionsNote`.
+
 ## Corpus provenance
 
 Exports label `corpusKind`: `live_db_at_export` vs edition snapshot. Lab metadata sets `faithfulSameDayReplay: false` when the live DB at export may include post-edition material. Do not treat Lab runs as same-day replays unless provenance says otherwise.
 
 ## Costs
 
-`_meta.costs` reports **actual** inference and search separately (authorization, historical spend, this-run spend, durable ledger total, cache savings, edition cap, cumulative ceiling, skipped-due-to-budget, overages). Paid inference is never reported as $0 when non-cache calls ran. Paid fresh research uses the **durable** search cost ledger (shared with other research) plus one in-run budget tracker.
+`_meta.costs` reports **actual** inference and search separately (authorization, historical spend, this-run spend, durable ledger total, cache savings, edition cap, cumulative ceiling, skipped-due-to-budget, overages). Paid inference is never reported as $0 when non-cache calls ran. Paid fresh research uses the **durable** search cost ledger (shared with other research) plus one in-run budget tracker. Failed paid runs still persist usage in `lab-failure.json`.
 
 | Stage | ~Input tok | ~Output tok | ~USD |
 | --- | ---: | ---: | ---: |

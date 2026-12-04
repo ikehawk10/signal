@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BudgetEnvelopeSchema,
   CostLedgerEntrySchema,
@@ -10,10 +14,16 @@ import {
   type ResearchQuery,
 } from "@signal/domain";
 import {
+  BRIEFING_LAB_PROMPT_VERSION,
   BriefingLabStageError,
   openDurableLabSearchLedger,
   runBriefingLab,
 } from "./briefing-lab.js";
+import {
+  LAB_SLATE_OPENAI_FORMAT,
+  labFormatSchemaForProvider,
+} from "./briefing-lab-json-schema.js";
+import { completeJson, resetCostLedgerForTests } from "./provider.js";
 import {
   MemoryCostLedgerStore,
   ResearchBudgetTracker,
@@ -156,6 +166,164 @@ describe("Briefing Lab runner (unpaid)", () => {
         allowPaidSearch: false,
       }),
     ).rejects.toBeInstanceOf(BriefingLabStageError);
+  });
+});
+
+describe("Briefing Lab slate LLM contracts", () => {
+  let tmp: string | undefined;
+  const prevEnv: Record<string, string | undefined> = {};
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    if (tmp) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      tmp = undefined;
+    }
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    resetCostLedgerForTests();
+  });
+
+  function stashEnv(keys: string[]) {
+    for (const k of keys) prevEnv[k] = process.env[k];
+  }
+
+  it("refuses OpenAI completeJson without formatSchema (root-cause regression)", async () => {
+    stashEnv([
+      "SIGNAL_DATA_DIR",
+      "SIGNAL_LLM_CACHE_DIR",
+      "SIGNAL_LLM_USAGE_PATH",
+      "SIGNAL_LLM_PROVIDER",
+      "OPENAI_API_KEY",
+      "SIGNAL_ALLOW_HEURISTIC_FALLBACK",
+      "SIGNAL_LLM_SPENDING_LIMIT_USD",
+    ]);
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signal-lab-schema-"));
+    process.env.SIGNAL_DATA_DIR = tmp;
+    process.env.SIGNAL_LLM_CACHE_DIR = path.join(tmp, "cache");
+    process.env.SIGNAL_LLM_USAGE_PATH = path.join(tmp, "usage.json");
+    process.env.SIGNAL_LLM_PROVIDER = "openai";
+    process.env.OPENAI_API_KEY = "sk-test";
+    process.env.SIGNAL_ALLOW_HEURISTIC_FALLBACK = "false";
+    process.env.SIGNAL_LLM_SPENDING_LIMIT_USD = "10";
+    resetCostLedgerForTests();
+
+    const result = await completeJson({
+      system: "sys",
+      user: "user",
+      operation: "briefing_lab_slate",
+      promptVersion: BRIEFING_LAB_PROMPT_VERSION,
+      // intentionally omit formatSchema — paid OpenAI must refuse
+      numPredict: 4096,
+      schemaName: "signal_briefing_lab_slate",
+    });
+    expect(result.content).toBeNull();
+    expect(result.failureClass).toBe("validation");
+    expect(result.error).toMatch(/formatSchema/i);
+  });
+
+  it("wires strict slate formatSchema and surfaces truncated slate failures with cost artifact", async () => {
+    stashEnv([
+      "SIGNAL_DATA_DIR",
+      "SIGNAL_LLM_CACHE_DIR",
+      "SIGNAL_LLM_USAGE_PATH",
+      "SIGNAL_LLM_PROVIDER",
+      "OPENAI_API_KEY",
+      "SIGNAL_ALLOW_HEURISTIC_FALLBACK",
+      "SIGNAL_LLM_SPENDING_LIMIT_USD",
+    ]);
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signal-lab-slate-"));
+    process.env.SIGNAL_DATA_DIR = tmp;
+    process.env.SIGNAL_LLM_CACHE_DIR = path.join(tmp, "cache");
+    process.env.SIGNAL_LLM_USAGE_PATH = path.join(tmp, "usage.json");
+    process.env.SIGNAL_LLM_PROVIDER = "openai";
+    process.env.OPENAI_API_KEY = "sk-test";
+    process.env.SIGNAL_ALLOW_HEURISTIC_FALLBACK = "false";
+    process.env.SIGNAL_LLM_SPENDING_LIMIT_USD = "10";
+    resetCostLedgerForTests();
+
+    const src = fs.readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), "briefing-lab.ts"),
+      "utf8",
+    );
+    expect(src).toMatch(/formatSchema:\s*labFormatSchemaForProvider\(cfg\.provider,\s*"slate"\)/);
+    expect(src).toMatch(/formatSchema:\s*labFormatSchemaForProvider\(cfg\.provider,\s*"story"\)/);
+    expect(src).toMatch(/formatSchema:\s*labFormatSchemaForProvider\(cfg\.provider,\s*"review"\)/);
+    expect(labFormatSchemaForProvider("openai", "slate")).toEqual(LAB_SLATE_OPENAI_FORMAT);
+    expect(LAB_SLATE_OPENAI_FORMAT.required).toEqual(
+      expect.arrayContaining(["selected", "deferred", "groups", "omissionsNote"]),
+    );
+
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          status: "incomplete",
+          incomplete_details: { reason: "max_output_tokens" },
+          output_text: '{"selected":[{"id":"c1"',
+          usage: {
+            input_tokens: 12_000,
+            output_tokens: 4096,
+            total_tokens: 16_096,
+            input_tokens_details: { cached_tokens: 0 },
+            output_tokens_details: { reasoning_tokens: 0 },
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const outDir = path.join(tmp, "lab-out");
+    const dump = buildSyntheticLabCorpusDump({ clusterCount: 100 });
+    let caught: unknown;
+    try {
+      await runBriefingLab({
+        dump,
+        experiment: "cached",
+        forceHeuristic: false,
+        allowPaidInference: true,
+        allowPaidSearch: false,
+        outDir,
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(BriefingLabStageError);
+    const stageErr = caught as BriefingLabStageError;
+    expect(stageErr.stage).toBe("slate");
+    expect(stageErr.message).toMatch(/truncated|max_output_tokens|providerError/i);
+    expect(stageErr.diagnostics?.kind).toBe("truncated");
+    expect(stageErr.diagnostics?.failureClass).toBe("truncated");
+    expect(stageErr.failureArtifactPath).toBeTruthy();
+    const artifact = JSON.parse(
+      fs.readFileSync(stageErr.failureArtifactPath!, "utf8"),
+    ) as {
+      stage: string;
+      costs: { inference: { calls: number; outputTokens: number; actualUsd: number } };
+      diagnostics: { kind: string };
+    };
+    expect(artifact.stage).toBe("slate");
+    expect(artifact.diagnostics.kind).toBe("truncated");
+    expect(artifact.costs.inference.calls).toBeGreaterThanOrEqual(1);
+    expect(artifact.costs.inference.outputTokens).toBeGreaterThanOrEqual(4096);
+    expect(artifact.costs.inference.actualUsd).toBeGreaterThan(0);
+
+    const firstCall = fetchMock.mock.calls[0] as
+      | [unknown, RequestInit | undefined]
+      | undefined;
+    const body = JSON.parse(String(firstCall?.[1]?.body ?? "{}")) as {
+      max_output_tokens?: number;
+      text?: {
+        format?: {
+          schema?: { properties?: { deferred?: { maxItems?: number } } };
+        };
+      };
+    };
+    expect(body.max_output_tokens).toBe(4096);
+    expect(body.text?.format?.schema?.properties?.deferred?.maxItems).toBe(12);
   });
 });
 

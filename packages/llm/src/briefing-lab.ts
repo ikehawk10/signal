@@ -7,6 +7,7 @@
 import { writeFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  LAB_DEFERRED_NEAR_MISS_MAX,
   LabEditionReviewSchema,
   LabResultSchema,
   LabSlateSchema,
@@ -41,12 +42,14 @@ import {
   sanitizeReaderProse,
 } from "@signal/domain";
 import { getLlmConfig } from "./config.js";
+import { labFormatSchemaForProvider } from "./briefing-lab-json-schema.js";
 import {
   beginRunMetrics,
   completeJson,
   getRunLedgerDelta,
   summarizeRunLedger,
   type LlmCallResult,
+  type LlmFailureClass,
 } from "./provider.js";
 import {
   ResearchOrchestrator,
@@ -63,15 +66,199 @@ import {
   type ResearchOrchestrationResult,
 } from "./research/index.js";
 
-export const BRIEFING_LAB_PROMPT_VERSION = "signal-briefing-lab-v1";
+export const BRIEFING_LAB_PROMPT_VERSION = "signal-briefing-lab-v2";
+
+/** Structured diagnostics for a failed Lab LLM stage (fail-closed). */
+export interface LabStageFailureDiagnostics {
+  kind:
+    | "provider_error"
+    | "truncated"
+    | "json_parse"
+    | "zod_validation"
+    | "empty_content"
+    | "unknown";
+  failureClass?: LlmFailureClass;
+  truncated?: boolean;
+  providerError?: string;
+  parseError?: string;
+  zodIssues?: string[];
+  refusal?: string;
+  provider?: string;
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  estimatedCostUsd?: number;
+  cacheHit?: boolean;
+}
 
 export class BriefingLabStageError extends Error {
   readonly stage: string;
-  constructor(stage: string, message: string) {
+  readonly diagnostics?: LabStageFailureDiagnostics;
+  /** Path to lab-failure.json when costs/diagnostics were persisted. */
+  readonly failureArtifactPath?: string;
+  constructor(
+    stage: string,
+    message: string,
+    opts?: {
+      diagnostics?: LabStageFailureDiagnostics;
+      failureArtifactPath?: string;
+    },
+  ) {
     super(`[briefing-lab:${stage}] ${message}`);
     this.name = "BriefingLabStageError";
     this.stage = stage;
+    this.diagnostics = opts?.diagnostics;
+    this.failureArtifactPath = opts?.failureArtifactPath;
   }
+}
+
+function formatStageFailureMessage(
+  headline: string,
+  diagnostics?: LabStageFailureDiagnostics,
+): string {
+  if (!diagnostics) return headline;
+  const parts = [headline, `kind=${diagnostics.kind}`];
+  if (diagnostics.failureClass) parts.push(`failureClass=${diagnostics.failureClass}`);
+  if (diagnostics.truncated) parts.push("truncated=true");
+  if (diagnostics.providerError) {
+    parts.push(`providerError=${diagnostics.providerError.slice(0, 400)}`);
+  }
+  if (diagnostics.parseError) {
+    parts.push(`parseError=${diagnostics.parseError.slice(0, 240)}`);
+  }
+  if (diagnostics.zodIssues?.length) {
+    parts.push(`zod=${diagnostics.zodIssues.slice(0, 6).join("; ")}`);
+  }
+  if (diagnostics.refusal) parts.push(`refusal=${diagnostics.refusal.slice(0, 160)}`);
+  if (diagnostics.provider || diagnostics.model) {
+    parts.push(`model=${diagnostics.provider ?? "?"}/${diagnostics.model ?? "?"}`);
+  }
+  if (
+    diagnostics.inputTokens != null ||
+    diagnostics.outputTokens != null ||
+    diagnostics.estimatedCostUsd != null
+  ) {
+    parts.push(
+      `tokens_in=${diagnostics.inputTokens ?? 0}/out=${diagnostics.outputTokens ?? 0}/usd=${diagnostics.estimatedCostUsd ?? 0}`,
+    );
+  }
+  return parts.join(" | ");
+}
+
+function diagnosticsFromCall(
+  call: LlmCallResult,
+  extras?: Partial<LabStageFailureDiagnostics>,
+): LabStageFailureDiagnostics {
+  const inferredKind: LabStageFailureDiagnostics["kind"] = call.truncated
+    ? "truncated"
+    : call.error
+      ? "provider_error"
+      : "empty_content";
+  return {
+    failureClass: call.failureClass,
+    truncated: call.truncated,
+    providerError: call.error,
+    refusal: call.refusal,
+    provider: call.provider,
+    model: call.model,
+    inputTokens: call.inputTokensEst,
+    outputTokens: call.outputTokensEst,
+    estimatedCostUsd: call.estimatedCostUsd,
+    cacheHit: call.provider === "cache",
+    ...extras,
+    kind: extras?.kind ?? inferredKind,
+  };
+}
+
+function safeAcceptCached(
+  parse: (content: string) => boolean,
+): (content: string) => boolean {
+  return (content) => {
+    try {
+      return parse(content);
+    } catch {
+      return false;
+    }
+  };
+}
+
+function writeLabFailureArtifact(
+  outDir: string | undefined,
+  payload: Record<string, unknown>,
+): string | undefined {
+  if (!outDir) return undefined;
+  const dir = resolve(outDir);
+  mkdirSync(dir, { recursive: true });
+  const path = resolve(dir, "lab-failure.json");
+  writeFileSync(path, JSON.stringify(payload, null, 2));
+  return path;
+}
+
+function inferenceCostSnapshot(checkpoint: { ledgerIndex: number }): LabCostReport["inference"] {
+  const delta = summarizeRunLedger(getRunLedgerDelta(checkpoint));
+  return {
+    authorized: true,
+    actualUsd: Number(delta.costUsd.toFixed(6)),
+    reservedUsd: 0,
+    cacheSavingsUsd: Number(delta.cacheSavingsUsd.toFixed(6)),
+    inputTokens: delta.inputTokens,
+    outputTokens: delta.outputTokens,
+    calls: delta.calls,
+    cacheHits: delta.cacheHits,
+  };
+}
+
+function throwPaidStageFailure(input: {
+  stage: string;
+  headline: string;
+  diagnostics: LabStageFailureDiagnostics;
+  outDir?: string;
+  experiment: LabExperiment;
+  inferenceCheckpoint: { ledgerIndex: number };
+  allowPaidSearch: boolean;
+  editionCapUsd: number;
+  searchLimitUsd: number;
+  historicalSpentUsd: number;
+  runSearchSpendUsd: number;
+  skippedDueToBudget: number;
+  budgetViolations: string[];
+  ledgerSource: string;
+  extra?: Record<string, unknown>;
+}): never {
+  const inference = inferenceCostSnapshot(input.inferenceCheckpoint);
+  const searchActual = Number(input.runSearchSpendUsd.toFixed(6));
+  const failureArtifactPath = writeLabFailureArtifact(input.outDir, {
+    stage: input.stage,
+    experiment: input.experiment,
+    generatedAt: new Date().toISOString(),
+    diagnostics: input.diagnostics,
+    costs: {
+      inference,
+      search: {
+        authorized: input.allowPaidSearch,
+        editionCapUsd: input.editionCapUsd,
+        cumulativeLimitUsd: input.searchLimitUsd,
+        historicalSpentUsd: input.historicalSpentUsd,
+        actualUsd: searchActual,
+        ledgerSpentUsd: Number(
+          (input.historicalSpentUsd + input.runSearchSpendUsd).toFixed(6),
+        ),
+        skippedDueToBudget: input.skippedDueToBudget,
+        editionOverageUsd: 0,
+        cumulativeOverageUsd: 0,
+        budgetViolations: [...input.budgetViolations],
+        ledgerSource: input.ledgerSource,
+      },
+      totalActualUsd: Number((inference.actualUsd + searchActual).toFixed(6)),
+    },
+    promptVersion: BRIEFING_LAB_PROMPT_VERSION,
+    ...input.extra,
+  });
+  throw new BriefingLabStageError(
+    input.stage,
+    formatStageFailureMessage(input.headline, input.diagnostics),
+    { diagnostics: input.diagnostics, failureArtifactPath },
+  );
 }
 
 export interface RunBriefingLabOptions {
@@ -169,15 +356,22 @@ function stageMethod(
   };
 }
 
+type LabLlmStageResult<T> =
+  | { ok: true; value: T; call: LlmCallResult }
+  | { ok: false; call: LlmCallResult; diagnostics: LabStageFailureDiagnostics };
+
 async function llmLabSlate(
   cards: LabCandidateCard[],
   prefs: ReturnType<typeof parseLabPrefs>,
-): Promise<{ slate: LabSlate; call: LlmCallResult } | null> {
+): Promise<LabLlmStageResult<LabSlate>> {
+  const cfg = getLlmConfig();
   const system = `You are Signal Briefing Lab's editor-in-chief (${BRIEFING_LAB_PROMPT_VERSION}).
 You have full editorial authority over today's briefing slate.
 Select 5–10 stories from the candidate cards (fewer if the corpus is thin — never invent ids).
 Group related stories, rank by significance, and name research objectives per story.
 Do not merely copy productionBriefing flags. Prefer understanding over popularity.
+CRITICAL OUTPUT BUDGET: deferred[] is ONLY for up to ${LAB_DEFERRED_NEAR_MISS_MAX} near-misses with short reasons.
+Do NOT list or explain every rejected candidate — put the rest in a brief omissionsNote.
 Return ONE JSON object:
 {
   "selected": [{"id":"...","rank":1,"groupId":"...","theme":"...","whySelected":"...","personalVsGlobal":"global|personal|both","researchObjectives":["development","historical_context","competing_perspectives","evidence_gaps","primary_source"]}],
@@ -190,6 +384,10 @@ Return ONE JSON object:
     prefs: {
       briefingLength: prefs.briefingLength,
       categories: prefs.categories,
+    },
+    deferredBudget: {
+      maxItems: LAB_DEFERRED_NEAR_MISS_MAX,
+      rule: "near_misses_only",
     },
     candidates: cards.map((c) => ({
       id: c.id,
@@ -212,36 +410,76 @@ Return ONE JSON object:
     user,
     operation: "briefing_lab_slate",
     promptVersion: BRIEFING_LAB_PROMPT_VERSION,
-    numPredict: 4096,
+    formatSchema: labFormatSchemaForProvider(cfg.provider, "slate"),
+    numPredict:
+      cfg.provider === "openai"
+        ? Math.min(cfg.openaiMaxOutputTokens, 4096)
+        : Math.min(cfg.ollamaNumPredict, 4096),
     schemaName: "signal_briefing_lab_slate",
     cacheParts: ["lab-slate", String(cards.length), String(prefs.briefingLength)],
-    acceptCached: (content) => LabSlateSchema.safeParse(JSON.parse(content)).success,
+    acceptCached: safeAcceptCached(
+      (content) => LabSlateSchema.safeParse(JSON.parse(content)).success,
+    ),
   });
 
-  if (!completion.content) return null;
-  try {
-    const parsed = LabSlateSchema.safeParse(JSON.parse(completion.content));
-    if (!parsed.success) return null;
-    const allow = new Set(cards.map((c) => c.id));
-    const selected = parsed.data.selected.filter((s) => allow.has(s.id));
+  if (!completion.content) {
     return {
-      slate: LabSlateSchema.parse({
-        ...parsed.data,
-        selected,
-        deferred: parsed.data.deferred.filter((d) => allow.has(d.id)),
-      }),
+      ok: false,
       call: completion,
+      diagnostics: diagnosticsFromCall(completion),
     };
-  } catch {
-    return null;
   }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(completion.content);
+  } catch (err) {
+    return {
+      ok: false,
+      call: completion,
+      diagnostics: diagnosticsFromCall(completion, {
+        kind: completion.truncated ? "truncated" : "json_parse",
+        parseError: err instanceof Error ? err.message : String(err),
+      }),
+    };
+  }
+
+  const parsed = LabSlateSchema.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      call: completion,
+      diagnostics: diagnosticsFromCall(completion, {
+        kind: "zod_validation",
+        zodIssues: parsed.error.issues.map(
+          (i) => `${i.path.join(".") || "(root)"}: ${i.message}`,
+        ),
+      }),
+    };
+  }
+
+  const allow = new Set(cards.map((c) => c.id));
+  const selected = parsed.data.selected.filter((s) => allow.has(s.id));
+  const deferred = parsed.data.deferred
+    .filter((d) => allow.has(d.id))
+    .slice(0, LAB_DEFERRED_NEAR_MISS_MAX);
+  return {
+    ok: true,
+    value: LabSlateSchema.parse({
+      ...parsed.data,
+      selected,
+      deferred,
+    }),
+    call: completion,
+  };
 }
 
 async function llmLabSynthesize(input: {
   card: LabCandidateCard;
   slateItem: LabSlate["selected"][number];
   packet?: EvidencePacket | null;
-}): Promise<{ story: LabStory; call: LlmCallResult } | null> {
+}): Promise<LabLlmStageResult<LabStory>> {
+  const cfg = getLlmConfig();
   const system = `You are Signal Briefing Lab's story synthesizer (${BRIEFING_LAB_PROMPT_VERSION}).
 Write a coherent briefing story from the candidate card and evidence packet only.
 Do NOT invent experts, statistics, or events absent from the materials.
@@ -252,7 +490,7 @@ Separate layers clearly:
 - uncertainty: gaps, disputes, confidence limits
 - implications: forward-looking watchpoints (inference, not fact)
 Return ONE JSON object:
-{"id":"...","rank":1,"headline":"...","facts":"...","interpretation":"...","uncertainty":"...","implications":"...","theme":"...","groupId":"...","whyIncluded":"...","sourcesUsed":["doc_or_publisher"],"factualClaims":[{"text":"...","sourceIds":["..."]}],"packetId":"optional"}`;
+{"id":"...","rank":1,"headline":"...","facts":"...","interpretation":"...","uncertainty":"...","implications":"...","theme":"...","groupId":"...","whyIncluded":"...","sourcesUsed":["doc_or_publisher"],"factualClaims":[{"text":"...","sourceIds":["..."]}],"packetId":""}`;
 
   const user = JSON.stringify({
     slate: input.slateItem,
@@ -293,6 +531,7 @@ Return ONE JSON object:
     user,
     operation: "briefing_lab_synthesize",
     promptVersion: BRIEFING_LAB_PROMPT_VERSION,
+    formatSchema: labFormatSchemaForProvider(cfg.provider, "story"),
     numPredict: 2048,
     schemaName: "signal_briefing_lab_story",
     cacheParts: [
@@ -300,34 +539,70 @@ Return ONE JSON object:
       input.card.id,
       input.packet?.packetId ?? "none",
     ],
-    acceptCached: (content) => LabStorySchema.safeParse(JSON.parse(content)).success,
+    acceptCached: safeAcceptCached((content) => {
+      const raw = JSON.parse(content) as Record<string, unknown>;
+      return LabStorySchema.safeParse({
+        ...raw,
+        id: input.card.id,
+        rank: input.slateItem.rank,
+      }).success;
+    }),
   });
 
-  if (!completion.content) return null;
-  try {
-    const raw = JSON.parse(completion.content);
-    const parsed = LabStorySchema.safeParse({
-      ...raw,
-      id: input.card.id,
-      rank: input.slateItem.rank,
-      facts: sanitizeReaderProse(String(raw.facts ?? ""), 800),
-      interpretation: sanitizeReaderProse(String(raw.interpretation ?? ""), 600),
-      uncertainty: sanitizeReaderProse(String(raw.uncertainty ?? ""), 500),
-      implications: sanitizeReaderProse(String(raw.implications ?? ""), 500),
-      headline: sanitizeReaderProse(String(raw.headline ?? input.card.title), 140),
-      sourcesUsed: Array.isArray(raw.sourcesUsed) ? raw.sourcesUsed : [],
-      factualClaims: Array.isArray(raw.factualClaims) ? raw.factualClaims : [],
-      packetId: input.packet?.packetId,
-    });
-    return parsed.success ? { story: parsed.data, call: completion } : null;
-  } catch {
-    return null;
+  if (!completion.content) {
+    return {
+      ok: false,
+      call: completion,
+      diagnostics: diagnosticsFromCall(completion),
+    };
   }
+
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(completion.content) as Record<string, unknown>;
+  } catch (err) {
+    return {
+      ok: false,
+      call: completion,
+      diagnostics: diagnosticsFromCall(completion, {
+        kind: completion.truncated ? "truncated" : "json_parse",
+        parseError: err instanceof Error ? err.message : String(err),
+      }),
+    };
+  }
+
+  const parsed = LabStorySchema.safeParse({
+    ...raw,
+    id: input.card.id,
+    rank: input.slateItem.rank,
+    facts: sanitizeReaderProse(String(raw.facts ?? ""), 800),
+    interpretation: sanitizeReaderProse(String(raw.interpretation ?? ""), 600),
+    uncertainty: sanitizeReaderProse(String(raw.uncertainty ?? ""), 500),
+    implications: sanitizeReaderProse(String(raw.implications ?? ""), 500),
+    headline: sanitizeReaderProse(String(raw.headline ?? input.card.title), 140),
+    sourcesUsed: Array.isArray(raw.sourcesUsed) ? raw.sourcesUsed : [],
+    factualClaims: Array.isArray(raw.factualClaims) ? raw.factualClaims : [],
+    packetId: input.packet?.packetId ?? (typeof raw.packetId === "string" ? raw.packetId || undefined : undefined),
+  });
+  if (!parsed.success) {
+    return {
+      ok: false,
+      call: completion,
+      diagnostics: diagnosticsFromCall(completion, {
+        kind: "zod_validation",
+        zodIssues: parsed.error.issues.map(
+          (i) => `${i.path.join(".") || "(root)"}: ${i.message}`,
+        ),
+      }),
+    };
+  }
+  return { ok: true, value: parsed.data, call: completion };
 }
 
 async function llmEditionReview(
   stories: LabStory[],
-): Promise<{ review: LabEditionReview; call: LlmCallResult } | null> {
+): Promise<LabLlmStageResult<LabEditionReview>> {
+  const cfg = getLlmConfig();
   const system = `You are Signal Briefing Lab's final edition editor (${BRIEFING_LAB_PROMPT_VERSION}).
 Evaluate the draft slate for redundancy, significance, balance, narrative coherence, and whether each story deserves inclusion.
 You MAY remove weak stories. Keep ideally 5–10; fewer is fine if quality demands it.
@@ -355,29 +630,60 @@ Return ONE JSON object:
     user,
     operation: "briefing_lab_edition_review",
     promptVersion: BRIEFING_LAB_PROMPT_VERSION,
+    formatSchema: labFormatSchemaForProvider(cfg.provider, "review"),
     numPredict: 2048,
     schemaName: "signal_briefing_lab_review",
     cacheParts: ["lab-review", ...stories.map((s) => s.id)],
-    acceptCached: (content) =>
-      LabEditionReviewSchema.safeParse(JSON.parse(content)).success,
+    acceptCached: safeAcceptCached(
+      (content) => LabEditionReviewSchema.safeParse(JSON.parse(content)).success,
+    ),
   });
 
-  if (!completion.content) return null;
-  try {
-    const parsed = LabEditionReviewSchema.safeParse(JSON.parse(completion.content));
-    if (!parsed.success) return null;
-    const allow = new Set(stories.map((s) => s.id));
+  if (!completion.content) {
     return {
-      review: LabEditionReviewSchema.parse({
-        ...parsed.data,
-        keptIds: parsed.data.keptIds.filter((id) => allow.has(id)),
-        removed: parsed.data.removed.filter((r) => allow.has(r.id)),
-      }),
+      ok: false,
       call: completion,
+      diagnostics: diagnosticsFromCall(completion),
     };
-  } catch {
-    return null;
   }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(completion.content);
+  } catch (err) {
+    return {
+      ok: false,
+      call: completion,
+      diagnostics: diagnosticsFromCall(completion, {
+        kind: completion.truncated ? "truncated" : "json_parse",
+        parseError: err instanceof Error ? err.message : String(err),
+      }),
+    };
+  }
+
+  const parsed = LabEditionReviewSchema.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      call: completion,
+      diagnostics: diagnosticsFromCall(completion, {
+        kind: "zod_validation",
+        zodIssues: parsed.error.issues.map(
+          (i) => `${i.path.join(".") || "(root)"}: ${i.message}`,
+        ),
+      }),
+    };
+  }
+  const allow = new Set(stories.map((s) => s.id));
+  return {
+    ok: true,
+    value: LabEditionReviewSchema.parse({
+      ...parsed.data,
+      keptIds: parsed.data.keptIds.filter((id) => allow.has(id)),
+      removed: parsed.data.removed.filter((r) => allow.has(r.id)),
+    }),
+    call: completion,
+  };
 }
 
 interface LabResearchContext {
@@ -710,22 +1016,49 @@ export async function runBriefingLab(
 
   const inferenceCheckpoint = beginRunMetrics();
 
+  const paidFailureCtx = {
+    outDir: opts.outDir,
+    experiment: opts.experiment,
+    inferenceCheckpoint,
+    allowPaidSearch,
+    editionCapUsd,
+    searchLimitUsd,
+    historicalSpentUsd,
+    get runSearchSpendUsd() {
+      return researchCtx.runSearchSpendUsd;
+    },
+    get skippedDueToBudget() {
+      return researchCtx.skippedDueToBudget;
+    },
+    get budgetViolations() {
+      return researchCtx.budgetViolations;
+    },
+    ledgerSource,
+  };
+
   let slate: LabSlate;
   let slateMethod: LabStageMethod;
   if (useLlm) {
     const llmSlate = await llmLabSlate(cards, prefs);
-    if (!llmSlate) {
+    if (!llmSlate.ok) {
       if (paidEditorialMode) {
-        throw new BriefingLabStageError(
-          "slate",
-          "Editorial selection LLM call failed; refusing silent heuristic fallback in paid mode.",
-        );
+        throwPaidStageFailure({
+          ...paidFailureCtx,
+          stage: "slate",
+          headline:
+            "Editorial selection LLM call failed; refusing silent heuristic fallback in paid mode.",
+          diagnostics: llmSlate.diagnostics,
+          extra: { candidatePoolSize: cards.length },
+        });
       }
       slate = heuristicLabSlate(cards, prefs);
       slateMethod = stageMethod("heuristic");
       structuralNotes.push("SLATE_UNPAID_FALLBACK_HEURISTIC");
+      structuralNotes.push(
+        `slate_llm_failure:${llmSlate.diagnostics.kind}:${llmSlate.diagnostics.failureClass ?? "none"}`,
+      );
     } else {
-      slate = llmSlate.slate;
+      slate = llmSlate.value;
       slateMethod = stageMethod("llm");
       llmNotes.push(`slate:llm:${llmSlate.call.model}`);
     }
@@ -785,20 +1118,26 @@ export async function runBriefingLab(
 
     if (useLlm) {
       const llmStory = await llmLabSynthesize({ card, slateItem: item, packet });
-      if (!llmStory) {
+      if (!llmStory.ok) {
         if (paidEditorialMode) {
-          throw new BriefingLabStageError(
-            "synthesis",
-            `Synthesis LLM call failed for ${card.id}; refusing silent heuristic fallback in paid mode.`,
-          );
+          throwPaidStageFailure({
+            ...paidFailureCtx,
+            stage: "synthesis",
+            headline: `Synthesis LLM call failed for ${card.id}; refusing silent heuristic fallback in paid mode.`,
+            diagnostics: llmStory.diagnostics,
+            extra: { storyId: card.id },
+          });
         }
         draftStories.push(
           heuristicLabSynthesize({ card, slateItem: item, packet }),
         );
         synthesisMethods[card.id] = stageMethod("heuristic");
         structuralNotes.push(`synth:unpaid_fallback_heuristic:${card.id}`);
+        structuralNotes.push(
+          `synth_llm_failure:${card.id}:${llmStory.diagnostics.kind}`,
+        );
       } else {
-        draftStories.push(llmStory.story);
+        draftStories.push(llmStory.value);
         synthesisMethods[card.id] = stageMethod("llm", llmStory.call.model);
         llmNotes.push(`synth:llm:${card.id}:${llmStory.call.model}`);
       }
@@ -817,24 +1156,31 @@ export async function runBriefingLab(
   let reviewMethod: LabStageMethod;
   if (useLlm) {
     const llmReview = await llmEditionReview(gated);
-    if (!llmReview) {
+    if (!llmReview.ok) {
       if (paidEditorialMode) {
-        throw new BriefingLabStageError(
-          "review",
-          "Edition review LLM call failed; refusing silent heuristic fallback in paid mode.",
-        );
+        throwPaidStageFailure({
+          ...paidFailureCtx,
+          stage: "review",
+          headline:
+            "Edition review LLM call failed; refusing silent heuristic fallback in paid mode.",
+          diagnostics: llmReview.diagnostics,
+          extra: { draftStoryCount: gated.length },
+        });
       }
       editionReview = heuristicEditionReview(gated, prefs);
       reviewMethod = stageMethod("heuristic");
       structuralNotes.push("REVIEW_UNPAID_FALLBACK_HEURISTIC");
+      structuralNotes.push(
+        `review_llm_failure:${llmReview.diagnostics.kind}:${llmReview.diagnostics.failureClass ?? "none"}`,
+      );
     } else {
       const accuracyFails = gated
         .filter((s) => s.evidenceStatus !== "verified")
         .map((s) => s.id);
       const removed = [
-        ...llmReview.review.removed,
+        ...llmReview.value.removed,
         ...accuracyFails
-          .filter((id) => !llmReview.review.removed.some((r) => r.id === id))
+          .filter((id) => !llmReview.value.removed.some((r) => r.id === id))
           .map((id) => ({
             id,
             reason: "evidence_status_forced",
@@ -842,8 +1188,8 @@ export async function runBriefingLab(
       ];
       const removedSet = new Set(removed.map((r) => r.id));
       editionReview = LabEditionReviewSchema.parse({
-        ...llmReview.review,
-        keptIds: llmReview.review.keptIds.filter(
+        ...llmReview.value,
+        keptIds: llmReview.value.keptIds.filter(
           (id) => !removedSet.has(id) && gated.some((s) => s.id === id),
         ),
         removed,

@@ -2,11 +2,8 @@
 /**
  * Briefing Lab — isolated experimental editorial workflow.
  *
- * Unpaid default (agents/CI):
- *   pnpm briefing:lab -- --in ./edition-export.json --experiment cached --out ./lab-out
- *   pnpm briefing:lab -- --in ./edition-export.json --experiment fresh --out ./lab-out
- *
- * Founder paid (OpenAI + optional search) — see docs/briefing-lab.md.
+ * Paths must be absolute when invoked via `pnpm --filter` (package cwd).
+ * See docs/briefing-lab.md for founder commands.
  *
  * Never opens a UI; never mutates production editions.
  */
@@ -15,7 +12,7 @@ import { resolve } from "node:path";
 import type { BriefingLabDump, LabExperiment } from "@signal/domain";
 import { buildSyntheticLabCorpusDump } from "@signal/domain";
 import { loadRootEnv } from "./load-env.js";
-import { runBriefingLab } from "./briefing-lab.js";
+import { BriefingLabStageError, runBriefingLab } from "./briefing-lab.js";
 
 loadRootEnv();
 
@@ -90,6 +87,20 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(err);
+  if (err instanceof BriefingLabStageError) {
+    console.error(err.message);
+    if (err.diagnostics) {
+      console.error(
+        `[briefing-lab] diagnostics: ${JSON.stringify(err.diagnostics)}`,
+      );
+    }
+    if (err.failureArtifactPath) {
+      console.error(
+        `[briefing-lab] failure artifact (includes token/cost usage): ${err.failureArtifactPath}`,
+      );
+    }
+  } else {
+    console.error(err);
+  }
   process.exitCode = 1;
 });

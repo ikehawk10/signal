@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   LAB_CANDIDATE_POOL,
+  LAB_DEFERRED_NEAR_MISS_MAX,
+  LabSlateSchema,
   applyAccuracyGates,
   buildSyntheticLabCorpusDump,
   compareLabToProduction,
   describeCorpusProvenance,
+  estimateLabDeferredOutputTokens,
   evaluateLabStoryEvidence,
   exportHasFullCorpus,
   heuristicEditionReview,
@@ -75,6 +78,26 @@ describe("Briefing Lab domain", () => {
     expect(liveProv.corpusKind).toBe("live_db_at_export");
     expect(liveProv.mayIncludePostEditionMaterial).toBe(true);
     expect(liveProv.faithfulSameDayReplay).toBe(false);
+  });
+
+  it("caps deferred near-misses so slate JSON fits the 4k output budget", () => {
+    expect(estimateLabDeferredOutputTokens(140)).toBeGreaterThan(4096);
+    expect(estimateLabDeferredOutputTokens(LAB_DEFERRED_NEAR_MISS_MAX)).toBeLessThan(
+      1500,
+    );
+    const dump = buildSyntheticLabCorpusDump({ clusterCount: 120 });
+    const prefs = parseLabPrefs(dump);
+    const { cards } = sampleLabCandidatePool(dump, prefs);
+    const slate = heuristicLabSlate(cards, prefs);
+    expect(slate.deferred.length).toBeLessThanOrEqual(LAB_DEFERRED_NEAR_MISS_MAX);
+    const over = LabSlateSchema.safeParse({
+      ...slate,
+      deferred: Array.from({ length: LAB_DEFERRED_NEAR_MISS_MAX + 1 }, (_, i) => ({
+        id: `extra_${i}`,
+        reason: "should reject",
+      })),
+    });
+    expect(over.success).toBe(false);
   });
 
   it("heuristic slate exercises editorial selection distinct from production list order", () => {
