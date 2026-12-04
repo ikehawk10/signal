@@ -20,6 +20,11 @@ import {
   runBriefingLab,
 } from "./briefing-lab.js";
 import {
+  CombinedCeilingBudgetTracker,
+  LabCombinedBudget,
+  reconcileSearchSpendReadings,
+} from "./briefing-lab-budget.js";
+import {
   LAB_SLATE_OPENAI_FORMAT,
   labFormatSchemaForProvider,
 } from "./briefing-lab-json-schema.js";
@@ -32,6 +37,7 @@ import {
   getResearchConfig,
   type CostLedgerStore,
 } from "./research/index.js";
+import { worstCaseSearchReserveUsd } from "./research/index.js";
 
 class MockPaidProvider implements ResearchProvider {
   readonly id = "tavily" as const;
@@ -359,6 +365,167 @@ describe("Briefing Lab slate LLM contracts", () => {
     };
     expect(body.max_output_tokens).toBe(4096);
     expect(body.text?.format?.schema?.properties?.deferred?.maxItems).toBe(12);
+  });
+});
+
+describe("Briefing Lab combined budget + ledger reconcile", () => {
+  it("reconciles file + production search histories and fails closed on divergence", () => {
+    const ok = reconcileSearchSpendReadings({
+      readings: [
+        { source: "file", spentUsd: 1 },
+        { source: "production:drizzle_cost_stage_ledger", spentUsd: 1 },
+      ],
+      requireSources: ["file", "production:drizzle_cost_stage_ledger"],
+    });
+    expect(ok.historicalSpentUsd).toBe(1);
+
+    expect(() =>
+      reconcileSearchSpendReadings({
+        readings: [
+          { source: "file", spentUsd: 0.2 },
+          { source: "production:drizzle_cost_stage_ledger", spentUsd: 1 },
+        ],
+        requireSources: ["file", "production:drizzle_cost_stage_ledger"],
+      }),
+    ).toThrow(BriefingLabStageError);
+
+    const accepted = reconcileSearchSpendReadings({
+      readings: [
+        { source: "file", spentUsd: 0.2 },
+        { source: "production:drizzle_cost_stage_ledger", spentUsd: 1 },
+      ],
+      acceptMaxOnDivergence: true,
+    });
+    expect(accepted.historicalSpentUsd).toBe(1);
+  });
+
+  it("fails closed on partial-run combined ceiling exhaustion before paid search", async () => {
+    await withPaidSearchEnv(async () => {
+      process.env.SIGNAL_SEARCH_LIMIT_USD = "1";
+      process.env.SIGNAL_EDITION_RESEARCH_LIMIT_USD = "0.45";
+      process.env.SIGNAL_DATA_DIR = fs.mkdtempSync(
+        path.join(os.tmpdir(), "signal-lab-combined-"),
+      );
+      process.env.SIGNAL_LLM_USAGE_PATH = path.join(
+        process.env.SIGNAL_DATA_DIR,
+        "usage.json",
+      );
+      process.env.SIGNAL_LLM_CACHE_DIR = path.join(
+        process.env.SIGNAL_DATA_DIR,
+        "cache",
+      );
+      resetCostLedgerForTests();
+
+      const dump = buildSyntheticLabCorpusDump({ clusterCount: 120 });
+      const mock = new MockPaidProvider({ costPerSearch: 0.01 });
+      const ledger = new MemoryCostLedgerStore();
+      const result = await runBriefingLab({
+        dump,
+        experiment: "fresh",
+        forceHeuristic: true,
+        allowPaidInference: false,
+        allowPaidSearch: true,
+        costLedger: ledger,
+        skipProductionLedgerReconcile: true,
+        // Enough for health ($0.01) + one search ($0.01) on the first story,
+        // then fail-closed for the rest of the slate.
+        combinedLimitUsd: 0.025,
+        paidResearchFactory: ({ tracker, ledger: shared }) => {
+          const cfg = getResearchConfig();
+          return new ResearchOrchestrator({
+            provider: mock,
+            budgetTracker: tracker,
+            costLedger: shared,
+            config: {
+              ...cfg,
+              providerId: "tavily",
+              searchEnabled: true,
+              allowPaidSearchNetwork: true,
+              searchLimitUsd: 1,
+              maxRetries: 0,
+              bounds: {
+                ...cfg.bounds,
+                queriesPerStory: 1,
+                researchIterations: 1,
+                providerSpendingUsd: 1,
+                editionResearchSpendingUsd: 0.45,
+              },
+            },
+            editionMode: "live",
+          });
+        },
+      });
+
+      expect(
+        result.evaluations.structural.some((n) =>
+          n.includes("research_skipped_combined_limit"),
+        ),
+      ).toBe(true);
+      expect(result._meta.costs.search.skippedDueToBudget).toBeGreaterThanOrEqual(
+        1,
+      );
+      // Partial run: at least one paid search before exhaustion, then stop.
+      expect(mock.searchCalls).toBeGreaterThanOrEqual(1);
+      expect(mock.searchCalls).toBeLessThan(result.slate.selected.length);
+      expect(result._meta.costs.totalActualUsd).toBeLessThanOrEqual(0.025 + 1e-9);
+    });
+  });
+
+  it("LabCombinedBudget reserves and fails closed when remaining is insufficient", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signal-lab-budget-"));
+    process.env.SIGNAL_DATA_DIR = tmp;
+    process.env.SIGNAL_LLM_USAGE_PATH = path.join(tmp, "usage.json");
+    process.env.SIGNAL_LLM_CACHE_DIR = path.join(tmp, "cache");
+    resetCostLedgerForTests();
+    const budget = new LabCombinedBudget(0.05);
+    const reserve = worstCaseSearchReserveUsd("tavily", 0);
+    expect(reserve).toBeGreaterThan(0);
+    budget.reserve(Math.min(reserve, 0.04), "search:first");
+    budget.release(Math.min(reserve, 0.04));
+    budget.recordSearchSpend(0.04);
+    expect(() => budget.reserve(0.04, "search:second")).toThrow(
+      BriefingLabStageError,
+    );
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("CombinedCeilingBudgetTracker gates every search reserve and reconciles settle", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signal-lab-ceil-"));
+    process.env.SIGNAL_DATA_DIR = tmp;
+    process.env.SIGNAL_LLM_USAGE_PATH = path.join(tmp, "usage.json");
+    process.env.SIGNAL_LLM_CACHE_DIR = path.join(tmp, "cache");
+    resetCostLedgerForTests();
+    const combined = new LabCombinedBudget(0.015);
+    const ledger = new MemoryCostLedgerStore();
+    const tracker = new CombinedCeilingBudgetTracker(
+      BudgetEnvelopeSchema.parse({ searchEnabled: true, searchLimitUsd: 1 }),
+      ledger,
+      combined,
+    );
+    const first = await tracker.reserve({
+      stage: "search",
+      estimatedUsd: 0.01,
+      provider: "tavily",
+      notes: "search:one",
+    });
+    expect(first.ok).toBe(true);
+    if (first.ok && first.reservation) {
+      await tracker.settle({
+        reservation: first.reservation,
+        outcome: "confirmed",
+        actualUsd: 0.01,
+      });
+    }
+    expect(combined.searchActualUsd()).toBeCloseTo(0.01, 5);
+    const second = await tracker.reserve({
+      stage: "search",
+      estimatedUsd: 0.01,
+      provider: "tavily",
+      notes: "search:two",
+    });
+    expect(second.ok).toBe(false);
+    if (!second.ok) expect(second.code).toBe("budget");
+    fs.rmSync(tmp, { recursive: true, force: true });
   });
 });
 

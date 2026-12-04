@@ -88,6 +88,32 @@ async function main() {
     );
   }
 
+  // Reconcile production DB search history with the Lab file ledger for paid fresh runs.
+  let productionSearchLedger = undefined;
+  if (allowPaidSearch && experiment === "fresh") {
+    if (process.env.SIGNAL_LAB_SKIP_PRODUCTION_LEDGER === "true") {
+      console.warn(
+        "[briefing-lab] SIGNAL_LAB_SKIP_PRODUCTION_LEDGER=true — skipping production DB ledger reconcile (founder override).",
+      );
+    } else {
+      try {
+        const dbMod = await import("@signal/db");
+        const db = await dbMod.getDb();
+        productionSearchLedger = new dbMod.DrizzleCostLedgerStore(db);
+        console.log(
+          "[briefing-lab] Loaded production DrizzleCostLedgerStore for search-history reconcile.",
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(
+          `[briefing-lab] Failed to open production search ledger (fail-closed): ${message}`,
+        );
+        process.exitCode = 1;
+        return;
+      }
+    }
+  }
+
   const result = await runBriefingLab({
     dump,
     experiment,
@@ -101,6 +127,11 @@ async function main() {
       combinedLimitUsd && Number.isFinite(combinedLimitUsd)
         ? combinedLimitUsd
         : undefined,
+    productionSearchLedger,
+    skipProductionLedgerReconcile:
+      process.env.SIGNAL_LAB_SKIP_PRODUCTION_LEDGER === "true",
+    acceptLedgerMaxOnDivergence:
+      process.env.SIGNAL_LAB_ACCEPT_LEDGER_MAX === "true",
   });
 
   mkdirSync(outDir, { recursive: true });

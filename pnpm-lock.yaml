@@ -139,6 +139,9 @@ importers:
 
   packages/llm:
     dependencies:
+      '@signal/db':
+        specifier: workspace:*
+        version: link:../db
       '@signal/domain':
         specifier: workspace:*
         version: link:../domain

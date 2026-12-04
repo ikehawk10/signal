@@ -78,7 +78,7 @@ SIGNAL_ALLOW_PAID_SEARCH=true \
 SIGNAL_ALLOW_PAID_SEARCH_NETWORK=true \
 SIGNAL_RESEARCH_PROVIDER=tavily \
 TAVILY_API_KEY=… \
-SIGNAL_SEARCH_LIMIT_USD=10 \
+SIGNAL_SEARCH_LIMIT_USD=1 \
 SIGNAL_EDITION_RESEARCH_LIMIT_USD=0.45 \
 SIGNAL_LAB_COMBINED_LIMIT_USD=0.75 \
 pnpm briefing:lab -- \
@@ -96,11 +96,15 @@ pnpm briefing:lab -- \
 
 | Bucket | Cap | Notes |
 | --- | ---: | --- |
-| Combined this Lab run | **$0.75** | `SIGNAL_LAB_COMBINED_LIMIT_USD` / `--combined-limit` — inference + search this run |
+| Combined this Lab run | **$0.75** | `SIGNAL_LAB_COMBINED_LIMIT_USD` / `--combined-limit` — reserves before every paid search + inference (slate/synth/review); reconciles actuals |
 | Edition search | **$0.45** | `SIGNAL_EDITION_RESEARCH_LIMIT_USD` (renewable per Lab run) |
-| Cumulative search | existing | `SIGNAL_SEARCH_LIMIT_USD` — historical durable ledger never erased |
+| Cumulative search | **$1.00** (exhausted) | Keep `SIGNAL_SEARCH_LIMIT_USD=1` unless the founder **explicitly** authorizes a higher amount. History is never erased. |
 
-Locked slate skips the slate LLM call, leaving more of the $0.75 for research + synthesis + review. Additional spend beyond authorized ceilings requires **explicit founder authorization**. Lab **fails closed** if durable search/inference ledgers cannot be read.
+Lab reconciles **production DB** (`DrizzleCostLedgerStore` / `cost_stage_ledger`) with the **file** ledger before paid search. Missing or divergent history **fails closed**. Do not set `SIGNAL_SEARCH_LIMIT_USD=10` to unblock Exp B — that silently expands the exhausted $1 ceiling.
+
+If cumulative search is already exhausted at $1, paid search will not dispatch until the founder authorizes a new cumulative amount; paid inference under the $0.75 combined ceiling can still run on cached packets with the locked slate.
+
+Locked slate skips the slate LLM call, leaving more of the $0.75 for research + synthesis + review. Lab **fails closed** if durable search/inference ledgers cannot be read or remaining combined authorization cannot cover the next reserved call.
 
 Research behavior in B:
 

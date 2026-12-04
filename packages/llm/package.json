@@ -17,6 +17,7 @@
     "briefing:lab": "tsx src/cli-briefing-lab.ts"
   },
   "dependencies": {
+    "@signal/db": "workspace:*",
     "@signal/domain": "workspace:*",
     "zod": "^3.25.42"
   },

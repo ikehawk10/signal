@@ -279,12 +279,21 @@ describe("Briefing Lab domain", () => {
     const richer = published.map((s) => ({
       ...s,
       facts: `${s.facts} Officials later confirmed the mechanism and published the underlying order on 2026-12-03.`,
-      interpretation: `${s.interpretation} The broader consequence is a shift in enforcement incentives across the sector.`,
+      interpretation: `${s.interpretation} Previously similar episodes showed uneven follow-through; critics dispute the near-term impact.`,
       packetId: `fresh_${s.packetId ?? s.id}`,
       citations: [
         {
           label: "Reuters",
           url: "https://www.reuters.com/fixture/lab",
+        },
+      ],
+      factualClaims: [
+        ...(s.factualClaims ?? []),
+        {
+          text: "Officials later confirmed the mechanism and published the underlying order on 2026-12-03.",
+          sourceIds: s.factualClaims[0]?.sourceIds?.length
+            ? s.factualClaims[0].sourceIds
+            : ["doc_grounded"],
         },
       ],
     }));
@@ -307,9 +316,38 @@ describe("Briefing Lab domain", () => {
       },
     });
     expect(cmp.sharedStoryIds.length).toBe(published.length);
+    expect(cmp.scoringMethod).toBe("heuristic_proxy");
+    expect(cmp.substantiveJudgment).toBe("reserved_for_llm_or_human");
     expect(cmp.averages.informationGain).toBeGreaterThanOrEqual(3);
+    expect(cmp.stories[0]?.newlyEstablishedFacts).toBeGreaterThanOrEqual(1);
     expect(cmp.costs.baseline?.inference.actualUsd).toBe(0.128);
     expect(cmp.costs.treatment?.search.actualUsd).toBe(0.22);
+
+    // Longer prose / packet-id / citations alone must not raise info gain.
+    const cosmeticOnly = published.map((s) => ({
+      ...s,
+      facts: `${s.facts} ${s.facts}`,
+      packetId: `cosmetic_${s.packetId ?? s.id}`,
+      citations: [
+        ...(s.citations ?? []),
+        { label: "Extra Outlet", url: "https://example.test/extra" },
+      ],
+    }));
+    const cosmeticCmp = compareLabExperiments(baseline, {
+      publishedStories: cosmeticOnly,
+      _meta: { ...baseline._meta, experiment: "fresh" },
+    });
+    expect(cosmeticCmp.averages.informationGain).toBeLessThanOrEqual(
+      cmp.averages.informationGain,
+    );
+    expect(
+      cosmeticCmp.stories.every((row) => row.newlyEstablishedFacts === 0),
+    ).toBe(true);
+    expect(
+      cosmeticCmp.stories.some((row) =>
+        row.notes.some((n) => n.includes("longer_prose_ignored")),
+      ),
+    ).toBe(true);
 
     const locked = lockedSlateFromLabResult({
       ...baseline,
