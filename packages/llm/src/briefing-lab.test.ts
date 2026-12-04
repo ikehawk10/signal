@@ -167,6 +167,41 @@ describe("Briefing Lab runner (unpaid)", () => {
       }),
     ).rejects.toBeInstanceOf(BriefingLabStageError);
   });
+
+  it("replays a locked Exp A slate on fresh research and writes A/B compare", async () => {
+    const dump = buildSyntheticLabCorpusDump({ clusterCount: 120 });
+    const baseline = await runBriefingLab({
+      dump,
+      experiment: "cached",
+      forceHeuristic: true,
+      allowPaidInference: false,
+      allowPaidSearch: false,
+    });
+    expect(baseline.slate.selected.length).toBeGreaterThanOrEqual(5);
+
+    const treatment = await runBriefingLab({
+      dump,
+      experiment: "fresh",
+      forceHeuristic: true,
+      allowPaidInference: false,
+      allowPaidSearch: false,
+      lockedSlate: baseline.slate,
+      compareWith: baseline,
+    });
+    expect(treatment._meta.stageMethods.slate.method).toBe("skipped");
+    expect(treatment.slate.selected.map((s) => s.id)).toEqual(
+      baseline.slate.selected.map((s) => s.id),
+    );
+    expect(
+      treatment.evaluations.structural.some((n) =>
+        n.startsWith("SLATE_LOCKED_REPLAY"),
+      ),
+    ).toBe(true);
+    expect(treatment.experimentCompare).toBeTruthy();
+    expect(treatment.experimentCompare!.sharedStoryIds.length).toBeGreaterThan(0);
+    expect(treatment.markdown).toContain("Experiment A vs B");
+    expect(treatment.markdown).toMatch(/\*\*Sources\*\*/);
+  });
 });
 
 describe("Briefing Lab slate LLM contracts", () => {

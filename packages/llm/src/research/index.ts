@@ -34,6 +34,7 @@ export {
 } from "./cache.js";
 export {
   createResearchPlan,
+  extendPlanWithLabObjectives,
   type ResearchEventInput,
   type PlanResearchOptions,
 } from "./planner.js";

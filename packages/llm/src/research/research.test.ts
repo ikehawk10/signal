@@ -19,7 +19,7 @@ import {
 } from "./cache.js";
 import { ResearchBudgetTracker } from "./budgets.js";
 import { MemoryCostLedgerStore, computeSpentUsd } from "./ledger.js";
-import { createResearchPlan } from "./planner.js";
+import { createResearchPlan, extendPlanWithLabObjectives } from "./planner.js";
 import {
   buildEvidencePacket,
   excerptShowsDisagreement,
@@ -190,6 +190,41 @@ describe("research config", () => {
 });
 
 describe("research planner", () => {
+  it("maps Lab researchObjectives into executable queries", () => {
+    const base = createResearchPlan(
+      {
+        eventId: "evt_lab",
+        title: "Export diversion hearing on advanced chips",
+        summary: "Lawmakers pressed officials on enforcement gaps.",
+      },
+      { maxQueries: 4 },
+    );
+    const extended = extendPlanWithLabObjectives(
+      base,
+      [
+        "development",
+        "historical_context",
+        "competing_perspectives",
+        "evidence_gaps",
+        "primary_source",
+      ],
+      {
+        eventId: "evt_lab",
+        title: "Export diversion hearing on advanced chips",
+      },
+    );
+    expect(extended.queries.length).toBeGreaterThan(base.queries.length);
+    expect(
+      extended.queries.some((q) =>
+        /primary source|official statement/i.test(q.text),
+      ),
+    ).toBe(true);
+    expect(
+      extended.queries.some((q) => /historical context/i.test(q.text)),
+    ).toBe(true);
+    expect(extended.maxIterations).toBeGreaterThanOrEqual(2);
+  });
+
   it("adapts objectives for a central-bank event and seeks counterevidence", () => {
     const plan = createResearchPlan(FED_EVENT);
     expect(ResearchPlanSchema.parse(plan).eventId).toBe(FED_EVENT.eventId);

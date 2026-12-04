@@ -6,10 +6,10 @@ Isolated experimental Briefing workflow for editorial-intelligence quality. **Do
 
 1. Samples **100–150** compact candidate cards from the export’s **full pre-selection corpus** (not only published edition items).
 2. Gives the editor (LLM when authorized; heuristic in unpaid CI) authority over **selection, grouping, prioritization, and research objectives**.
-3. Runs either **cached evidence only** or **fresh research**.
+3. Runs either **cached evidence only** (Experiment A) or **fresh AI-directed research** (Experiment B).
 4. Synthesizes layered stories (**facts / interpretation / uncertainty / implications**) without Lab-side deterministic packet lifting.
 5. Runs an **edition-wide review** that may remove weak / redundant / accuracy-failing stories.
-6. Writes `briefing.md` (reading experience) + `lab-result.json` (diagnostics).
+6. Writes `briefing.md` (reading experience) + `lab-result.json` (diagnostics). Experiment B with `--compare-with` also writes `ab-compare.json`.
 
 ## Paths (PNPM workspaces)
 
@@ -60,11 +60,13 @@ pnpm briefing:lab -- \
   --out "$REPO_ROOT/lab-out-cached-paid"
 ```
 
-Est. inference: **~$0.35–0.45** / edition at `gpt-6.2-sol` list rates (150-card slate + ~8 syntheses + edition review; worst-case, zero cache). Search: **$0**.
+Preserve this directory. Experiment B reuses its slate and compares against it.
 
-On editorial stage failure the Lab **fails closed**, prints provider/truncation/parse/Zod diagnostics, and writes `$OUT/lab-failure.json` with token usage and cost so far (does not silent-fallback to heuristics).
+Est. inference: **~$0.13–0.45** / edition at `gpt-6.2-sol` (observed Exp A ≈ **$0.128**). Search: **$0**.
 
-### B — Fresh research (maximum intelligence quality)
+### B — Fresh research intelligence (controlled vs A)
+
+Locks Experiment A’s eight-story slate, runs AI-directed research from each story’s `researchObjectives`, synthesizes with deeper packet context, and writes an A/B research-quality compare. **Does not overwrite Exp A artifacts.**
 
 ```bash
 REPO_ROOT="$(pwd)"
@@ -77,23 +79,45 @@ SIGNAL_ALLOW_PAID_SEARCH_NETWORK=true \
 SIGNAL_RESEARCH_PROVIDER=tavily \
 TAVILY_API_KEY=… \
 SIGNAL_SEARCH_LIMIT_USD=10 \
-SIGNAL_EDITION_RESEARCH_LIMIT_USD=0.35 \
+SIGNAL_EDITION_RESEARCH_LIMIT_USD=0.45 \
+SIGNAL_LAB_COMBINED_LIMIT_USD=0.75 \
 pnpm briefing:lab -- \
   --in "$REPO_ROOT/edition-export.json" \
   --experiment fresh \
   --allow-paid-inference \
   --allow-paid-search \
+  --slate-from "$REPO_ROOT/lab-out-cached-paid/lab-result.json" \
+  --compare-with "$REPO_ROOT/lab-out-cached-paid/lab-result.json" \
+  --combined-limit 0.75 \
   --out "$REPO_ROOT/lab-out-fresh-paid"
 ```
 
-Est. inference: **~$0.35–0.45** · search this edition: **≤ $0.35** · **total ~$0.70–0.80** / edition (subject to remaining cumulative headroom).
+**Budget (proposed combined ceiling $0.75):**
+
+| Bucket | Cap | Notes |
+| --- | ---: | --- |
+| Combined this Lab run | **$0.75** | `SIGNAL_LAB_COMBINED_LIMIT_USD` / `--combined-limit` — inference + search this run |
+| Edition search | **$0.45** | `SIGNAL_EDITION_RESEARCH_LIMIT_USD` (renewable per Lab run) |
+| Cumulative search | existing | `SIGNAL_SEARCH_LIMIT_USD` — historical durable ledger never erased |
+
+Locked slate skips the slate LLM call, leaving more of the $0.75 for research + synthesis + review. Additional spend beyond authorized ceilings requires **explicit founder authorization**. Lab **fails closed** if durable search/inference ledgers cannot be read.
+
+Research behavior in B:
+
+- Slate `researchObjectives` map to executable queries (development, historical context, competing perspectives, evidence gaps, primary sources)
+- Bounded follow-up when packets remain thin / questions unanswered
+- Synthesis must **answer** objectives when evidence supports answers — not merely list gaps
+- Reader citations are clickable publisher links (not internal doc ids)
+- Evidence gate rejects publisher-name / candidate-summary-only “verification” and the France 24 `24` statistic false positive
+
+Outputs: `$REPO_ROOT/lab-out-fresh-paid/{briefing.md,lab-result.json,ab-compare.json}`
 
 #### Two search limits (keep separate)
 
 | Limit | Env | Meaning |
 | --- | --- | --- |
 | **Cumulative ceiling** | `SIGNAL_SEARCH_LIMIT_USD` | Founder-authorized experiment total across runs. Loaded from the durable `FileCostLedgerStore` (`SIGNAL_DATA_DIR/cost-ledger/cost-stage-ledger.json`). History is never erased. |
-| **Edition / Lab-run cap** | `SIGNAL_EDITION_RESEARCH_LIMIT_USD` (default `$0.35`) | Renewable per Lab execution. Independent of cumulative history. |
+| **Edition / Lab-run cap** | `SIGNAL_EDITION_RESEARCH_LIMIT_USD` | Renewable per Lab execution. Independent of cumulative history. |
 
 Paid Lab search **fails closed** if the durable ledger cannot be read. If cumulative history already meets/exceeds `SIGNAL_SEARCH_LIMIT_USD`, **no paid search is dispatched**. Actual spend is never clamped to the remaining budget — overages are reported as `budgetViolations` in `_meta.costs.search`.
 
@@ -103,22 +127,23 @@ Publication requires `evidenceStatus: verified`. Diagnostics distinguish:
 
 | State | Meaning |
 | --- | --- |
-| `verified` | Evidence-linked claims + valid source ids + no unsupported statistics |
-| `unsupported` | Evidence present but claims/sources/stats fail grounding |
-| `insufficient_evidence` | No usable packet/snippet corpus |
+| `verified` | Packet-backed, evidence-linked claims + valid source ids + dated signals + no unsupported statistics |
+| `unsupported` | Evidence present but claims/sources/stats/dating fail grounding |
+| `insufficient_evidence` | No usable packet corpus (publisher names / candidate summaries alone do **not** count) |
 
-`structuralPlausibilityCheck` is **keyword/structure overlap only** — not factual verification. Invented statistics fail even when vocabulary overlaps.
+`structuralPlausibilityCheck` is **keyword/structure overlap only** — not factual verification. Invented statistics fail even when vocabulary overlaps. Outlet numerals like **France 24** are not treated as quantitative claims.
 
-- `evaluations.structural` — gates, corpus warnings, heuristic path notes  
+- `evaluations.structural` — gates, corpus warnings, locked-slate / budget notes  
 - `evaluations.llm` — which stages used the model  
 - `evaluations.human` — reserved for founder review  
 - `_meta.stageMethods` — model/method per slate, synthesis, review  
+- `experimentCompare` / `ab-compare.json` — story-by-story research quality (information gain, depth, source quality, freshness, readability) — **not** structural completeness  
 
 Founder-paid inference mode **fails closed** on editorial stage failure (no silent heuristic fallback).
 
 ## Slate output budget
 
-Slate `numPredict` is capped at **4096** output tokens. `deferred[]` is limited to **12 near-misses**; the model must not explain every rejected candidate (that dump alone exceeds the budget on a 100–150 card pool). Remaining omissions go in `omissionsNote`.
+Slate `numPredict` is capped at **4096** output tokens. `deferred[]` is limited to **12 near-misses**; the model must not explain every rejected candidate. Remaining omissions go in `omissionsNote`. Experiment B typically **locks** the Exp A slate (`--slate-from`) and skips slate inference.
 
 ## Corpus provenance
 
@@ -126,12 +151,6 @@ Exports label `corpusKind`: `live_db_at_export` vs edition snapshot. Lab metadat
 
 ## Costs
 
-`_meta.costs` reports **actual** inference and search separately (authorization, historical spend, this-run spend, durable ledger total, cache savings, edition cap, cumulative ceiling, skipped-due-to-budget, overages). Paid inference is never reported as $0 when non-cache calls ran. Paid fresh research uses the **durable** search cost ledger (shared with other research) plus one in-run budget tracker. Failed paid runs still persist usage in `lab-failure.json`.
+`_meta.costs` reports **actual** inference and search separately (authorization, historical spend, this-run spend, durable ledger total, cache savings, edition cap, cumulative ceiling, skipped-due-to-budget, overages). Paid inference is never reported as $0 when non-cache calls ran. Failed paid runs still persist usage in `lab-failure.json`.
 
-| Stage | ~Input tok | ~Output tok | ~USD |
-| --- | ---: | ---: | ---: |
-| Slate (150 cards) | 30k | 4k | $0.10 |
-| Synthesis ×8 | 36k | 10k | $0.17 |
-| Edition review | 12k | 3k | $0.05 |
-| **Inference** | | | **~$0.32–0.45** |
-| Fresh search (cap) | | | **≤ $0.35** |
+Success for Experiment B is **not** a longer briefing — it is a briefing that leaves the reader substantially better informed than Experiment A on the same slate.

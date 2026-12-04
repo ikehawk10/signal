@@ -165,6 +165,36 @@ function followUpQueries(
       maxResults,
     });
   }
+  // Lab / depth-directed: chase unanswered questions when evidence is still thin.
+  if (
+    packet.unresolvedQuestions.length > 0 &&
+    (packet.sufficiency === "insufficient" ||
+      packet.sufficiency === "partial" ||
+      packet.historicalContext.length === 0)
+  ) {
+    const gap = packet.unresolvedQuestions[0] ?? "open questions";
+    queries.push({
+      id: `q_fu_gap_${contentHash([event.eventId, gap]).slice(0, 8)}`,
+      text: `${base} ${gap}`.slice(0, 220),
+      objective: "Follow-up: answer outstanding evidence gap",
+      domainAllowlist: [],
+      domainBlocklist: [],
+      maxResults,
+    });
+  }
+  if (
+    plan.objectives.some((o) => /historical context/i.test(o)) &&
+    packet.historicalContext.length === 0
+  ) {
+    queries.push({
+      id: `q_fu_hist_${contentHash([event.eventId, "hist"]).slice(0, 8)}`,
+      text: `${base} historical background prior episode`,
+      objective: "Follow-up: historical context",
+      domainAllowlist: [],
+      domainBlocklist: [],
+      maxResults,
+    });
+  }
   return queries.slice(0, 2);
 }
 
