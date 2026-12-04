@@ -73,6 +73,11 @@ export function selectDiscoveryStories(
   stories: RankableStory[],
   prefs: Preferences,
   count = 2,
+  opts?: {
+    /** Optional packet map — when present, evidence quality affects Discovery rank. */
+    packetsByClusterId?: Map<string, import("./phase4/evidence-packet.js").EvidencePacket>;
+    analysisById?: Map<string, import("./schemas.js").StoryAnalysis>;
+  },
 ): RankableStory[] {
   const briefingIds = new Set(selectBriefing(stories, prefs).map((s) => s.id));
   const ranked = rankForBriefing(stories, prefs);
@@ -88,12 +93,16 @@ export function selectDiscoveryStories(
       const overlooked = (1 - personal) * 0.45;
       const constructive = constructiveHint(s) ? 0.25 : 0;
       const novelty = s.previouslyReported ? 0.05 : 0.2;
+      const analysis = opts?.analysisById?.get(s.id);
       const worldview = scoreDiscoveryWorldview({
         title: s.title,
-        summary: s.summary,
+        summary: s.summary ?? analysis?.whatHappened,
         topics: s.topics,
+        packet: opts?.packetsByClusterId?.get(s.id),
+        discoveryAngle: analysis?.discoveryAngle,
       });
       // Prefer worldview expansion; suppress alarming clickbait (§21).
+      // Evidence quality > source quantity: thin/insufficient packets lose rank.
       const discoveryScore =
         overlooked +
         constructive +
@@ -101,7 +110,8 @@ export function selectDiscoveryStories(
         (s.discoveryScore ?? 0.4) * 0.25 +
         s.globalImportance * 0.1 +
         worldview.score * 0.35 -
-        (worldview.alarming ? 0.25 : 0);
+        (worldview.alarming ? 0.25 : 0) -
+        (worldview.evidenceOk ? 0 : 0.2);
       return { ...s, discoveryScore };
     })
     .filter((s) => (s.discoveryScore ?? 0) > 0.15)

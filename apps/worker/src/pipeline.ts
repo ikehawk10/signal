@@ -44,6 +44,10 @@ import {
   primaryConnectorsForTopics,
   projectHorizonNotes,
   revisitForecastRegister,
+  accountEditionResearchSpend,
+  researchQueriesForTier,
+  researchTierForCluster,
+  shouldIssuePaidResearch,
   selectBriefing,
   selectDiscoveryStories,
   selectHorizon,
@@ -58,13 +62,15 @@ import {
 } from "@signal/domain";
 import {
   analyzeStory,
+  beginRunMetrics,
+  createResearchPlan,
   createResearchProvider,
   estimateOperatingCosts,
   buildResearchCacheKey,
   FileResearchCacheStore,
-  getCostLedger,
   getLlmConfig,
   getResearchConfig,
+  getRunLedgerDelta,
   getUsageTotals,
   getValidationFailureCount,
   hashProviderConfig,
@@ -72,6 +78,7 @@ import {
   ResearchBudgetTracker,
   ResearchOrchestrator,
   shortlistClusterIds,
+  summarizeRunLedger,
   writeProgress,
   type CostLedgerStore,
   type ResearchOrchestrationResult,
@@ -1000,6 +1007,18 @@ async function analyzeClusters(
   let researchCacheHits = 0;
   let researchCacheMisses = 0;
   const researchWarnings: string[] = [];
+  let editionSearchSpentUsd = 0;
+  let editionCachedPacketCostUsd = 0;
+  let editionSearchCalls = 0;
+
+  const briefingIdsOrdered = editionTargets.briefing.map((b) => b.id);
+  const horizonIds = editionTargets.horizon.map((h) => h.id);
+  const discoveryIds = new Set(editionTargets.discovery.map((d) => d.id));
+  const queriesCap = researchCfg.bounds.queriesPerStory;
+
+  // Edition-scoped research spending bound — counts NEW paid spend only (not cache).
+  const editionResearchCap = researchCfg.bounds.editionResearchSpendingUsd;
+  let editionNewResearchSpendUsd = 0;
 
   const modelInfos = new Set<string>();
   let idx = 0;
@@ -1045,9 +1064,26 @@ async function analyzeClusters(
           .map((a) => a.contentHash)
           .filter((h): h is string => Boolean(h));
         const researchStarted = Date.now();
-        const researchResult: ResearchOrchestrationResult =
-          await orchestrator.researchEvent({
-            // Durable event identity — not ephemeral cluster UUID — for cache/continuity.
+        const tier = researchTierForCluster(clusterId, {
+          briefing: briefingIdsOrdered,
+          horizon: horizonIds,
+          discovery: [...discoveryIds],
+        });
+        const maxQueries = researchQueriesForTier(tier, queriesCap);
+        const mayIssuePaid = shouldIssuePaidResearch({
+          paidResearchAllowed,
+          editionCapUsd: editionResearchCap,
+          newSpendUsd: editionNewResearchSpendUsd,
+        });
+        // When the edition paid-search cap is exhausted, do not issue more paid
+        // queries (still allow fixture/zero-cost orchestrator paths).
+        if (paidResearchAllowed && !mayIssuePaid) {
+          researchWarnings.push(
+            `EDITION_RESEARCH_BUDGET: skipped paid research for ${clusterId} (tier=${tier}; newSpend $${editionNewResearchSpendUsd.toFixed(4)} / cap $${editionResearchCap}).`,
+          );
+        } else {
+        const plan = createResearchPlan(
+          {
             eventId: durableResearchEventId,
             title: cluster.canonicalTitle,
             summary: articles.map((a) => a.snippet).join(" ").slice(0, 800),
@@ -1055,8 +1091,38 @@ async function analyzeClusters(
             entities: ((cluster.entitiesJson as string[]) ?? []).slice(0, 12),
             durableEventKey: durableResearchEventId,
             contentFingerprints: fingerprints,
-          });
+          },
+          {
+            bounds: researchCfg.bounds,
+            maxQueries,
+          },
+        );
+        const researchResult: ResearchOrchestrationResult =
+          await orchestrator.researchEvent(
+            {
+              // Durable event identity — not ephemeral cluster UUID — for cache/continuity.
+              eventId: durableResearchEventId,
+              title: cluster.canonicalTitle,
+              summary: articles.map((a) => a.snippet).join(" ").slice(0, 800),
+              topics: (cluster.primaryTopics as string[]) ?? [],
+              entities: ((cluster.entitiesJson as string[]) ?? []).slice(0, 12),
+              durableEventKey: durableResearchEventId,
+              contentFingerprints: fingerprints,
+            },
+            plan,
+          );
         evidencePacket = researchResult.packet;
+        const packetSearchCost = researchResult.packet.researchCostUsd ?? 0;
+        const spend = accountEditionResearchSpend({
+          packetCostUsd: packetSearchCost,
+          cacheHit: Boolean(researchResult.packet.cacheHit),
+        });
+        editionSearchSpentUsd += spend.newSpendUsd;
+        editionCachedPacketCostUsd += spend.cachedPacketCostUsd;
+        editionNewResearchSpendUsd += spend.newSpendUsd;
+        editionSearchCalls += researchResult.packet.cacheHit
+          ? 0
+          : researchResult.diagnostics.researchQueriesExecuted ?? 0;
         researchMetrics.researchQueriesExecuted +=
           researchResult.diagnostics.researchQueriesExecuted;
         researchMetrics.documentsRetrieved +=
@@ -1094,6 +1160,7 @@ async function analyzeClusters(
           packet: researchResult.packet,
           contentFingerprints: fingerprints,
         });
+        } // end mayIssuePaid else
       } catch (err) {
         researchWarnings.push(
           `Research degraded for cluster ${clusterId}: ${err instanceof Error ? err.message : String(err)}`,
@@ -1188,7 +1255,7 @@ async function analyzeClusters(
       sources: inferenceSources,
       experienceHints: {
         horizon: horizonTargetIds.has(clusterId),
-        discovery: (cluster.discoveryScore ?? 0) > 0.75,
+        discovery: discoveryIds.has(clusterId),
       },
       evidencePacket,
     });
@@ -1300,21 +1367,43 @@ async function analyzeClusters(
     };
   }
   const ledgerSnapshot = await sharedBudgetTracker.getEntries().catch(() => []);
-  const searchSpent = ledgerSnapshot
+  const cumulativeSearchSpent = ledgerSnapshot
     .filter((e) => e.stage === "search")
     .reduce((s, e) => s + (e.actualUsd ?? e.estimatedUsd), 0);
-  // Inference spend lives in the LLM usage store — previously hard-coded to $0
-  // which made DevPanel cost stages disagree with the founder-visible ~$0.115 figure.
+  // Edition-scoped search = sum of this run's packet costs; cumulative stays labeled.
   const usageTotals = getUsageTotals();
   researchMetrics.costByStage = [
     {
       stage: "search",
-      spentUsd: searchSpent,
+      spentUsd: editionSearchSpentUsd,
+      limitUsd: paidResearchAllowed
+        ? editionResearchCap > 0
+          ? Math.min(researchCfg.searchLimitUsd, editionResearchCap)
+          : researchCfg.searchLimitUsd
+        : 0,
+      calls: editionSearchCalls,
+    },
+    {
+      // Historical cost recorded on cache-hit packets — not new edition spend.
+      stage: "search_cached_packet_cost",
+      spentUsd: editionCachedPacketCostUsd,
+      calls: researchCacheHits,
+    },
+    {
+      stage: "search_cumulative",
+      spentUsd: cumulativeSearchSpent,
       limitUsd: paidResearchAllowed ? researchCfg.searchLimitUsd : 0,
       calls: ledgerSnapshot.filter((e) => e.stage === "search").length,
     },
     {
+      // Placeholder — filled with edition inference delta in runPipeline.
       stage: "inference",
+      spentUsd: 0,
+      limitUsd: usageTotals.limitUsd,
+      calls: 0,
+    },
+    {
+      stage: "inference_cumulative",
       spentUsd: usageTotals.spentUsd,
       limitUsd: usageTotals.limitUsd,
       calls: usageTotals.calls,
@@ -1327,6 +1416,7 @@ async function analyzeClusters(
     editionTargets,
     researchMetrics,
     researchWarnings,
+    editionSearchSpentUsd,
   };
 }
 
@@ -2029,6 +2119,8 @@ async function main() {
     .returning();
 
   const startedAt = new Date().toISOString();
+  // Edition-scoped LLM cost checkpoint — does NOT reset cumulative experiment spend.
+  const runMetricsCheckpoint = beginRunMetrics();
   const warnings: string[] = [];
   let health: Array<{
     name: string;
@@ -2137,8 +2229,9 @@ async function main() {
     warnings.push(...researchWarnings);
     const modelInfo = modelInfos.join(",") || "heuristic-v2-single-pass";
 
-    const ledger = getCostLedger();
-    for (const entry of ledger) {
+    const runLedger = getRunLedgerDelta(runMetricsCheckpoint);
+    const runCost = summarizeRunLedger(runLedger);
+    for (const entry of runLedger) {
       await db.insert(schema.llmUsage).values({
         provider: entry.provider,
         model: entry.model,
@@ -2161,28 +2254,54 @@ async function main() {
     }
 
     const usageTotals = getUsageTotals();
+    // Edition provider comes from analyses; runtime may differ (DevPanel labels both).
+    const editionProvider = /openai/i.test(modelInfo)
+      ? "openai"
+      : /ollama/i.test(modelInfo)
+        ? "ollama"
+        : /heuristic/i.test(modelInfo)
+          ? "heuristic"
+          : llmCfg.provider;
+    const editionModel =
+      modelInfos.find((m) => !/heuristic|failed|unavailable/i.test(m)) ??
+      (llmCfg.provider === "ollama" ? llmCfg.ollamaModel : llmCfg.openaiModel);
+
+    // Fill edition-scoped inference into phase4 cost stages.
+    researchMetrics.costByStage = researchMetrics.costByStage.map((s) =>
+      s.stage === "inference"
+        ? {
+            ...s,
+            spentUsd: runCost.costUsd,
+            calls: runCost.calls,
+          }
+        : s,
+    );
+
     const llmMetrics = {
-      provider: llmCfg.provider,
-      model: llmCfg.provider === "ollama" ? llmCfg.ollamaModel : llmCfg.openaiModel,
-      calls: ledger.filter((l) => !l.cacheHit).length,
-      cacheHits: ledger.filter((l) => l.cacheHit).length,
-      estimatedCostUsd: ledger.reduce((s, l) => s + l.estimatedCostUsd, 0),
-      totalLatencyMs: ledger.reduce((s, l) => s + l.latencyMs, 0),
+      provider: editionProvider,
+      model: editionModel,
+      calls: runCost.calls,
+      cacheHits: runCost.cacheHits,
+      estimatedCostUsd: runCost.costUsd,
+      totalLatencyMs: runCost.latencyMs,
       degraded:
-        llmCfg.provider === "heuristic" ||
+        editionProvider === "heuristic" ||
         modelInfos.some((m) => /heuristic|failed|unavailable|AI_INFERENCE/i.test(m)),
       validationFailures: getValidationFailureCount(),
       reasoningEffort:
         llmCfg.provider === "openai" ? llmCfg.openaiReasoningEffort : undefined,
-      inputTokens: ledger.reduce((s, l) => s + l.inputTokensEst, 0),
-      cachedInputTokens: ledger.reduce((s, l) => s + (l.cachedInputTokens ?? 0), 0),
-      outputTokens: ledger.reduce((s, l) => s + l.outputTokensEst, 0),
-      reasoningTokens: ledger.reduce((s, l) => s + (l.reasoningTokens ?? 0), 0),
-      cacheSavingsUsd: Number(
-        ledger.reduce((s, l) => s + (l.cacheSavingsUsd ?? 0), 0).toFixed(6),
-      ),
+      inputTokens: runCost.inputTokens,
+      cachedInputTokens: runCost.cachedInputTokens,
+      outputTokens: runCost.outputTokens,
+      reasoningTokens: runCost.reasoningTokens,
+      cacheSavingsUsd: Number(runCost.cacheSavingsUsd.toFixed(6)),
       spendingLimitUsd: usageTotals.limitUsd,
       remainingBudgetUsd: usageTotals.remainingUsd,
+      cumulativeSpendUsd: usageTotals.spentUsd,
+      runtimeProvider: llmCfg.provider,
+      runtimeModel:
+        llmCfg.provider === "ollama" ? llmCfg.ollamaModel : llmCfg.openaiModel,
+      costScope: "edition" as const,
     };
 
     writeProgress({

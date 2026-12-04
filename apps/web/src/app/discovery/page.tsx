@@ -3,14 +3,15 @@ import { EditionBanner } from "@/components/EditionBanner";
 import { SiteHeader } from "@/components/SiteHeader";
 import { EmptyState } from "@/components/StatusBlock";
 import { StoryCard } from "@/components/StoryCard";
-import { getEditionItems, getNotifications } from "@/lib/data";
+import { getEditionItems, getNotifications, getPipelineMetrics } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
 export default async function DiscoveryPage() {
-  const [{ edition, items }, notifications] = await Promise.all([
+  const [{ edition, items }, notifications, metrics] = await Promise.all([
     getEditionItems("discovery"),
     getNotifications(),
+    getPipelineMetrics(),
   ]);
   const unread = notifications.filter((n) => !n.read).length;
 
@@ -50,21 +51,44 @@ export default async function DiscoveryPage() {
                     variant={index === 0 ? "lead" : "standard"}
                     experience="discovery"
                   />
-                  {item.analysis.discoveryAngle ? (
-                    <aside className="discovery-aside animate-rise">
-                      <p style={{ marginTop: 0 }}>
-                        <strong>Why it may be overlooked.</strong>{" "}
-                        {item.analysis.discoveryAngle.whyOverlooked}
-                      </p>
-                      <p>
-                        <strong>Curiosity, not bait.</strong>{" "}
-                        {item.analysis.discoveryAngle.curiosityHook}
-                      </p>
-                      {item.analysis.discoveryAngle.positiveOrConstructive ? (
-                        <span className="badge accent">Constructive / positive angle</span>
-                      ) : null}
-                    </aside>
-                  ) : null}
+                  {(() => {
+                    const angle = item.analysis.discoveryAngle;
+                    if (!angle) return null;
+                    const why = angle.whyOverlooked?.trim() ?? "";
+                    const curiosity = angle.curiosityHook?.trim() ?? "";
+                    const worldview = angle.worldviewExpansion?.trim() ?? "";
+                    if (
+                      why.length < 12 &&
+                      curiosity.length < 24 &&
+                      worldview.length < 12
+                    ) {
+                      return null;
+                    }
+                    return (
+                      <aside className="discovery-aside animate-rise">
+                        {why.length >= 12 ? (
+                          <p style={{ marginTop: 0 }}>
+                            <strong>Why it may be overlooked.</strong> {why}
+                          </p>
+                        ) : null}
+                        {curiosity.length >= 24 ? (
+                          <p>
+                            <strong>From the reporting.</strong> {curiosity}
+                          </p>
+                        ) : null}
+                        {worldview.length >= 12 ? (
+                          <p>
+                            <strong>Worldview expansion.</strong> {worldview}
+                          </p>
+                        ) : null}
+                        {angle.positiveOrConstructive ? (
+                          <span className="badge accent">
+                            Constructive / positive angle
+                          </span>
+                        ) : null}
+                      </aside>
+                    );
+                  })()}
                 </div>
               ))}
             </div>
@@ -74,6 +98,8 @@ export default async function DiscoveryPage() {
               isFixture={edition?.isFixture}
               warnings={(edition?.warningsJson as string[]) ?? []}
               analysisModes={items.map((i) => i.analysis.analysisMode)}
+              metrics={metrics}
+              editionVersion={edition?.version}
             />
           </>
         )}

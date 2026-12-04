@@ -261,6 +261,11 @@ export const StoryAnalysisSchema = z.object({
   whatHappened: z.string().min(1),
   whyItMatters: z.string().min(1),
   implications: z.string().min(1),
+  /**
+   * Signal editorial headline — names the central development.
+   * Prefer over publisher/RSS canonicalTitle when present.
+   */
+  headline: z.string().min(1).optional(),
   claims: z.array(EpistemicClaimSchema).min(1),
   framing: FramingAnalysisSchema,
   sourceLeans: z.array(SourceLeanIndicatorSchema).default([]),
@@ -531,9 +536,11 @@ export const PipelineMetricsSchema = z.object({
     .default([]),
   llm: z
     .object({
+      /** Provider that generated this edition's analyses (from modelInfo), not live runtime. */
       provider: z.string(),
       calls: z.number().int().nonnegative(),
       cacheHits: z.number().int().nonnegative(),
+      /** Edition-scoped inference spend for this pipeline run. */
       estimatedCostUsd: z.number().nonnegative(),
       totalLatencyMs: z.number().nonnegative(),
       degraded: z.boolean(),
@@ -548,6 +555,12 @@ export const PipelineMetricsSchema = z.object({
       cacheSavingsUsd: z.number().nonnegative().optional(),
       spendingLimitUsd: z.number().nonnegative().optional(),
       remainingBudgetUsd: z.number().nonnegative().optional(),
+      /** Cumulative experiment spend across runs (usage store) — not this edition alone. */
+      cumulativeSpendUsd: z.number().nonnegative().optional(),
+      /** Configured runtime provider at metrics write time (may differ from edition). */
+      runtimeProvider: z.string().optional(),
+      runtimeModel: z.string().optional(),
+      costScope: z.enum(["edition", "cumulative_mixed"]).default("edition"),
     })
     .optional(),
   /**

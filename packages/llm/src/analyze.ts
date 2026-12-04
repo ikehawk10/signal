@@ -5,12 +5,14 @@ import {
   type EvidencePacket,
   type StoryAnalysis,
   buildEvidenceIntegrity,
+  deriveEditorialHeadline,
   enrichAnalysisFromPacket,
   filterFabricatedHorizonForecasts,
   filterGroundedCitations,
   heuristicFraming,
   lookupSourceLean,
   projectStoryLayers,
+  sanitizeReaderProse,
   sanitizeUntrustedText,
   validateClaimCitations,
 } from "@signal/domain";
@@ -230,12 +232,19 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
     }
   });
 
+  const derivedHeadline = deriveEditorialHeadline({
+    clusterTitle: input.clusterTitle,
+    packet: input.evidencePacket,
+    whatHappened: what,
+    sources: input.sources,
+  });
   const analysis = StoryAnalysisSchema.parse({
     whatHappened: what,
     whyItMatters: short
       ? cleanNarrativeProse(whyItMatters.split(".")[0] + ".", 220, allowedUrls)
       : whyItMatters,
     implications,
+    headline: derivedHeadline.headline,
     claims,
     framing,
     sourceLeans,
@@ -274,7 +283,8 @@ function heuristicAnalyze(input: AnalyzeInput): AnalyzeResult {
         }
       : undefined,
     discoveryAngle: input.experienceHints?.discovery
-      ? discoveryAngleFor(primary.title, primary.snippet, input.topics)
+      ? discoveryAngleFor(primary.title, primary.snippet, input.topics) ??
+        undefined
       : undefined,
     layers: undefined,
     analysisMode: "heuristic",
@@ -374,9 +384,11 @@ export function coerceLlmAnalysisJson(raw: unknown): unknown {
   const what = joinStringField(o.whatHappened);
   const why = joinStringField(o.whyItMatters);
   const impl = joinStringField(o.implications);
+  const headline = joinStringField(o.headline);
   if (what !== undefined) o.whatHappened = what;
   if (why !== undefined) o.whyItMatters = why;
   if (impl !== undefined) o.implications = impl;
+  if (headline !== undefined) o.headline = headline;
 
   if (!o.framing || typeof o.framing !== "object") {
     o.framing = {
@@ -512,21 +524,32 @@ function finalizeLlmAnalysis(
   const maxWhy = depth === "short" ? 220 : depth === "deep" ? 480 : 420;
   const maxImpl = depth === "short" ? 220 : depth === "deep" ? 480 : 420;
 
-  analysis.whatHappened = cleanNarrativeProse(
-    analysis.whatHappened,
+  analysis.whatHappened = sanitizeReaderProse(
+    cleanNarrativeProse(analysis.whatHappened, maxWhat, allowedUrls),
     maxWhat,
-    allowedUrls,
   );
-  analysis.whyItMatters = cleanNarrativeProse(
-    analysis.whyItMatters,
+  analysis.whyItMatters = sanitizeReaderProse(
+    cleanNarrativeProse(analysis.whyItMatters, maxWhy, allowedUrls),
     maxWhy,
-    allowedUrls,
   );
-  analysis.implications = cleanNarrativeProse(
-    analysis.implications,
+  analysis.implications = sanitizeReaderProse(
+    cleanNarrativeProse(analysis.implications, maxImpl, allowedUrls),
     maxImpl,
-    allowedUrls,
   );
+  if (analysis.headline) {
+    analysis.headline = sanitizeReaderProse(analysis.headline, 120);
+  } else {
+    const derived = deriveEditorialHeadline({
+      clusterTitle: input.clusterTitle,
+      packet: input.evidencePacket,
+      whatHappened: analysis.whatHappened,
+      sources: input.sources,
+    });
+    analysis.headline = derived.headline;
+    if (derived.warnings.length) {
+      analysis.warnings = [...(analysis.warnings ?? []), ...derived.warnings];
+    }
+  }
   if (analysis.discoveryAngle) {
     analysis.discoveryAngle = {
       ...analysis.discoveryAngle,
@@ -947,28 +970,32 @@ function predictionLinesFrom(sources: AnalyzeSource[]): string[] {
   return lines;
 }
 
+/**
+ * Discovery education — only emit when a concrete snippet supports it.
+ * Never invent generic "overlooked / curiosity" boilerplate.
+ */
 function discoveryAngleFor(
   title: string,
   snippet: string,
-  topics: string[],
+  _topics: string[],
 ): {
   whyOverlooked: string;
   curiosityHook: string;
   positiveOrConstructive: boolean;
-  worldviewExpansion: string;
-} {
-  const constructive = /restor|digitiz|recover|community|pilot|online for public|reflective/i.test(
+  worldviewExpansion?: string;
+} | null {
+  const constructive = /restor|digitiz|recover|community|pilot|online for public|reflective|open-source|peer[- ]reviewed/i.test(
     `${title} ${snippet}`,
   );
-  const hookDetail = cleanNarrativeProse(snippet || title, 160, []);
+  const hookDetail = cleanNarrativeProse(snippet, 160, []);
+  // Suppress when snippet is empty/thin — UI should omit the aside entirely.
+  if (!hookDetail || hookDetail.length < 28) {
+    return null;
+  }
+  // Concrete excerpt only — no generic overlooked/curiosity templates.
   return {
-    whyOverlooked: `“${focalPhraseFromTitle(title, 100)}” sits outside breaking-news tempo${topics.length ? ` (${topics.join(", ")})` : ""}, so aggregators under-weight it relative to conflict and markets.`,
-    curiosityHook: constructive
-      ? `Constructive detail worth noticing: ${hookDetail}`
-      : `An under-covered angle: ${hookDetail}`,
+    whyOverlooked: "",
+    curiosityHook: hookDetail,
     positiveOrConstructive: constructive,
-    worldviewExpansion: constructive
-      ? "Shows constructive capacity outside the usual conflict/markets frame."
-      : "Offers an unfamiliar angle that counters a narrow news diet.",
   };
 }

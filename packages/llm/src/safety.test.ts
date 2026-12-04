@@ -64,6 +64,23 @@ describe("commercial inference safety", () => {
     expect(src).toMatch(/getRunLedgerDelta/);
   });
 
+  it("pipeline scopes edition inference costs via beginRunMetrics", () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const src = fs.readFileSync(
+      path.join(here, "../../../apps/worker/src/pipeline.ts"),
+      "utf8",
+    );
+    expect(src).toMatch(/beginRunMetrics/);
+    expect(src).toMatch(/getRunLedgerDelta/);
+    expect(src).toMatch(/summarizeRunLedger/);
+    expect(src).toMatch(/cumulativeSpendUsd/);
+    expect(src).toMatch(/runtimeProvider/);
+    expect(src).toMatch(/researchQueriesForTier/);
+    expect(src).toMatch(/shouldIssuePaidResearch/);
+    expect(src).toMatch(/accountEditionResearchSpend/);
+    expect(src).toMatch(/search_cached_packet_cost/);
+  });
+
   it("benchmark CLI source never calls resetCostLedgerForTests", () => {
     const here = path.dirname(fileURLToPath(import.meta.url));
     const src = fs.readFileSync(path.join(here, "cli-benchmark.ts"), "utf8");

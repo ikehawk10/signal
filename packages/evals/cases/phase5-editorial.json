@@ -1,0 +1,43 @@
+[
+  {
+    "id": "nvidia_senate_smuggling_packet_synthesis",
+    "tags": ["phase5", "editorial", "synthesis", "synthetic"],
+    "_meta": {
+      "label": "synthetic",
+      "notLiveReplay": true,
+      "note": "Representative of edition-v5/v6 Nvidia lead quality failures. Uses synthetic packet — not a persisted live packet replay (none available on worker VMs)."
+    },
+    "clusterTitle": "Nvidia executives face Senate questions on AI chip smuggling",
+    "topics": ["technology", "security"],
+    "packetFixture": "nvidia-senate-smuggling-packet.synthetic.json",
+    "rssAnalysis": {
+      "whatHappened": "Nvidia executives faced Senate questions on whether restricted AI chips are being smuggled to barred buyers.",
+      "whyItMatters": "Export-control credibility and AI accelerator access both hinge on diversion enforcement.",
+      "implications": "Watch follow-up legislation and company compliance disclosures."
+    },
+    "expectations": {
+      "requireCoherentSynthesis": true,
+      "requireOriginalHeadline": true,
+      "forbidAppendOnlyLabels": true,
+      "requireContextDisagreementWatch": true,
+      "forbidPublisherPrefixedNarrative": true,
+      "preserveWhatHappenedEvent": true,
+      "minInformationGainTokens": ["post-sale diversion", "porous", "Watch next"]
+    }
+  },
+  {
+    "id": "raw_markup_and_entity_cleanup",
+    "tags": ["phase5", "editorial", "readability", "synthetic"],
+    "_meta": {
+      "label": "synthetic",
+      "notLiveReplay": true
+    },
+    "dirtyProse": "Reuters: Accelerators reach restricted users via &amp; third-country routes&hellip;\n\n| Claim | Status |\n| --- | --- |\n| Diversion | alleged |\n\nReuters: Accelerators reach restricted users via &amp; third-country routes&hellip;",
+    "expectations": {
+      "forbidHtmlEntities": true,
+      "forbidMarkdownTables": true,
+      "forbidDuplicatedParagraphs": true,
+      "forbidPublisherPrefix": true
+    }
+  }
+]

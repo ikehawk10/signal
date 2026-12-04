@@ -18,6 +18,13 @@ import { projectHorizonNotes } from "./horizon.js";
 import { classifyNarrativeChange, type NarrativeCandidate, type NarrativeKnowledge } from "./narrative-memory.js";
 import { projectStoryLayers, withProjectedLayers } from "./story-layers.js";
 import type { RankableStory } from "./personalization.js";
+import {
+  deriveEditorialHeadline,
+  isEmptyDiscoverySection,
+  isUnsupportedCuriosityPrompt,
+  sanitizeReaderProse,
+  synthesizeBriefingFromPacket,
+} from "./editorial-synthesis.js";
 
 export type PacketEnrichment = {
   analysis: StoryAnalysis;
@@ -123,19 +130,23 @@ export function enrichAnalysisFromPacket(
     };
   }
 
-  // Briefing-visible synthesis: weave researched watchpoints into implications
-  // when the packet has substance the RSS-only prose did not already cover.
+  // Briefing-visible synthesis: coherent packet-grounded narrative (not append-only).
   if (usable) {
     const briefingLift = liftBriefingFromPacket(next, effective);
     next = {
       ...next,
+      whatHappened: briefingLift.whatHappened,
       whyItMatters: briefingLift.whyItMatters,
       implications: briefingLift.implications,
+      headline: briefingLift.headline ?? next.headline,
+      discoveryAngle: scrubDiscoveryAngle(next.discoveryAngle),
     };
     warnings.push(
       ...briefingLift.warnings,
       `RESEARCH_PACKET_CONSUMED:${effective.packetId}:${effective.coverageLabel}:${effective.sufficiency}`,
     );
+  } else if (next.discoveryAngle) {
+    next = { ...next, discoveryAngle: scrubDiscoveryAngle(next.discoveryAngle) };
   }
 
   // Re-project layers after horizon merge + briefing lift.
@@ -192,75 +203,107 @@ function uniqueLines(lines: string[]): string[] {
   return out;
 }
 
-function alreadyReflects(haystack: string, needle: string): boolean {
-  const h = haystack.toLowerCase();
-  const n = needle.toLowerCase().replace(/\s+/g, " ").trim();
-  if (n.length < 24) return h.includes(n);
-  return h.includes(n.slice(0, Math.min(48, n.length)));
-}
-
 /**
  * Deterministic briefing lift from a researched packet — used when LLM prompts
  * could not run or still paraphrase headlines. Never invents facts.
+ * Phase 5: coherent synthesis (what / why / implications / headline) instead of
+ * append-only Context:/Disagreement:/Watch: fragments.
  */
 export function liftBriefingFromPacket(
   analysis: StoryAnalysis,
   packet: EvidencePacket,
 ): {
+  whatHappened: string;
   whyItMatters: string;
   implications: string;
+  headline?: string;
   warnings: string[];
 } {
-  const warnings: string[] = [];
-  let why = analysis.whyItMatters.trim();
-  let impl = analysis.implications.trim();
-
-  const contextLine = packet.historicalContext[0]?.trim();
-  if (contextLine && !alreadyReflects(`${why} ${impl}`, contextLine)) {
-    const clause = stripPublisherPrefix(contextLine);
-    why = `${why} Context: ${clause}`;
-    warnings.push("BRIEFING_LIFTED:historical_context");
-  }
-
-  const supportLine = packet.supportingEvidence[0]?.trim();
-  if (
-    supportLine &&
-    !contextLine &&
-    !alreadyReflects(`${why} ${impl}`, supportLine)
-  ) {
-    const clause = stripPublisherPrefix(supportLine);
-    why = `${why} Evidence: ${clause}`;
-    warnings.push("BRIEFING_LIFTED:supporting_evidence");
-  }
-
-  const conflict = packet.conflictingEvidence[0]?.trim();
-  if (conflict && !alreadyReflects(impl, conflict)) {
-    impl = `${impl} Disagreement: ${stripPublisherPrefix(conflict)}`;
-    warnings.push("BRIEFING_LIFTED:conflicting_evidence");
-  }
-
-  const watch = packet.unresolvedQuestions.find(
-    (q) =>
-      !/coverage completeness is not factual verification/i.test(q) &&
-      !alreadyReflects(impl, q),
+  const synth = synthesizeBriefingFromPacket(analysis, packet);
+  // Keep legacy warning tags so existing DevPanel / tests still see lift signals.
+  const legacyTags = synth.warnings.map((w) =>
+    w.startsWith("BRIEFING_SYNTH:historical_context")
+      ? "BRIEFING_LIFTED:historical_context"
+      : w.startsWith("BRIEFING_SYNTH:supporting_evidence")
+        ? "BRIEFING_LIFTED:supporting_evidence"
+        : w.startsWith("BRIEFING_SYNTH:disagreement")
+          ? "BRIEFING_LIFTED:conflicting_evidence"
+          : w.startsWith("BRIEFING_SYNTH:watch_next")
+            ? "BRIEFING_LIFTED:unresolved_question"
+            : w,
   );
-  if (watch) {
-    impl = `${impl} Watch: ${watch}`;
-    warnings.push("BRIEFING_LIFTED:unresolved_question");
-  }
-
   return {
-    whyItMatters: why.slice(0, 720),
-    implications: impl.slice(0, 720),
-    warnings,
+    whatHappened: synth.whatHappened,
+    whyItMatters: synth.whyItMatters,
+    implications: synth.implications,
+    headline: synth.headline,
+    warnings: legacyTags,
   };
 }
 
-function stripPublisherPrefix(line: string): string {
+const GENERIC_DISCOVERY_RE =
+  /\b(sits outside breaking-news tempo|aggregators under-weight|outside the briefing core|concrete under-covered detail|curiosity,? not bait|overlooked stories? in the latest edition|verify evidence before treating as settled|offers an unfamiliar angle that counters a narrow news diet|shows constructive capacity outside the usual)\b/i;
+
+function scrubDiscoveryAngle(
+  angle: StoryAnalysis["discoveryAngle"],
+): StoryAnalysis["discoveryAngle"] | undefined {
+  if (!angle) return undefined;
+  const whyRaw = sanitizeReaderProse(angle.whyOverlooked ?? "", 280);
+  const curiosityRaw = sanitizeReaderProse(angle.curiosityHook ?? "", 240);
+  const worldviewRaw = angle.worldviewExpansion
+    ? sanitizeReaderProse(angle.worldviewExpansion, 240)
+    : "";
+
+  const whyOverlooked =
+    !isEmptyDiscoverySection(whyRaw) &&
+    !isUnsupportedCuriosityPrompt(whyRaw) &&
+    !GENERIC_DISCOVERY_RE.test(whyRaw)
+      ? whyRaw
+      : undefined;
+  const curiosityHook =
+    !isUnsupportedCuriosityPrompt(curiosityRaw) &&
+    !GENERIC_DISCOVERY_RE.test(curiosityRaw)
+      ? curiosityRaw
+      : undefined;
+  const worldviewExpansion =
+    !isEmptyDiscoverySection(worldviewRaw) &&
+    !GENERIC_DISCOVERY_RE.test(worldviewRaw)
+      ? worldviewRaw
+      : undefined;
+
+  // Suppress the whole block when nothing substantive remains — no generic fillers.
+  if (!whyOverlooked && !curiosityHook && !worldviewExpansion) {
+    return undefined;
+  }
+
+  return {
+    // Keep required string fields, but leave unsupported ones empty so the UI
+    // can suppress them — never invent generic curiosity / overlooked copy.
+    whyOverlooked: whyOverlooked ?? "",
+    curiosityHook: curiosityHook ?? "",
+    positiveOrConstructive: angle.positiveOrConstructive,
+    worldviewExpansion,
+  };
+}
+
+/** Test helper — true when discovery scrub would drop generic fallback copy. */
+export function isGenericDiscoveryCopy(text: string | undefined): boolean {
+  if (!text?.trim()) return true;
+  return (
+    isEmptyDiscoverySection(text) ||
+    isUnsupportedCuriosityPrompt(text) ||
+    GENERIC_DISCOVERY_RE.test(text)
+  );
+}
+
+/** @deprecated Prefer sanitizeReaderProse / stripPublisherPrefix from editorial-synthesis. */
+export function stripPublisherPrefixLegacy(line: string): string {
   const idx = line.indexOf(": ");
   if (idx > 0 && idx < 48) return line.slice(idx + 2).trim();
   return line.trim();
 }
+
+export { deriveEditorialHeadline, sanitizeReaderProse };
 
 export type FollowingPacketAssessment = {
   decision: ReturnType<typeof classifyNarrativeChange>;

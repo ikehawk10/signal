@@ -63,7 +63,7 @@ export function DevPanel({
               </li>
               {metrics.llm ? (
                 <li>
-                  LLM <code>{metrics.llm.provider}</code>
+                  Edition LLM <code>{metrics.llm.provider}</code>
                   {metrics.llm.model ? (
                     <>
                       {" "}
@@ -71,9 +71,28 @@ export function DevPanel({
                     </>
                   ) : null}{" "}
                   · calls <code>{metrics.llm.calls}</code> · cache{" "}
-                  <code>{metrics.llm.cacheHits}</code>                   · ~$
-                  <code>{metrics.llm.estimatedCostUsd.toFixed(4)}</code> ·{" "}
-                  <code>{metrics.llm.totalLatencyMs}ms</code>
+                  <code>{metrics.llm.cacheHits}</code> · this edition ~$
+                  <code>{metrics.llm.estimatedCostUsd.toFixed(4)}</code>
+                  {typeof metrics.llm.cumulativeSpendUsd === "number" ? (
+                    <>
+                      {" "}
+                      · cumulative ~$
+                      <code>{metrics.llm.cumulativeSpendUsd.toFixed(4)}</code>
+                    </>
+                  ) : null}
+                  {metrics.llm.runtimeProvider &&
+                  metrics.llm.runtimeProvider !== metrics.llm.provider ? (
+                    <>
+                      {" "}
+                      · runtime now <code>{metrics.llm.runtimeProvider}</code>
+                      {metrics.llm.runtimeModel ? (
+                        <>
+                          /<code>{metrics.llm.runtimeModel}</code>
+                        </>
+                      ) : null}
+                    </>
+                  ) : null}{" "}
+                  · <code>{metrics.llm.totalLatencyMs}ms</code>
                   {typeof metrics.llm.validationFailures === "number" ? (
                     <>
                       {" "}
@@ -184,10 +203,12 @@ export function DevPanel({
                       {" · "}cost stages{" "}
                       <code>
                         {metrics.phase4.costByStage
-                          .map(
-                            (s) =>
-                              `${s.stage}:$${s.spentUsd.toFixed(4)}`,
-                          )
+                          .map((s) => {
+                            const scope = /cumulative/i.test(s.stage)
+                              ? "cum"
+                              : "edition";
+                            return `${s.stage}(${scope}):$${s.spentUsd.toFixed(4)}`;
+                          })
                           .join(" · ")}
                       </code>
                     </>
