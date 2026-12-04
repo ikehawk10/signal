@@ -28,6 +28,9 @@ import {
   classifyRelation,
   clusterArticles,
   composeTrendIntelligence,
+  HORIZON_RETIRED_STATUS,
+  planStaleHorizonRetirements,
+  priorTrendKeysFromDump,
   contentHash,
   discoverAllPrimary,
   durableEventKey,
@@ -1459,25 +1462,51 @@ async function persistHorizonTrends(args: {
     .from(schema.horizonTrends)
     .where(eq(schema.horizonTrends.userId, userId));
   const byKey = new Map(existingTrends.map((t) => [t.stableKey, t]));
-  const priorTrendKeys = new Map(
-    existingTrends.map((t) => [
-      t.stableKey,
-      (t.status as HorizonEntry["lifecycle"]) || "stable",
-    ]),
-  );
+
+  // Continuity only from still-eligible, non-retired trends — never revive
+  // commemorative / award packaging solely because a historical row exists.
+  const priorTrendKeys = priorTrendKeysFromDump({
+    horizonTrends: existingTrends.map((t) => ({
+      stableKey: t.stableKey,
+      title: t.title,
+      status: t.status,
+      entryJson: t.entryJson,
+      topicsJson: t.topicsJson,
+    })),
+  });
 
   const analysisMap = new Map<string, StoryAnalysis>();
   for (const [id, raw] of analysisByCluster) {
     analysisMap.set(id, raw as StoryAnalysis);
   }
 
+  // Enrich selection inputs with narrative continuity flags (same as export).
+  const narrativeEvents = await db.select().from(schema.narrativeEvents);
+  const previouslyReported = new Set<string>();
+  const materialUpdate = new Set<string>();
+  for (const ev of narrativeEvents) {
+    if (!ev.clusterId) continue;
+    if (ev.kind === "previously_reported") previouslyReported.add(ev.clusterId);
+    if (ev.kind === "material_update") materialUpdate.add(ev.clusterId);
+  }
+  const enrichedRankable = rankable.map((r) => ({
+    ...r,
+    previouslyReported: r.previouslyReported ?? previouslyReported.has(r.id),
+    materialUpdate: r.materialUpdate ?? materialUpdate.has(r.id),
+  }));
+
   // Distinct trend workflow — multi-event association, not one-story repackaging.
-  const trendEntries = composeTrendIntelligence(rankable, analysisMap, prefs, {
-    briefingIds: briefingIds ?? args.editionTargets.briefing.map((b) => b.id),
-    narratives,
-    priorTrendKeys,
-    maxEntries: HORIZON_ENTRY_MAX,
-  });
+  const trendEntries = composeTrendIntelligence(
+    enrichedRankable,
+    analysisMap,
+    prefs,
+    {
+      briefingIds: briefingIds ?? args.editionTargets.briefing.map((b) => b.id),
+      narratives,
+      priorTrendKeys,
+      maxEntries: HORIZON_ENTRY_MAX,
+    },
+  );
 
   for (const entry of trendEntries) {
     const prior = byKey.get(entry.trendKey);
@@ -1547,6 +1576,38 @@ async function persistHorizonTrends(args: {
         });
       }
     }
+  }
+
+  // Hide stale / newly-ineligible trends from the reader surface without deleting
+  // historical rows or forecast register entries.
+  const retirements = planStaleHorizonRetirements({
+    existing: existingTrends.map((t) => ({
+      stableKey: t.stableKey,
+      title: t.title,
+      status: t.status,
+      entryJson: t.entryJson,
+      topicsJson: t.topicsJson,
+    })),
+    activeTrendKeys: trendEntries.map((e) => e.trendKey),
+  });
+  for (const retirement of retirements) {
+    const prior = byKey.get(retirement.stableKey);
+    if (!prior || prior.status === HORIZON_RETIRED_STATUS) continue;
+    await db
+      .update(schema.horizonTrends)
+      .set({
+        status: HORIZON_RETIRED_STATUS,
+        // Keep entryJson / title / firstSeenAt intact for historical inspection.
+        lastSeenAt: prior.lastSeenAt,
+      })
+      .where(eq(schema.horizonTrends.id, prior.id));
+    await db.insert(schema.horizonTrendEvents).values({
+      trendId: prior.id,
+      editionId,
+      kind: HORIZON_RETIRED_STATUS,
+      summary: `Retired from reader surface: ${retirement.reason}`.slice(0, 240),
+      evidenceJson: [],
+    });
   }
 }
 

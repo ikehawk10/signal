@@ -6,7 +6,9 @@ import {
   associateClustersToTrends,
   briefingHorizonOverlapCount,
   buildHorizonEntry,
+  classifyDevelopmentRelation,
   composeHorizonEntries,
+  countIndependentDevelopments,
   HORIZON_ENTRY_MAX,
   projectHorizonNotes,
   revisitForecastRegister,
@@ -18,7 +20,11 @@ import {
 } from "./horizon.js";
 import {
   composeTrendIntelligence,
+  HORIZON_RETIRED_STATUS,
   isGenericTrendTitle,
+  isPersistedTrendIneligibleForReader,
+  isReaderVisibleHorizonStatus,
+  planStaleHorizonRetirements,
   replayTrendIntelligenceFromDump,
   synthesizeTrendHeadline,
 } from "./horizon-trends.js";
@@ -526,7 +532,7 @@ describe("composeTrendIntelligence", () => {
       },
       prefs,
     });
-    expect(replayed).toEqual([]);
+    expect(replayed.entries).toEqual([]);
   });
 
   it("does not pad Horizon with single weak candidates to fill a quota", () => {
@@ -554,5 +560,306 @@ describe("composeTrendIntelligence", () => {
       prefs,
     );
     expect(weakOnly).toEqual([]);
+  });
+
+  it("round-trips a synthetic edition dump through export-shaped replay", () => {
+    // No founder edition-v7 dump is mounted in this environment — fixture is synthetic.
+    const chipA = {
+      id: "chips-a",
+      title: "Chipmakers expand multi-year capacity under export regulation",
+      topics: ["technology"],
+      globalImportance: 0.74,
+      summary:
+        "Semiconductor supply-chain realignment spans fabrication policy and capacity.",
+      sourceCount: 2,
+      previouslyReported: true,
+      materialUpdate: false,
+      publishers: ["ExA", "ExB"],
+    };
+    const chipB = {
+      id: "chips-b",
+      title: "Export controls reshape semiconductor fabrication investment",
+      topics: ["technology"],
+      globalImportance: 0.72,
+      summary:
+        "Ongoing trajectory: allied regulators diverge on capacity and trade corridor rules.",
+      sourceCount: 2,
+      previouslyReported: false,
+      materialUpdate: true,
+      publishers: ["ExC"],
+    };
+    const dump = {
+      _meta: {
+        synthetic: true,
+        limitation:
+          "Synthetic fixture — local edition-v7 data was not accessible in this environment.",
+        noPaidCalls: true,
+        readOnly: true,
+      },
+      prefs,
+      briefingIds: [] as string[],
+      stories: [chipA, chipB],
+      analyses: {
+        [chipA.id]: analysisFixture({
+          whatHappened: chipA.summary,
+          headline: "Semiconductor capacity race hardens under export rules",
+          horizonNotes: {
+            facts: ["Foundries announced multi-year capacity expansions."],
+            structuralChanges: [
+              "Allied export controls are forcing a multi-year semiconductor capacity realignment.",
+            ],
+            emergingTrends: ["Capex shifts toward trusted fabrication nodes."],
+            competingPerspectives: ["Optimistic vs fragmented standards."],
+            monitoringSignals: ["Track quarterly wafer starts."],
+            uncertainty: [],
+            expertPredictions: [],
+            aiAnalysis: [],
+            forecasts: [],
+          },
+        }),
+        [chipB.id]: analysisFixture({ whatHappened: chipB.summary }),
+      },
+      horizonTrends: [],
+    };
+
+    const direct = composeTrendIntelligence(
+      dump.stories,
+      new Map(Object.entries(dump.analyses)),
+      prefs,
+      { briefingIds: dump.briefingIds },
+    );
+    const replayed = replayTrendIntelligenceFromDump(dump);
+    expect(replayed.stories[0]?.sourceCount).toBe(2);
+    expect(replayed.stories[0]?.previouslyReported).toBe(true);
+    expect(replayed.stories[1]?.materialUpdate).toBe(true);
+    expect(replayed.entries.map((e) => e.trendKey)).toEqual(
+      direct.map((e) => e.trendKey),
+    );
+    expect(replayed.entries.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("stale Horizon trend retirement", () => {
+  it("retires previously published IEEE anniversary and Apple award entries without deleting them", () => {
+    const ieeeEntry = {
+      trendKey: "trend:technology+ieee",
+      title: "IEEE Spectrum celebrates 60 years of innovation",
+      emergingDevelopment:
+        "A commemorative anniversary look back over years of engineering coverage.",
+      whyItMattersOverTime: "Retrospective packaging, not a structural shift.",
+      recentChange: "",
+      supportingEvidence: ["Hall of fame moments highlighted."],
+      disagreements: [],
+      plausibleFutures: [],
+      watchNext: [],
+      eligibilityKinds: ["persistent_pattern" as const],
+      lifecycle: "emerging" as const,
+      clusterIds: ["ieee-1"],
+      facts: [],
+      forecasts: [],
+    };
+    const appleEntry = {
+      trendKey: "trend:technology+app",
+      title: "Apple names Quiet Focus App of the Year",
+      emergingDevelopment:
+        "The App Store awards ceremony named Quiet Focus best app of the year.",
+      whyItMattersOverTime: "Award packaging is an isolated news event.",
+      recentChange: "",
+      supportingEvidence: [],
+      disagreements: [],
+      plausibleFutures: [],
+      watchNext: [],
+      eligibilityKinds: ["technological_development" as const],
+      lifecycle: "stable" as const,
+      clusterIds: ["apple-1"],
+      facts: [],
+      forecasts: [],
+    };
+
+    expect(
+      isPersistedTrendIneligibleForReader({
+        title: ieeeEntry.title,
+        entry: ieeeEntry,
+        status: "emerging",
+      }),
+    ).toBe(true);
+    expect(
+      isPersistedTrendIneligibleForReader({
+        title: appleEntry.title,
+        entry: appleEntry,
+        status: "stable",
+      }),
+    ).toBe(true);
+
+    const retirements = planStaleHorizonRetirements({
+      existing: [
+        {
+          stableKey: ieeeEntry.trendKey,
+          title: ieeeEntry.title,
+          status: "emerging",
+          entryJson: ieeeEntry,
+        },
+        {
+          stableKey: appleEntry.trendKey,
+          title: appleEntry.title,
+          status: "stable",
+          entryJson: appleEntry,
+        },
+        {
+          stableKey: "trend:technology+chip+export",
+          title: "Semiconductor capacity realignment",
+          status: "stable",
+          entryJson: {
+            title: "Semiconductor capacity realignment",
+            emergingDevelopment:
+              "Multi-year export controls continue to reshape fabrication investment.",
+          },
+        },
+      ],
+      activeTrendKeys: ["trend:technology+chip+export"],
+    });
+
+    expect(retirements.map((r) => r.stableKey).sort()).toEqual(
+      [ieeeEntry.trendKey, appleEntry.trendKey].sort(),
+    );
+    expect(isReaderVisibleHorizonStatus(HORIZON_RETIRED_STATUS)).toBe(false);
+    expect(isReaderVisibleHorizonStatus("stable")).toBe(true);
+
+    const replayed = replayTrendIntelligenceFromDump({
+      _meta: {
+        synthetic: true,
+        limitation: "Synthetic prior-edition Horizon rows (no live v7 dump).",
+      },
+      prefs,
+      stories: [],
+      analyses: {},
+      horizonTrends: [
+        {
+          stableKey: ieeeEntry.trendKey,
+          title: ieeeEntry.title,
+          status: "emerging",
+          entryJson: ieeeEntry,
+        },
+        {
+          stableKey: appleEntry.trendKey,
+          title: appleEntry.title,
+          status: "stable",
+          entryJson: appleEntry,
+        },
+      ],
+    });
+    expect(replayed.entries).toEqual([]);
+    expect(replayed.retirements.map((r) => r.stableKey).sort()).toEqual(
+      [ieeeEntry.trendKey, appleEntry.trendKey].sort(),
+    );
+  });
+});
+
+describe("trend evidence independence", () => {
+  it("does not treat duplicate-event coverage as multi-event structural support", () => {
+    const wireA = {
+      id: "fed-a",
+      title: "Fed holds rates steady as inflation cools slightly",
+      topics: ["business", "economy"],
+      globalImportance: 0.8,
+      summary: "The Federal Reserve held rates steady after inflation cooled slightly.",
+      sourceCount: 4,
+    };
+    const wireB = {
+      id: "fed-b",
+      title: "Federal Reserve holds rates steady as inflation cools",
+      topics: ["business", "economy"],
+      globalImportance: 0.79,
+      summary:
+        "Federal Reserve officials held rates steady after inflation cooled slightly this month.",
+      sourceCount: 3,
+    };
+    expect(classifyDevelopmentRelation(wireA, wireB)).toBe("same_event");
+    expect(countIndependentDevelopments([wireA, wireB])).toBe(1);
+
+    const composed = composeTrendIntelligence(
+      [wireA, wireB],
+      new Map([
+        [
+          wireA.id,
+          analysisFixture({
+            whatHappened: wireA.summary,
+            whyItMatters: "Near-term policy decision.",
+            horizonNotes: undefined,
+          }),
+        ],
+        [
+          wireB.id,
+          analysisFixture({
+            whatHappened: wireB.summary,
+            whyItMatters: "Near-term policy decision.",
+            horizonNotes: undefined,
+          }),
+        ],
+      ]),
+      prefs,
+    );
+    expect(composed).toEqual([]);
+  });
+
+  it("does not merge unrelated same-topic articles into one structural trend", () => {
+    const aiChip = {
+      id: "ai-chip",
+      title: "Chipmakers expand multi-year capacity under export regulation",
+      topics: ["technology"],
+      globalImportance: 0.74,
+      summary:
+        "Semiconductor supply-chain realignment spans fabrication policy and capacity.",
+      sourceCount: 2,
+    };
+    const aiPhoto = {
+      id: "ai-photo",
+      title: "Photo app adds playful AI stickers for weekend sharing",
+      topics: ["technology"],
+      globalImportance: 0.55,
+      summary: "A consumer camera app shipped novelty AI stickers for social posts.",
+      sourceCount: 2,
+    };
+    expect(classifyDevelopmentRelation(aiChip, aiPhoto)).toBe("unrelated");
+
+    const composed = composeTrendIntelligence(
+      [aiChip, aiPhoto],
+      new Map([
+        [
+          aiChip.id,
+          analysisFixture({
+            whatHappened: aiChip.summary,
+            headline: "Semiconductor capacity race hardens under export rules",
+            horizonNotes: {
+              facts: ["Foundries announced multi-year capacity expansions."],
+              structuralChanges: [
+                "Allied export controls are forcing a multi-year semiconductor capacity realignment.",
+              ],
+              emergingTrends: ["Capex shifts toward trusted fabs."],
+              competingPerspectives: [],
+              monitoringSignals: ["Track wafer starts."],
+              uncertainty: [],
+              expertPredictions: [],
+              aiAnalysis: [],
+              forecasts: [],
+            },
+          }),
+        ],
+        [
+          aiPhoto.id,
+          analysisFixture({
+            whatHappened: aiPhoto.summary,
+            whyItMatters: "Minor consumer feature update.",
+            horizonNotes: undefined,
+          }),
+        ],
+      ]),
+      prefs,
+    );
+    // Photo stickers must not inflate chipmaker trend support; alone they are ineligible.
+    expect(composed.every((e) => !/sticker|photo app/i.test(e.title))).toBe(true);
+    expect(
+      composed.every((e) => !e.clusterIds.includes(aiPhoto.id)),
+    ).toBe(true);
   });
 });

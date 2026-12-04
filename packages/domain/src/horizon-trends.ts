@@ -9,10 +9,14 @@ import type {
   Preferences,
   StoryAnalysis,
 } from "./schemas.js";
+import { PreferencesSchema, StoryAnalysisSchema } from "./schemas.js";
 import { sanitizeReaderProse } from "./editorial-synthesis.js";
 import {
+  AWARD_CEREMONY_RE,
+  COMMEMORATIVE_RE,
   assessHorizonEligibility,
   associateClustersToTrends,
+  countIndependentDevelopments,
   HORIZON_ENTRY_MAX,
   projectHorizonNotes,
   suggestNarrativeLink,
@@ -23,15 +27,27 @@ import {
 import { personalRelevance } from "./personalization.js";
 
 // Re-export association helper for callers that import from this module.
-export { associateClustersToTrends };
+export { associateClustersToTrends, countIndependentDevelopments };
 
 const DIAGNOSTIC_RE =
   /\b(PACKET_|RESEARCH_|BRIEFING_|VERIFICATION_|DEGRADED:|INSUFFICIENT_EVIDENCE|UNCERTAIN:|EDITORIAL_|MISLEADING_HEADLINE|Provider |prompt signal-analyze)\b/i;
 
 const PUBLISHER_EXCERPT_RE = /^[\w .&'-]{2,40}:\s+/;
 
-/** Minimum distinct clusters (or prior continuity) to publish a new trend. */
+/** Minimum distinct *independent* developments to publish a new trend. */
 export const TREND_MIN_CLUSTER_SUPPORT = 2;
+
+/** Row statuses that remain visible on the reader Horizon surface. */
+export const HORIZON_READER_VISIBLE_STATUSES = [
+  "emerging",
+  "strengthening",
+  "weakening",
+  "revised",
+  "stable",
+] as const;
+
+/** Persisted but hidden from the reading experience — history retained. */
+export const HORIZON_RETIRED_STATUS = "retired";
 
 export type TrendComposeOptions = {
   briefingIds?: Iterable<string>;
@@ -40,6 +56,20 @@ export type TrendComposeOptions = {
   priorTrendKeys?: Map<string, HorizonLifecycle> | Set<string>;
   maxEntries?: number;
   minClusterSupport?: number;
+};
+
+export type PersistedHorizonTrendRow = {
+  stableKey: string;
+  title: string;
+  status: string;
+  entryJson?: unknown;
+  topicsJson?: unknown;
+};
+
+export type StaleTrendRetirement = {
+  stableKey: string;
+  title: string;
+  reason: string;
 };
 
 /**
@@ -69,15 +99,24 @@ export function composeTrendIntelligence(
   }));
 
   const associations = associateClustersToTrends(enriched).filter((assoc) => {
-    if (assoc.stories.length >= minSupport) return true;
-    if (hasPrior(assoc.trendKey)) return true;
-    // Single-cluster only when continuity + multi-source sustained pattern.
+    const independentCount = countIndependentDevelopments(assoc.stories);
+    if (independentCount >= minSupport) return true;
+    if (hasPrior(assoc.trendKey) && independentCount >= 1) {
+      // Continuity updates require the lead to still clear eligibility — never
+      // revive commemorative / award packaging solely because a prior row exists.
+      const lead = assoc.stories[0];
+      if (!lead) return false;
+      return assessHorizonEligibility(lead).eligible;
+    }
+    // Single-cluster only when continuity + eligible sustained pattern.
+    // Publisher fan-out alone is not enough.
     const only = assoc.stories[0];
     if (!only) return false;
     const elig = assessHorizonEligibility(only);
     return (
       elig.eligible &&
       Boolean(only.previouslyReported || only.materialUpdate) &&
+      elig.kinds.some((k) => k !== "ineligible_isolated_event") &&
       (only.sourceCount ?? 1) >= 2
     );
   });
@@ -112,12 +151,13 @@ function scoreTrendAssociation(
   assoc: TrendAssociation,
   briefingIds: Set<string>,
 ): number {
-  let score = assoc.stories.length * 0.35;
+  let score = countIndependentDevelopments(assoc.stories) * 0.35;
   for (const s of assoc.stories) {
     const elig = assessHorizonEligibility(s);
     score += elig.score * 0.4;
-    score += (s.sourceCount ?? 1) >= 2 ? 0.08 : 0;
     score += s.previouslyReported || s.materialUpdate ? 0.1 : 0;
+    // Publisher count is a weak corroboration hint only — not a primary score driver.
+    score += (s.sourceCount ?? 1) >= 3 ? 0.03 : 0;
     if (briefingIds.has(s.id)) score -= 0.05;
   }
   return score;
@@ -137,6 +177,7 @@ export function buildTrendEntryFromAssociation(
     .filter((a): a is StoryAnalysis => Boolean(a));
   if (!analyses.length) return null;
 
+  const independentCount = countIndependentDevelopments(assoc.stories);
   // Lead analysis = highest-importance story with eligible signal.
   const leadStory = [...assoc.stories].sort(
     (a, b) => b.globalImportance - a.globalImportance,
@@ -149,7 +190,14 @@ export function buildTrendEntryFromAssociation(
     analysis: leadAnalysis,
     summary: leadStory.summary ?? leadAnalysis.whatHappened,
   });
-  if (!eligibility.eligible && assoc.stories.length < TREND_MIN_CLUSTER_SUPPORT) {
+  if (!eligibility.eligible && independentCount < TREND_MIN_CLUSTER_SUPPORT) {
+    return null;
+  }
+  // Hard stop: commemorative / award leads never publish even inside a multi-cluster bag.
+  if (
+    eligibility.exclusionReason === "commemorative_event" ||
+    eligibility.exclusionReason === "award_ceremony"
+  ) {
     return null;
   }
 
@@ -361,17 +409,223 @@ function toMeasurableWatch(line: string): string {
   return `Watch next: ${t}${t.endsWith(".") ? "" : "."}`;
 }
 
-/** Offline replay helper — evaluate Horizon slate from a persisted dump. */
-export function replayTrendIntelligenceFromDump(dump: {
-  stories: HorizonFitStory[];
-  analyses: Record<string, StoryAnalysis>;
-  prefs: Preferences;
-  priorTrendKeys?: string[];
-  briefingIds?: string[];
-}): HorizonEntry[] {
-  const analysisById = new Map(Object.entries(dump.analyses));
-  return composeTrendIntelligence(dump.stories, analysisById, dump.prefs, {
-    briefingIds: dump.briefingIds,
-    priorTrendKeys: new Set(dump.priorTrendKeys ?? []),
+export function isReaderVisibleHorizonStatus(status: string): boolean {
+  return (HORIZON_READER_VISIBLE_STATUSES as readonly string[]).includes(status);
+}
+
+/**
+ * Detect previously persisted Horizon entries that should leave the reader
+ * surface under current eligibility rules (history retained as retired).
+ */
+export function isPersistedTrendIneligibleForReader(input: {
+  title: string;
+  entry?: Partial<HorizonEntry> | null;
+  status?: string;
+}): boolean {
+  if (input.status && !isReaderVisibleHorizonStatus(input.status)) return true;
+  const hay = [
+    input.title,
+    input.entry?.title ?? "",
+    input.entry?.emergingDevelopment ?? "",
+    input.entry?.whyItMattersOverTime ?? "",
+    ...(input.entry?.supportingEvidence ?? []),
+  ].join(" ");
+  if (COMMEMORATIVE_RE.test(hay) || AWARD_CEREMONY_RE.test(hay)) return true;
+  const elig = assessHorizonEligibility({
+    id: "persisted",
+    title: input.entry?.title || input.title,
+    topics: [],
+    globalImportance: 0.5,
+    summary: input.entry?.emergingDevelopment ?? "",
   });
+  return (
+    elig.exclusionReason === "commemorative_event" ||
+    elig.exclusionReason === "award_ceremony" ||
+    elig.exclusionReason === "trivial_headline"
+  );
+}
+
+/**
+ * Plan retirements for stale / newly-ineligible persisted trends.
+ * Does not delete rows — callers update status + append lifecycle events.
+ */
+export function planStaleHorizonRetirements(input: {
+  existing: PersistedHorizonTrendRow[];
+  activeTrendKeys: Iterable<string>;
+}): StaleTrendRetirement[] {
+  const active = new Set(input.activeTrendKeys);
+  const out: StaleTrendRetirement[] = [];
+  for (const row of input.existing) {
+    if (row.status === HORIZON_RETIRED_STATUS) continue;
+    const entry =
+      row.entryJson && typeof row.entryJson === "object"
+        ? (row.entryJson as Partial<HorizonEntry>)
+        : null;
+    const ineligible = isPersistedTrendIneligibleForReader({
+      title: row.title,
+      entry,
+      status: row.status,
+    });
+    const dropped = !active.has(row.stableKey);
+    if (!ineligible && !dropped) continue;
+    out.push({
+      stableKey: row.stableKey,
+      title: row.title,
+      reason: ineligible
+        ? "No longer eligible under sustained-pattern / commemorative-award rules."
+        : "Not present in the current multi-event Horizon slate.",
+    });
+  }
+  return out;
+}
+
+/** Export shape shared by CLI + offline replay (faithful selection inputs). */
+export type EditionHorizonDumpStory = {
+  id: string;
+  title: string;
+  topics: string[];
+  globalImportance: number;
+  discoveryScore?: number;
+  summary?: string;
+  sourceCount?: number;
+  publishers?: string[];
+  previouslyReported?: boolean;
+  materialUpdate?: boolean;
+  freshnessHours?: number;
+};
+
+export type EditionHorizonDump = {
+  _meta?: {
+    label?: string;
+    readOnly?: boolean;
+    noPaidCalls?: boolean;
+    synthetic?: boolean;
+    limitation?: string;
+    exportedAt?: string;
+    note?: string;
+  };
+  edition?: {
+    id?: string;
+    editionDate?: string;
+    version?: number;
+    isFixture?: boolean;
+  };
+  prefs?: unknown;
+  briefingIds?: string[];
+  stories?: EditionHorizonDumpStory[];
+  /** Legacy cluster rows — still accepted when stories[] is absent. */
+  clusters?: Array<{
+    id: string;
+    canonicalTitle: string;
+    primaryTopics?: string[];
+    globalImportance?: number;
+    discoveryScore?: number;
+    sourceCount?: number;
+    previouslyReported?: boolean;
+    materialUpdate?: boolean;
+    publishers?: string[];
+    freshnessHours?: number;
+  }>;
+  analyses?: Record<string, unknown>;
+  horizonTrends?: Array<{
+    stableKey: string;
+    title?: string;
+    status?: string;
+    entryJson?: unknown;
+    topicsJson?: unknown;
+  }>;
+};
+
+export function storiesFromEditionDump(
+  dump: EditionHorizonDump,
+  analyses?: Record<string, StoryAnalysis>,
+): HorizonFitStory[] {
+  if (dump.stories?.length) {
+    return dump.stories.map((s) => ({
+      id: s.id,
+      title: s.title,
+      topics: s.topics ?? [],
+      globalImportance: s.globalImportance ?? 0.5,
+      discoveryScore: s.discoveryScore,
+      summary: s.summary ?? analyses?.[s.id]?.whatHappened,
+      sourceCount: s.sourceCount,
+      publishers: s.publishers,
+      previouslyReported: s.previouslyReported,
+      materialUpdate: s.materialUpdate,
+      freshnessHours: s.freshnessHours,
+      analysis: analyses?.[s.id],
+    }));
+  }
+  return (dump.clusters ?? []).map((c) => ({
+    id: c.id,
+    title: c.canonicalTitle,
+    topics: (c.primaryTopics as string[]) ?? [],
+    globalImportance: c.globalImportance ?? 0.5,
+    discoveryScore: c.discoveryScore,
+    summary: analyses?.[c.id]?.whatHappened,
+    sourceCount: c.sourceCount,
+    publishers: c.publishers,
+    previouslyReported: c.previouslyReported,
+    materialUpdate: c.materialUpdate,
+    freshnessHours: c.freshnessHours,
+    analysis: analyses?.[c.id],
+  }));
+}
+
+export function priorTrendKeysFromDump(
+  dump: EditionHorizonDump,
+): Map<string, HorizonLifecycle> {
+  const map = new Map<string, HorizonLifecycle>();
+  for (const t of dump.horizonTrends ?? []) {
+    if (!t.stableKey) continue;
+    if (t.status === HORIZON_RETIRED_STATUS) continue;
+    if (
+      isPersistedTrendIneligibleForReader({
+        title: t.title ?? t.stableKey,
+        entry:
+          t.entryJson && typeof t.entryJson === "object"
+            ? (t.entryJson as Partial<HorizonEntry>)
+            : null,
+        status: t.status,
+      })
+    ) {
+      continue;
+    }
+    const lifecycle = (t.status as HorizonLifecycle) || "stable";
+    map.set(t.stableKey, lifecycle);
+  }
+  return map;
+}
+
+/** Offline replay — same compose path as production persistHorizonTrends. */
+export function replayTrendIntelligenceFromDump(dump: EditionHorizonDump): {
+  entries: HorizonEntry[];
+  retirements: StaleTrendRetirement[];
+  prefs: Preferences;
+  stories: HorizonFitStory[];
+} {
+  const prefs = PreferencesSchema.parse(dump.prefs ?? {});
+  const analyses: Record<string, StoryAnalysis> = {};
+  for (const [id, a] of Object.entries(dump.analyses ?? {})) {
+    const parsed = StoryAnalysisSchema.safeParse(a);
+    if (parsed.success) analyses[id] = parsed.data;
+  }
+  const stories = storiesFromEditionDump(dump, analyses);
+  const analysisById = new Map(Object.entries(analyses));
+  const priorTrendKeys = priorTrendKeysFromDump(dump);
+  const entries = composeTrendIntelligence(stories, analysisById, prefs, {
+    briefingIds: dump.briefingIds,
+    priorTrendKeys,
+  });
+  const retirements = planStaleHorizonRetirements({
+    existing: (dump.horizonTrends ?? []).map((t) => ({
+      stableKey: t.stableKey,
+      title: t.title ?? t.stableKey,
+      status: t.status ?? "emerging",
+      entryJson: t.entryJson,
+      topicsJson: t.topicsJson,
+    })),
+    activeTrendKeys: entries.map((e) => e.trendKey),
+  });
+  return { entries, retirements, prefs, stories };
 }

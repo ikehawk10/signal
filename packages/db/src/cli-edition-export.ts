@@ -6,10 +6,14 @@
  * Usage:
  *   pnpm --filter @signal/db edition:export -- --out ./edition-v7.json
  *   pnpm --filter @signal/db edition:export -- --version 7 --out ./edition-v7.json
+ *
+ * Limitation: when no founder edition-v7 dump is mounted in this environment,
+ * callers should mark fixtures synthetic via isFixture / _meta.synthetic.
  */
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { desc, eq, inArray } from "drizzle-orm";
+import { PreferencesSchema } from "@signal/domain";
 import { closeDb, getDb, schema } from "./index.js";
 
 function argValue(flag: string): string | undefined {
@@ -42,6 +46,13 @@ async function main() {
     return;
   }
 
+  const [user] = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.id, edition.userId))
+    .limit(1);
+  const prefs = PreferencesSchema.parse(user?.settingsJson ?? {});
+
   const items = await db
     .select()
     .from(schema.editionItems)
@@ -64,6 +75,48 @@ async function main() {
         .where(inArray(schema.storyAnalyses.clusterId, clusterIds))
     : [];
 
+  const links = clusterIds.length
+    ? await db
+        .select()
+        .from(schema.clusterArticles)
+        .where(inArray(schema.clusterArticles.clusterId, clusterIds))
+    : [];
+  const articleIds = [...new Set(links.map((l) => l.articleId))];
+  const articles = articleIds.length
+    ? await db
+        .select()
+        .from(schema.rawArticles)
+        .where(inArray(schema.rawArticles.id, articleIds))
+    : [];
+  const articleById = new Map(articles.map((a) => [a.id, a]));
+
+  const sourceCountByCluster = new Map<string, number>();
+  const publishersByCluster = new Map<string, string[]>();
+  for (const l of links) {
+    sourceCountByCluster.set(
+      l.clusterId,
+      (sourceCountByCluster.get(l.clusterId) ?? 0) + 1,
+    );
+    const article = articleById.get(l.articleId);
+    if (!article?.publisher) continue;
+    const pubs = publishersByCluster.get(l.clusterId) ?? [];
+    if (!pubs.includes(article.publisher)) pubs.push(article.publisher);
+    publishersByCluster.set(l.clusterId, pubs);
+  }
+
+  const narrativeEvents = await db.select().from(schema.narrativeEvents);
+  const previouslyReported = new Set<string>();
+  const materialUpdate = new Set<string>();
+  for (const ev of narrativeEvents) {
+    if (!ev.clusterId) continue;
+    if (ev.kind === "previously_reported") previouslyReported.add(ev.clusterId);
+    if (ev.kind === "material_update") materialUpdate.add(ev.clusterId);
+  }
+
+  const analysisByCluster = Object.fromEntries(
+    analyses.map((a) => [a.clusterId, a.analysisJson]),
+  );
+
   const packets = await db
     .select()
     .from(schema.evidencePackets)
@@ -74,13 +127,39 @@ async function main() {
     .from(schema.horizonTrends)
     .where(eq(schema.horizonTrends.userId, edition.userId));
 
+  const briefingIds = items
+    .filter((i) => i.experience === "briefing" && i.clusterId)
+    .map((i) => i.clusterId as string);
+
+  const stories = clusters.map((c) => {
+    const analysis = analysisByCluster[c.id] as
+      | { whatHappened?: string }
+      | undefined;
+    return {
+      id: c.id,
+      title: c.canonicalTitle,
+      topics: (c.primaryTopics as string[]) ?? [],
+      globalImportance: c.globalImportance,
+      discoveryScore: c.discoveryScore,
+      summary: analysis?.whatHappened ?? "",
+      sourceCount: sourceCountByCluster.get(c.id) ?? 1,
+      publishers: publishersByCluster.get(c.id) ?? [],
+      previouslyReported: previouslyReported.has(c.id),
+      materialUpdate: materialUpdate.has(c.id),
+    };
+  });
+
   const dump = {
     _meta: {
       label: "edition-export",
       readOnly: true,
       noPaidCalls: true,
+      synthetic: Boolean(edition.isFixture),
+      limitation: edition.isFixture
+        ? "Fixture/synthetic edition — not a live founder edition-v7 dump."
+        : "Read-only export of persisted edition state for unpaid Horizon replay.",
       exportedAt: new Date().toISOString(),
-      note: "Offline evaluation artifact. Replay with edition:replay-horizon — does not spend search/inference budget.",
+      note: "Offline evaluation artifact. Replay with edition:replay-horizon — does not spend search/inference budget. Includes prefs + Horizon selection fields (sourceCount, previouslyReported, materialUpdate).",
     },
     edition: {
       id: edition.id,
@@ -91,22 +170,27 @@ async function main() {
       metricsJson: edition.metricsJson,
       warningsJson: edition.warningsJson,
     },
+    prefs,
+    briefingIds,
     items: items.map((i) => ({
       id: i.id,
       experience: i.experience,
       rank: i.rank,
       clusterId: i.clusterId,
     })),
+    stories,
     clusters: clusters.map((c) => ({
       id: c.id,
       canonicalTitle: c.canonicalTitle,
       primaryTopics: c.primaryTopics,
       globalImportance: c.globalImportance,
       discoveryScore: c.discoveryScore,
+      sourceCount: sourceCountByCluster.get(c.id) ?? 1,
+      publishers: publishersByCluster.get(c.id) ?? [],
+      previouslyReported: previouslyReported.has(c.id),
+      materialUpdate: materialUpdate.has(c.id),
     })),
-    analyses: Object.fromEntries(
-      analyses.map((a) => [a.clusterId, a.analysisJson]),
-    ),
+    analyses: analysisByCluster,
     evidencePackets: packets.map((p) => ({
       id: p.id,
       packetId: p.packetId,
@@ -123,6 +207,8 @@ async function main() {
       status: t.status,
       entryJson: t.entryJson,
       topicsJson: t.topicsJson,
+      firstSeenAt: t.firstSeenAt,
+      lastSeenAt: t.lastSeenAt,
     })),
   };
 

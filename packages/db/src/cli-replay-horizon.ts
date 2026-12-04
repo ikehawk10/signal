@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Offline Horizon trend replay against a read-only edition export.
- * No paid API calls — evaluates composeTrendIntelligence locally.
+ * Uses the same composeTrendIntelligence path as production persist.
+ * No paid API calls.
  *
  * Usage:
  *   pnpm --filter @signal/db edition:replay-horizon -- --in ./edition-v7.json
@@ -11,10 +12,9 @@ import { resolve } from "node:path";
 import {
   AWARD_CEREMONY_RE,
   COMMEMORATIVE_RE,
-  PreferencesSchema,
-  StoryAnalysisSchema,
   replayTrendIntelligenceFromDump,
   shouldExcludeFromHorizon,
+  type EditionHorizonDump,
 } from "@signal/domain";
 
 function argValue(flag: string): string | undefined {
@@ -25,37 +25,9 @@ function argValue(flag: string): string | undefined {
 
 function main() {
   const inPath = resolve(argValue("--in") ?? "edition-export.json");
-  const raw = JSON.parse(readFileSync(inPath, "utf8")) as {
-    edition?: { version?: number; editionDate?: string };
-    clusters?: Array<{
-      id: string;
-      canonicalTitle: string;
-      primaryTopics?: string[];
-      globalImportance?: number;
-      discoveryScore?: number;
-    }>;
-    analyses?: Record<string, unknown>;
-    horizonTrends?: Array<{ stableKey: string }>;
-    prefs?: unknown;
-  };
+  const raw = JSON.parse(readFileSync(inPath, "utf8")) as EditionHorizonDump;
 
-  const prefs = PreferencesSchema.parse(raw.prefs ?? {});
-  const analyses: Record<string, ReturnType<typeof StoryAnalysisSchema.parse>> =
-    {};
-  for (const [id, a] of Object.entries(raw.analyses ?? {})) {
-    const parsed = StoryAnalysisSchema.safeParse(a);
-    if (parsed.success) analyses[id] = parsed.data;
-  }
-
-  const stories = (raw.clusters ?? []).map((c) => ({
-    id: c.id,
-    title: c.canonicalTitle,
-    topics: (c.primaryTopics as string[]) ?? [],
-    globalImportance: c.globalImportance ?? 0.5,
-    discoveryScore: c.discoveryScore,
-    summary: analyses[c.id]?.whatHappened,
-    analysis: analyses[c.id],
-  }));
+  const { entries, retirements, stories } = replayTrendIntelligenceFromDump(raw);
 
   const negatives = stories.filter(
     (s) =>
@@ -64,13 +36,6 @@ function main() {
       shouldExcludeFromHorizon(s),
   );
 
-  const entries = replayTrendIntelligenceFromDump({
-    stories,
-    analyses,
-    prefs,
-    priorTrendKeys: (raw.horizonTrends ?? []).map((t) => t.stableKey),
-  });
-
   const report = {
     _meta: {
       label: "horizon-replay",
@@ -78,11 +43,17 @@ function main() {
       noPaidCalls: true,
       source: inPath,
       edition: raw.edition,
+      synthetic: raw._meta?.synthetic ?? raw.edition?.isFixture ?? false,
+      limitation: raw._meta?.limitation,
     },
     negativeCandidatesExcluded: negatives.map((s) => ({
       id: s.id,
       title: s.title,
+      sourceCount: s.sourceCount,
+      previouslyReported: s.previouslyReported,
+      materialUpdate: s.materialUpdate,
     })),
+    retirements,
     trendCount: entries.length,
     trends: entries.map((e) => ({
       trendKey: e.trendKey,

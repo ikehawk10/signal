@@ -487,10 +487,104 @@ export function selectHorizon(
 }
 
 /**
+ * Classify whether two clusters are independent developments across time,
+ * duplicate coverage of one event, or merely same-topic but unrelated.
+ * Text similarity / publisher count alone must not invent a structural trend.
+ */
+export type DevelopmentRelation = "independent" | "same_event" | "unrelated";
+
+export function classifyDevelopmentRelation(
+  a: HorizonFitStory,
+  b: HorizonFitStory,
+): DevelopmentRelation {
+  const titleOverlap = textOverlap(a.title, b.title);
+  const hayOverlap = textOverlap(
+    `${a.title} ${a.summary ?? ""}`,
+    `${b.title} ${b.summary ?? ""}`,
+  );
+  // Near-duplicate packaging = multiple reports of one event, not multi-event support.
+  if (titleOverlap >= 0.55 || hayOverlap >= 0.62) return "same_event";
+
+  const sharedTopics = (a.topics ?? []).filter((t) =>
+    (b.topics ?? []).includes(t),
+  );
+  if (!sharedTopics.length) return "unrelated";
+
+  const stemsA = trendStems(a.title);
+  const stemsB = trendStems(b.title);
+  const sharedStems = stemsA.filter((s) => stemsB.includes(s));
+  const continuity =
+    Boolean(a.previouslyReported || a.materialUpdate) ||
+    Boolean(b.previouslyReported || b.materialUpdate);
+
+  // Shared topic only (e.g. both "technology") without shared stems or continuity
+  // is not enough — avoids merging unrelated AI/tech articles.
+  if (!sharedStems.length && hayOverlap < 0.18 && !continuity) {
+    return "unrelated";
+  }
+
+  // Independent developments: related theme with distinct wording, or continuity
+  // across editions, without collapsing into near-duplicate coverage.
+  if (
+    (sharedStems.length > 0 && hayOverlap >= 0.14 && hayOverlap < 0.62) ||
+    (continuity && hayOverlap >= 0.12 && hayOverlap < 0.62) ||
+    (hayOverlap >= 0.22 && hayOverlap < 0.55 && sharedStems.length > 0)
+  ) {
+    return "independent";
+  }
+
+  if (hayOverlap < 0.14) return "unrelated";
+  return "same_event";
+}
+
+function trendStems(title: string): string[] {
+  return [...tokenize(title)]
+    .filter((t) =>
+      /ai|software|employment|inference|energy|trade|housing|climate|health|policy|chip|semiconductor|fabricat|capacity|export|labor|diplomacy|research|underwrit|insur/.test(
+        t,
+      ),
+    )
+    .map((t) =>
+      t.startsWith("chip")
+        ? "chip"
+        : t.startsWith("semiconductor")
+          ? "semiconductor"
+          : t.startsWith("fabricat")
+            ? "fabricat"
+            : t,
+    );
+}
+
+/**
+ * Distinct independent developments inside an association (dedupes same-event
+ * coverage so publisher fan-out cannot inflate multi-event support).
+ */
+export function countIndependentDevelopments(
+  stories: HorizonFitStory[],
+): number {
+  if (!stories.length) return 0;
+  const reps: HorizonFitStory[] = [];
+  for (const story of stories) {
+    const dup = reps.some(
+      (r) => classifyDevelopmentRelation(r, story) === "same_event",
+    );
+    if (!dup) reps.push(story);
+  }
+  // Drop unrelated stragglers that only share a broad topic with the lead.
+  if (reps.length <= 1) return reps.length;
+  const lead = reps[0]!;
+  const independent = reps.filter(
+    (s, i) =>
+      i === 0 || classifyDevelopmentRelation(lead, s) === "independent",
+  );
+  return Math.max(1, independent.length);
+}
+
+/**
  * Group eligible clusters into durable trend identities (multi-event themes).
- * Exact stable keys merge first; related single-event themes with shared topics
- * and title/summary overlap are then folded so Horizon can require multi-event
- * support without missing near-duplicate industrial / policy trajectories.
+ * Exact stable keys merge first; only *independent* developments with shared
+ * thematic stems are folded — not duplicate-event coverage or unrelated
+ * same-topic articles.
  */
 export function associateClustersToTrends(
   stories: HorizonFitStory[],
@@ -502,6 +596,8 @@ export function associateClustersToTrends(
     const trendKey = stableTrendKey({ title: story.title, topics: story.topics });
     const existing = map.get(trendKey);
     if (existing) {
+      // Same durable key can still be duplicate coverage — keep the cluster id
+      // for provenance but independence is evaluated later for support counts.
       existing.clusterIds.push(story.id);
       existing.stories.push(story);
       for (const t of story.topics) {
@@ -535,7 +631,7 @@ function mergeRelatedTrendAssociations(
     for (let j = i + 1; j < associations.length; j++) {
       if (used.has(j)) continue;
       const other = associations[j]!;
-      if (!trendsAreRelated(current, other)) continue;
+      if (!trendsAreIndependentDevelopments(current, other)) continue;
       used.add(j);
       current = {
         trendKey: current.trendKey,
@@ -550,12 +646,23 @@ function mergeRelatedTrendAssociations(
   return merged;
 }
 
-function trendsAreRelated(a: TrendAssociation, b: TrendAssociation): boolean {
+function trendsAreIndependentDevelopments(
+  a: TrendAssociation,
+  b: TrendAssociation,
+): boolean {
   const sharedTopics = a.topics.filter((t) => b.topics.includes(t));
   if (!sharedTopics.length) return false;
-  const hayA = `${a.title} ${a.stories.map((s) => `${s.title} ${s.summary ?? ""}`).join(" ")}`;
-  const hayB = `${b.title} ${b.stories.map((s) => `${s.title} ${s.summary ?? ""}`).join(" ")}`;
-  return textOverlap(hayA, hayB) >= 0.22;
+  // Compare lead stories — require at least one independent pair, and reject
+  // if every pair is same_event or unrelated.
+  let sawIndependent = false;
+  for (const sa of a.stories) {
+    for (const sb of b.stories) {
+      const rel = classifyDevelopmentRelation(sa, sb);
+      if (rel === "same_event") return false;
+      if (rel === "independent") sawIndependent = true;
+    }
+  }
+  return sawIndependent;
 }
 
 function themeTitleFromStory(story: HorizonFitStory): string {

@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "@signal/db";
 import {
   HorizonEntrySchema,
+  isReaderVisibleHorizonStatus,
   PreferencesSchema,
   type HorizonEntry,
   type Preferences,
@@ -243,24 +244,29 @@ export async function getHorizonTrends(limit = 8) {
     firstSeenAt: Date;
   }>;
   const db = await getDb();
+  // Fetch a wider window then filter — retired / ineligible rows stay in the DB
+  // for history but must not appear on the reader Horizon surface.
   const rows = await db
     .select()
     .from(schema.horizonTrends)
     .where(eq(schema.horizonTrends.userId, user.id))
     .orderBy(desc(schema.horizonTrends.lastSeenAt))
-    .limit(limit);
-  return rows.map((r) => {
-    const parsed = HorizonEntrySchema.safeParse(r.entryJson);
-    return {
-      id: r.id,
-      stableKey: r.stableKey,
-      title: r.title,
-      status: r.status,
-      entry: parsed.success ? parsed.data : null,
-      lastSeenAt: r.lastSeenAt,
-      firstSeenAt: r.firstSeenAt,
-    };
-  });
+    .limit(Math.max(limit * 4, 24));
+  return rows
+    .filter((r) => isReaderVisibleHorizonStatus(r.status))
+    .slice(0, limit)
+    .map((r) => {
+      const parsed = HorizonEntrySchema.safeParse(r.entryJson);
+      return {
+        id: r.id,
+        stableKey: r.stableKey,
+        title: r.title,
+        status: r.status,
+        entry: parsed.success ? parsed.data : null,
+        lastSeenAt: r.lastSeenAt,
+        firstSeenAt: r.firstSeenAt,
+      };
+    });
 }
 
 export async function getHorizonTrendEvents(limit = 24) {

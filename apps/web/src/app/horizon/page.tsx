@@ -1,4 +1,7 @@
-import type { HorizonEntry } from "@signal/domain";
+import {
+  isPersistedTrendIneligibleForReader,
+  type HorizonEntry,
+} from "@signal/domain";
 import { DevPanel } from "@/components/DevPanel";
 import { EditionBanner } from "@/components/EditionBanner";
 import { SiteHeader } from "@/components/SiteHeader";
@@ -35,11 +38,25 @@ export default async function HorizonPage() {
   const entriesFromTrends = trends
     .map((t) => t.entry)
     .filter((e): e is HorizonEntry => Boolean(e))
+    .filter(
+      (e) =>
+        !isPersistedTrendIneligibleForReader({
+          title: e.title,
+          entry: e,
+        }),
+    )
     .slice(0, 5);
 
   const entriesFromItems = items
     .map((i) => i.analysis.horizonEntry)
-    .filter((e): e is HorizonEntry => Boolean(e));
+    .filter((e): e is HorizonEntry => Boolean(e))
+    .filter(
+      (e) =>
+        !isPersistedTrendIneligibleForReader({
+          title: e.title,
+          entry: e,
+        }),
+    );
 
   const entries =
     entriesFromTrends.length > 0
