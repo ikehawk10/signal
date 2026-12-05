@@ -80,9 +80,13 @@ import {
   LabCheckpointStore,
   assertLabLiveResearchReadiness,
   createLabResearchOrchestrator,
+  labEvidencePacketFingerprint,
+  labResearchCheckpointFingerprint,
   labStorySkippedSynthesis,
+  labSynthesisCheckpointFingerprint,
   outcomeFromPacket,
 } from "./briefing-lab-research.js";
+import { RESEARCH_WORKFLOW_VERSION } from "./research/index.js";
 
 export const BRIEFING_LAB_PROMPT_VERSION = "signal-briefing-lab-v3";
 
@@ -1556,9 +1560,9 @@ export async function runBriefingLab(
     structuralNotes.push("slate:heuristic");
   }
 
-  if (checkpoints && slateMethod.method === "llm") {
-    checkpoints.writeInferenceStage("slate", slate);
-  }
+  // Checkpoint recovery is per-story (research + synthesis) only — slate and
+  // edition-review are not restored from disk.
+  structuralNotes.push("checkpoint_recovery_scope:per_story_only");
 
   const draftStories: LabStory[] = [];
   const usedPackets = new Map<string, EvidencePacket>(cachedPackets);
@@ -1596,54 +1600,114 @@ export async function runBriefingLab(
     let skippedBudget = false;
     let skippedCombinedLimit = false;
     let outcome: LabStoryResearchOutcome;
+    let researchFromCheckpoint = false;
 
-    const checkpointHit = checkpoints?.loadResearchPacket(card.id) ?? null;
-    if (checkpointHit && hasUsableEvidence({ packet: checkpointHit.packet })) {
-      packet = checkpointHit.packet;
+    const desiredQueries = researchQueriesForTier("briefing_lead", 8);
+    const planEvent = {
+      eventId: card.id,
+      title: card.title,
+      summary: card.snippet,
+      topics: card.topics,
+      durableEventKey: card.id,
+    };
+    const basePlan = createResearchPlan(planEvent, { maxQueries: desiredQueries });
+    const extendedPlan = extendPlanWithLabObjectives(
+      basePlan,
+      item.researchObjectives,
+      planEvent,
+    );
+    const researchFingerprint = labResearchCheckpointFingerprint({
+      storyId: card.id,
+      title: card.title,
+      summary: card.snippet,
+      topics: card.topics,
+      researchObjectives: item.researchObjectives,
+      providerId: liveProviderId,
+      planQueryTexts: extendedPlan.queries.map((q) => q.text),
+      maxQueries: desiredQueries,
+      searchEnabled: Boolean(allowPaidSearch && researchCfg.searchEnabled),
+      allowPaidSearchNetwork: researchCfg.allowPaidSearchNetwork,
+      maxRetries: researchCfg.maxRetries,
+      editionMode: allowPaidSearch ? "live" : "fixture",
+      workflowVersion: RESEARCH_WORKFLOW_VERSION,
+    });
+
+    const researchCheckpoint = checkpoints
+      ? checkpoints.loadResearchPacket(card.id, researchFingerprint)
+      : { ok: false as const, reason: "missing" as const };
+    if (
+      researchCheckpoint.ok &&
+      hasUsableEvidence({ packet: researchCheckpoint.value.packet })
+    ) {
+      // Reuse prior paid research — does not bypass readiness (already asserted)
+      // and does not append new search spend to the durable ledger.
+      packet = researchCheckpoint.value.packet;
       outcome = {
-        ...checkpointHit.outcome,
+        ...researchCheckpoint.value.outcome,
         dispatchMode: "checkpoint_recovery",
-        synthesisSkipped: false,
-      };
-      structuralNotes.push(`research_checkpoint_hit:${card.id}`);
-    } else if (skipPaidDispatch) {
-      packet = cachedPackets.get(card.id) ?? null;
-      skippedBudget = true;
-      skippedCombinedLimit = combinedPreflightSkip;
-      outcome = outcomeFromPacket({
-        storyId: card.id,
-        packet,
-        dispatchMode: "budget_skip",
-        providerId: liveProviderId,
         searchCostUsd: 0,
-        warnings: ["combined_limit_preflight"],
-        cacheHit: Boolean(packet),
-      });
+        cacheHit: true,
+        synthesisSkipped: false,
+        warnings: [
+          ...researchCheckpoint.value.outcome.warnings,
+          `reused_original_search_cost_usd:${researchCheckpoint.value.originalSearchCostUsd}`,
+        ],
+      };
+      researchFromCheckpoint = true;
+      structuralNotes.push(
+        `research_checkpoint_hit:${card.id}:fingerprint=${researchFingerprint.slice(0, 12)}`,
+      );
     } else {
-      const resolved = await resolvePacketForStory(researchCtx, {
-        clusterId: card.id,
-        title: card.title,
-        summary: card.snippet,
-        topics: card.topics,
-        cached: cachedPackets.get(card.id),
-        researchObjectives: item.researchObjectives,
-      });
-      packet = resolved.packet;
-      skippedBudget = resolved.skippedBudget;
-      skippedCombinedLimit = Boolean(resolved.skippedCombinedLimit);
-      outcome = resolved.outcome;
+      if (researchCheckpoint.ok === false && researchCheckpoint.reason === "fingerprint_mismatch") {
+        structuralNotes.push(
+          `research_checkpoint_rejected:${card.id}:fingerprint_mismatch`,
+        );
+      }
+      if (skipPaidDispatch) {
+        packet = cachedPackets.get(card.id) ?? null;
+        skippedBudget = true;
+        skippedCombinedLimit = combinedPreflightSkip;
+        outcome = outcomeFromPacket({
+          storyId: card.id,
+          packet,
+          dispatchMode: "budget_skip",
+          providerId: liveProviderId,
+          searchCostUsd: 0,
+          warnings: ["combined_limit_preflight"],
+          cacheHit: Boolean(packet),
+        });
+      } else {
+        const resolved = await resolvePacketForStory(researchCtx, {
+          clusterId: card.id,
+          title: card.title,
+          summary: card.snippet,
+          topics: card.topics,
+          cached: cachedPackets.get(card.id),
+          researchObjectives: item.researchObjectives,
+        });
+        packet = resolved.packet;
+        skippedBudget = resolved.skippedBudget;
+        skippedCombinedLimit = Boolean(resolved.skippedCombinedLimit);
+        outcome = resolved.outcome;
+      }
     }
 
     if (skippedCombinedLimit && !combinedPreflightSkip) {
       structuralNotes.push(
         `research_skipped_combined_limit:${card.id}:insufficient_remaining_authorization`,
       );
-    } else if (skippedBudget && !skipPaidDispatch) {
+    } else if (skippedBudget && !skipPaidDispatch && !researchFromCheckpoint) {
       structuralNotes.push(`research_skipped_budget:${card.id}`);
     }
     if (packet) usedPackets.set(card.id, packet);
-    if (checkpoints && packet) {
-      checkpoints.writeResearchPacket(card.id, packet, outcome);
+    if (checkpoints && packet && !researchFromCheckpoint) {
+      checkpoints.writeResearchPacket({
+        storyId: card.id,
+        fingerprint: researchFingerprint,
+        packet,
+        outcome,
+        originalSearchCostUsd: outcome.searchCostUsd,
+      });
     }
 
     const usable = hasUsableEvidence({ packet });
@@ -1672,26 +1736,50 @@ export async function runBriefingLab(
         phase: "research",
         storyId: card.id,
         outcome,
+        researchFingerprint,
         runSearchSpendUsd: researchCtx.runSearchSpendUsd,
       });
       continue;
     }
 
-    const inferredCheckpoint = checkpoints?.loadInferenceStory(card.id) ?? null;
-    if (inferredCheckpoint) {
-      draftStories.push(inferredCheckpoint);
+    const synthReq = buildLabSynthesizeRequest({
+      card,
+      slateItem: item,
+      packet,
+    });
+    const packetFingerprint = labEvidencePacketFingerprint(packet);
+    const synthModel = useLlm ? labModelLabel() : "heuristic";
+    const synthesisFingerprint = labSynthesisCheckpointFingerprint({
+      storyId: card.id,
+      packetFingerprint,
+      promptVersion: BRIEFING_LAB_PROMPT_VERSION,
+      model: synthModel,
+      system: synthReq.system,
+      user: synthReq.user,
+      formatSchema: synthReq.formatSchema,
+    });
+    const synthCheckpoint = checkpoints
+      ? checkpoints.loadInferenceStory(card.id, synthesisFingerprint)
+      : { ok: false as const, reason: "missing" as const };
+    if (synthCheckpoint.ok) {
+      draftStories.push(synthCheckpoint.value);
       synthesisMethods[card.id] = stageMethod("skipped", "checkpoint_recovery");
-      structuralNotes.push(`synth_checkpoint_hit:${card.id}`);
+      structuralNotes.push(
+        `synth_checkpoint_hit:${card.id}:fingerprint=${synthesisFingerprint.slice(0, 12)}`,
+      );
       researchByStoryId[card.id] = outcome;
       continue;
     }
+    if (
+      synthCheckpoint.ok === false &&
+      synthCheckpoint.reason === "fingerprint_mismatch"
+    ) {
+      structuralNotes.push(
+        `synth_checkpoint_rejected:${card.id}:fingerprint_mismatch`,
+      );
+    }
 
     if (useLlm) {
-      const synthReq = buildLabSynthesizeRequest({
-        card,
-        slateItem: item,
-        packet,
-      });
       const synthReserve =
         combinedBudget && paidEditorialMode
           ? combinedBudget.estimateInferenceReserve({
@@ -1728,32 +1816,67 @@ export async function runBriefingLab(
             extra: { storyId: card.id },
           });
         }
-        draftStories.push(
-          heuristicLabSynthesize({ card, slateItem: item, packet }),
-        );
+        const fallback = heuristicLabSynthesize({
+          card,
+          slateItem: item,
+          packet,
+        });
+        draftStories.push(fallback);
         synthesisMethods[card.id] = stageMethod("heuristic");
         structuralNotes.push(`synth:unpaid_fallback_heuristic:${card.id}`);
         structuralNotes.push(
           `synth_llm_failure:${card.id}:${llmStory.diagnostics.kind}`,
         );
+        checkpoints?.writeInferenceStory({
+          storyId: card.id,
+          fingerprint: labSynthesisCheckpointFingerprint({
+            storyId: card.id,
+            packetFingerprint,
+            promptVersion: BRIEFING_LAB_PROMPT_VERSION,
+            model: "heuristic",
+            system: synthReq.system,
+            user: synthReq.user,
+            formatSchema: synthReq.formatSchema,
+          }),
+          story: fallback,
+          packetFingerprint,
+          promptVersion: BRIEFING_LAB_PROMPT_VERSION,
+          model: "heuristic",
+        });
       } else {
         draftStories.push(llmStory.value);
         synthesisMethods[card.id] = stageMethod("llm", llmStory.call.model);
         llmNotes.push(`synth:llm:${card.id}:${llmStory.call.model}`);
-        checkpoints?.writeInferenceStory(card.id, llmStory.value);
+        checkpoints?.writeInferenceStory({
+          storyId: card.id,
+          fingerprint: synthesisFingerprint,
+          story: llmStory.value,
+          packetFingerprint,
+          promptVersion: BRIEFING_LAB_PROMPT_VERSION,
+          model: synthModel,
+        });
       }
     } else {
       const story = heuristicLabSynthesize({ card, slateItem: item, packet });
       draftStories.push(story);
       synthesisMethods[card.id] = stageMethod("heuristic");
       structuralNotes.push(`synth:heuristic:${card.id}`);
-      checkpoints?.writeInferenceStory(card.id, story);
+      checkpoints?.writeInferenceStory({
+        storyId: card.id,
+        fingerprint: synthesisFingerprint,
+        story,
+        packetFingerprint,
+        promptVersion: BRIEFING_LAB_PROMPT_VERSION,
+        model: "heuristic",
+      });
     }
     researchByStoryId[card.id] = outcome;
     checkpoints?.writePartial({
       phase: "synthesis",
       storyId: card.id,
       outcome,
+      researchFingerprint,
+      synthesisFingerprint,
       runSearchSpendUsd: researchCtx.runSearchSpendUsd,
     });
   }

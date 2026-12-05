@@ -1,6 +1,9 @@
 /**
  * Briefing Lab research readiness, diagnostics, and atomic checkpoints.
  * Lab-only — does not change production Briefing/Horizon research wiring.
+ *
+ * Checkpoint recovery is **per-story only** (research + synthesis). Slate and
+ * edition-review are not recovered from checkpoints.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -8,6 +11,7 @@ import {
   EvidencePacketSchema,
   LabStoryResearchOutcomeSchema,
   LabStorySchema,
+  contentHash,
   hasUsableEvidence,
   type EvidencePacket,
   type LabStory,
@@ -16,6 +20,7 @@ import {
 } from "@signal/domain";
 import { BriefingLabStageError } from "./briefing-lab-errors.js";
 import {
+  RESEARCH_WORKFLOW_VERSION,
   createResearchProvider,
   FileResearchCacheStore,
   MemoryEvidencePacketStore,
@@ -49,6 +54,93 @@ export function readJsonIfExists<T>(filePath: string): T | null {
   }
 }
 
+/** Deterministic fingerprint for Lab research checkpoints. */
+export function labResearchCheckpointFingerprint(input: {
+  storyId: string;
+  title: string;
+  summary: string;
+  topics: string[];
+  researchObjectives: string[];
+  providerId: string;
+  planQueryTexts: string[];
+  maxQueries: number;
+  searchEnabled: boolean;
+  allowPaidSearchNetwork: boolean;
+  maxRetries: number;
+  editionMode: "fixture" | "live";
+  workflowVersion?: string;
+}): string {
+  const objectives = [...input.researchObjectives].map(String).sort();
+  const topics = [...input.topics].map(String).sort();
+  const queries = [...input.planQueryTexts].map((t) => t.trim()).filter(Boolean);
+  return contentHash([
+    "lab_research_checkpoint_v1",
+    input.storyId,
+    input.title.trim(),
+    input.summary.trim(),
+    topics.join("\n"),
+    objectives.join("\n"),
+    queries.join("\n"),
+    `maxQueries:${input.maxQueries}`,
+    `provider:${input.providerId}`,
+    `searchEnabled:${input.searchEnabled}`,
+    `network:${input.allowPaidSearchNetwork}`,
+    `retries:${input.maxRetries}`,
+    `editionMode:${input.editionMode}`,
+    `workflow:${input.workflowVersion ?? RESEARCH_WORKFLOW_VERSION}`,
+  ]);
+}
+
+/** Fingerprint an evidence packet body for synthesis binding. */
+export function labEvidencePacketFingerprint(
+  packet: EvidencePacket | null | undefined,
+): string {
+  if (!packet) return contentHash(["lab_packet_v1", "null"]);
+  return contentHash([
+    "lab_packet_v1",
+    packet.packetId,
+    packet.sufficiency,
+    packet.coverageLabel,
+    ...packet.documents.map(
+      (d) => `${d.id}|${d.url}|${d.publisher}|${d.title}|${d.retrievedAt}`,
+    ),
+    ...packet.excerpts.map((e) => `${e.sourceDocumentId}|${e.text}`),
+    ...packet.supportingEvidence,
+    ...packet.conflictingEvidence,
+    ...packet.statistics.map((s) => `${s.claim}|${s.value}`),
+  ]);
+}
+
+/** Deterministic fingerprint for Lab synthesis checkpoints. */
+export function labSynthesisCheckpointFingerprint(input: {
+  storyId: string;
+  packetFingerprint: string;
+  promptVersion: string;
+  model: string;
+  system: string;
+  user: string;
+  formatSchema: Record<string, unknown>;
+}): string {
+  return contentHash([
+    "lab_synthesis_checkpoint_v1",
+    input.storyId,
+    input.packetFingerprint,
+    input.promptVersion,
+    input.model,
+    input.system,
+    input.user,
+    JSON.stringify(input.formatSchema),
+  ]);
+}
+
+export type LabCheckpointLoadResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; reason: "missing" | "corrupt" | "fingerprint_mismatch" };
+
+/**
+ * Per-story research + synthesis checkpoints only.
+ * Slate / edition-review are intentionally not recovered from disk.
+ */
 export class LabCheckpointStore {
   readonly root: string;
   constructor(outDir: string) {
@@ -69,69 +161,125 @@ export class LabCheckpointStore {
     return resolve(this.root, "..", "lab-partial.json");
   }
 
-  writeResearchPacket(
-    storyId: string,
-    packet: EvidencePacket,
-    outcome: LabStoryResearchOutcome,
-  ): void {
-    atomicWriteJson(this.researchPath(storyId), {
-      storyId,
-      savedAt: new Date().toISOString(),
-      outcome,
-      packet,
-    });
-  }
-
-  loadResearchPacket(storyId: string): {
+  writeResearchPacket(input: {
+    storyId: string;
+    fingerprint: string;
     packet: EvidencePacket;
     outcome: LabStoryResearchOutcome;
-  } | null {
+    /** Original this-run search spend when the packet was first produced. */
+    originalSearchCostUsd?: number;
+  }): void {
+    const packetFingerprint = labEvidencePacketFingerprint(input.packet);
+    atomicWriteJson(this.researchPath(input.storyId), {
+      storyId: input.storyId,
+      fingerprint: input.fingerprint,
+      packetFingerprint,
+      savedAt: new Date().toISOString(),
+      originalSearchCostUsd: input.originalSearchCostUsd ?? input.outcome.searchCostUsd,
+      outcome: input.outcome,
+      packet: input.packet,
+      recoveryScope: "per_story_research",
+    });
+  }
+
+  loadResearchPacket(
+    storyId: string,
+    expectedFingerprint: string,
+  ): LabCheckpointLoadResult<{
+    packet: EvidencePacket;
+    outcome: LabStoryResearchOutcome;
+    fingerprint: string;
+    packetFingerprint: string;
+    originalSearchCostUsd: number;
+  }> {
     const raw = readJsonIfExists<{
+      fingerprint?: unknown;
+      packetFingerprint?: unknown;
       packet?: unknown;
       outcome?: unknown;
+      originalSearchCostUsd?: unknown;
     }>(this.researchPath(storyId));
-    if (!raw) return null;
+    if (!raw) return { ok: false, reason: "missing" };
+    if (
+      typeof raw.fingerprint !== "string" ||
+      raw.fingerprint !== expectedFingerprint
+    ) {
+      return { ok: false, reason: "fingerprint_mismatch" };
+    }
     const packet = EvidencePacketSchema.safeParse(raw.packet);
     const outcome = LabStoryResearchOutcomeSchema.safeParse(raw.outcome);
-    if (!packet.success || !outcome.success) return null;
-    return { packet: packet.data, outcome: outcome.data };
+    if (!packet.success || !outcome.success) {
+      return { ok: false, reason: "corrupt" };
+    }
+    const packetFingerprint = labEvidencePacketFingerprint(packet.data);
+    if (
+      typeof raw.packetFingerprint !== "string" ||
+      raw.packetFingerprint !== packetFingerprint
+    ) {
+      // Evidence body drifted or was tampered — refuse reuse.
+      return { ok: false, reason: "fingerprint_mismatch" };
+    }
+    return {
+      ok: true,
+      value: {
+        packet: packet.data,
+        outcome: outcome.data,
+        fingerprint: raw.fingerprint,
+        packetFingerprint,
+        originalSearchCostUsd:
+          typeof raw.originalSearchCostUsd === "number"
+            ? raw.originalSearchCostUsd
+            : outcome.data.searchCostUsd,
+      },
+    };
   }
 
-  writeInferenceStory(storyId: string, story: LabStory): void {
-    atomicWriteJson(this.inferencePath(`synthesis:${storyId}`), {
+  writeInferenceStory(input: {
+    storyId: string;
+    fingerprint: string;
+    story: LabStory;
+    packetFingerprint: string;
+    promptVersion: string;
+    model: string;
+  }): void {
+    atomicWriteJson(this.inferencePath(`synthesis:${input.storyId}`), {
       stage: "synthesis",
-      storyId,
+      storyId: input.storyId,
+      fingerprint: input.fingerprint,
+      packetFingerprint: input.packetFingerprint,
+      promptVersion: input.promptVersion,
+      model: input.model,
       savedAt: new Date().toISOString(),
-      story,
+      story: input.story,
+      recoveryScope: "per_story_synthesis",
     });
   }
 
-  loadInferenceStory(storyId: string): LabStory | null {
-    const raw = readJsonIfExists<{ story?: unknown }>(
-      this.inferencePath(`synthesis:${storyId}`),
-    );
-    if (!raw) return null;
+  loadInferenceStory(
+    storyId: string,
+    expectedFingerprint: string,
+  ): LabCheckpointLoadResult<LabStory> {
+    const raw = readJsonIfExists<{
+      fingerprint?: unknown;
+      story?: unknown;
+    }>(this.inferencePath(`synthesis:${storyId}`));
+    if (!raw) return { ok: false, reason: "missing" };
+    if (
+      typeof raw.fingerprint !== "string" ||
+      raw.fingerprint !== expectedFingerprint
+    ) {
+      return { ok: false, reason: "fingerprint_mismatch" };
+    }
     const parsed = LabStorySchema.safeParse(raw.story);
-    return parsed.success ? parsed.data : null;
-  }
-
-  writeInferenceStage(stageKey: string, payload: unknown): void {
-    atomicWriteJson(this.inferencePath(stageKey), {
-      stage: stageKey,
-      savedAt: new Date().toISOString(),
-      payload,
-    });
-  }
-
-  loadInferenceStage<T>(stageKey: string): T | null {
-    const raw = readJsonIfExists<{ payload?: T }>(this.inferencePath(stageKey));
-    return raw?.payload ?? null;
+    if (!parsed.success) return { ok: false, reason: "corrupt" };
+    return { ok: true, value: parsed.data };
   }
 
   writePartial(payload: Record<string, unknown>): void {
     atomicWriteJson(this.partialPath(), {
       ...payload,
       updatedAt: new Date().toISOString(),
+      recoveryScope: "per_story_only",
     });
   }
 }

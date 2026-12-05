@@ -121,7 +121,9 @@ If cumulative search cannot fund at least one live health+search reserve, **`--a
 
 Locked slate skips the slate LLM call, leaving more of the $0.75 for research + synthesis + review. Lab **fails closed** if durable search/inference ledgers cannot be read, live research is not armed, the provider health probe fails, or remaining combined authorization cannot cover the next reserved call.
 
-**Research failure visibility:** `_meta.completionStatus` is `failed_research` (CLI exits non-zero) when paid fresh research yields no usable evidence. Per-story outcomes live in `_meta.researchByStoryId` / `researchSummary` (`live`, `live_cache_hit`, `export_cache`, `checkpoint_recovery`, `budget_skip`, `live_empty`, …). Exact packets and completed inference responses are written under `--out/checkpoints/` atomically for recovery without repeating paid work. Zero new search spend is valid only for authentic cache hits with usable evidence — never for silent fixture fallback under `--allow-paid-search`.
+**Research failure visibility:** `_meta.completionStatus` is `failed_research` (CLI exits non-zero) when paid fresh research yields no usable evidence. Per-story outcomes live in `_meta.researchByStoryId` / `researchSummary` (`live`, `live_cache_hit`, `export_cache`, `checkpoint_recovery`, `budget_skip`, `live_empty`, …).
+
+**Checkpoints (per-story only):** `--out/checkpoints/research|inference` store atomic research packets and synthesis results bound to deterministic fingerprints (story/corpus inputs, research plan/objectives, provider/config, evidence packet, synthesis prompt/schema/model/promptVersion). Fingerprint mismatches are rejected. Recovery does **not** bypass live-research readiness or spending authorization; reused work is labeled `checkpoint_recovery` with `$0` new spend while historical ledger rows remain. Slate and edition-review are **not** recovered from checkpoints. Zero new search spend is valid for authentic cache/checkpoint hits with usable evidence — never for silent fixture fallback under `--allow-paid-search`.
 
 Research behavior in B:
 
