@@ -131,6 +131,33 @@ Research behavior in B:
 
 Outputs: `$REPO_ROOT/lab-out-fresh-paid/{briefing.md,lab-result.json,ab-compare.json}`
 
+Completed briefing artifacts are persisted **before** A/B comparison. Compare failures cannot discard paid research/synthesis. Older Exp A artifacts missing `citations` / `factualClaims` / `costs` are normalized automatically.
+
+#### Recover A/B compare (no paid calls)
+
+If Exp B finished research/synthesis but A/B compare crashed on a legacy Exp A artifact:
+
+```bash
+# Prefer this when lab-result.json already exists for Exp B:
+pnpm briefing:lab -- \
+  --recover-ab-compare \
+  --treatment "$REPO_ROOT/lab-out-fresh-paid/lab-result.json" \
+  --compare-with "$REPO_ROOT/lab-out-cached-paid/lab-result.json" \
+  --out "$REPO_ROOT/lab-out-fresh-paid"
+
+# Or replay Exp B from durable LLM cache only (refuses paid dispatch on miss):
+pnpm briefing:lab -- \
+  --experiment fresh \
+  --cache-only \
+  --in "$REPO_ROOT/edition-export.json" \
+  --slate-from "$REPO_ROOT/lab-out-cached-paid/lab-result.json" \
+  --compare-with "$REPO_ROOT/lab-out-cached-paid/lab-result.json" \
+  --combined-limit 0.75 \
+  --out "$REPO_ROOT/lab-out-fresh-paid-recovered"
+```
+
+`--cache-only` serves `SIGNAL_DATA_DIR/llm-cache` hits only and disables paid search. It does not reset ledgers or raise budgets.
+
 #### Two search limits (keep separate)
 
 | Limit | Env | Meaning |

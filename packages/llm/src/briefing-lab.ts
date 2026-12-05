@@ -19,11 +19,13 @@ import {
   compareLabExperiments,
   compareLabToProduction,
   describeCorpusProvenance,
+  emptyLabCostReport,
   exportHasFullCorpus,
   heuristicEditionReview,
   heuristicLabSlate,
   heuristicLabSynthesize,
   lockedSlateFromLabResult,
+  normalizeLabResult,
   packetsByClusterId,
   parseLabPrefs,
   renderLabBriefingMarkdown,
@@ -297,6 +299,11 @@ export interface RunBriefingLabOptions {
   skipProductionLedgerReconcile?: boolean;
   /** Founder: accept max(file, db) when ledgers diverge slightly. */
   acceptLedgerMaxOnDivergence?: boolean;
+  /**
+   * Recovery: serve durable LLM cache hits only; refuse paid provider dispatch
+   * on cache miss. Does not increase budgets or reset ledgers.
+   */
+  cacheOnly?: boolean;
   /**
    * Test seam: inject a shared research orchestrator factory for paid fresh runs.
    * Production path builds one orchestrator with a shared budget tracker.
@@ -675,6 +682,7 @@ Return ONE JSON object:
 async function llmLabSlate(
   cards: LabCandidateCard[],
   prefs: ReturnType<typeof parseLabPrefs>,
+  opts?: { cacheOnly?: boolean },
 ): Promise<LabLlmStageResult<LabSlate>> {
   const req = buildLabSlateRequest(cards, prefs);
   const completion = await completeJson({
@@ -686,6 +694,7 @@ async function llmLabSlate(
     numPredict: req.numPredict,
     schemaName: req.schemaName,
     cacheParts: ["lab-slate", String(cards.length), String(prefs.briefingLength)],
+    cacheOnly: opts?.cacheOnly,
     acceptCached: safeAcceptCached(
       (content) => LabSlateSchema.safeParse(JSON.parse(content)).success,
     ),
@@ -747,6 +756,7 @@ async function llmLabSynthesize(input: {
   card: LabCandidateCard;
   slateItem: LabSlate["selected"][number];
   packet?: EvidencePacket | null;
+  cacheOnly?: boolean;
 }): Promise<LabLlmStageResult<LabStory>> {
   const req = buildLabSynthesizeRequest(input);
   const completion = await completeJson({
@@ -762,6 +772,7 @@ async function llmLabSynthesize(input: {
       input.card.id,
       input.packet?.packetId ?? "none",
     ],
+    cacheOnly: input.cacheOnly,
     acceptCached: safeAcceptCached((content) => {
       const raw = JSON.parse(content) as Record<string, unknown>;
       return LabStorySchema.safeParse({
@@ -839,6 +850,7 @@ async function llmLabSynthesize(input: {
 
 async function llmEditionReview(
   stories: LabStory[],
+  opts?: { cacheOnly?: boolean },
 ): Promise<LabLlmStageResult<LabEditionReview>> {
   const req = buildLabReviewRequest(stories);
   const completion = await completeJson({
@@ -850,6 +862,7 @@ async function llmEditionReview(
     numPredict: req.numPredict,
     schemaName: req.schemaName,
     cacheParts: ["lab-review", ...stories.map((s) => s.id)],
+    cacheOnly: opts?.cacheOnly,
     acceptCached: safeAcceptCached(
       (content) => LabEditionReviewSchema.safeParse(JSON.parse(content)).success,
     ),
@@ -1129,15 +1142,17 @@ export async function runBriefingLab(
   opts: RunBriefingLabOptions,
 ): Promise<LabResult> {
   const forceHeuristic = opts.forceHeuristic ?? true;
+  const cacheOnly = opts.cacheOnly === true;
   const allowPaidInference = opts.allowPaidInference ?? false;
-  const allowPaidSearch = opts.allowPaidSearch ?? false;
+  // Cache-only recovery never dispatches paid search network I/O.
+  const allowPaidSearch = cacheOnly ? false : (opts.allowPaidSearch ?? false);
   const dump = opts.dump;
   const prefs = parseLabPrefs(dump);
   const structuralNotes: string[] = [];
   const llmNotes: string[] = [];
   const synthesisMethods: Record<string, LabStageMethod> = {};
 
-  const paidEditorialMode = allowPaidInference;
+  const paidEditorialMode = allowPaidInference || cacheOnly;
   if (paidEditorialMode) {
     if (forceHeuristic) {
       throw new BriefingLabStageError(
@@ -1145,7 +1160,7 @@ export async function runBriefingLab(
         "Founder-paid inference mode cannot force heuristic editors. Omit --heuristic.",
       );
     }
-    if (!paidInferenceAuthorized(true)) {
+    if (!cacheOnly && !paidInferenceAuthorized(true)) {
       throw new BriefingLabStageError(
         "config",
         "Paid inference requested but SIGNAL_LLM_PROVIDER=openai + OPENAI_API_KEY authorization is missing.",
@@ -1388,7 +1403,7 @@ export async function runBriefingLab(
     }
     let llmSlate: Awaited<ReturnType<typeof llmLabSlate>>;
     try {
-      llmSlate = await llmLabSlate(cards, prefs);
+      llmSlate = await llmLabSlate(cards, prefs, { cacheOnly });
     } finally {
       if (combinedBudget && paidEditorialMode) {
         combinedBudget.release(slateReserve);
@@ -1519,7 +1534,12 @@ export async function runBriefingLab(
       }
       let llmStory: Awaited<ReturnType<typeof llmLabSynthesize>>;
       try {
-        llmStory = await llmLabSynthesize({ card, slateItem: item, packet });
+        llmStory = await llmLabSynthesize({
+          card,
+          slateItem: item,
+          packet,
+          cacheOnly,
+        });
       } finally {
         if (combinedBudget && paidEditorialMode) {
           combinedBudget.release(synthReserve);
@@ -1578,7 +1598,7 @@ export async function runBriefingLab(
     }
     let llmReview: Awaited<ReturnType<typeof llmEditionReview>>;
     try {
-      llmReview = await llmEditionReview(gated);
+      llmReview = await llmEditionReview(gated, { cacheOnly });
     } finally {
       if (combinedBudget && paidEditorialMode) {
         combinedBudget.release(reviewReserve);
@@ -1757,50 +1777,29 @@ export async function runBriefingLab(
     );
   }
 
-  let experimentCompare: LabExperimentCompare | undefined;
-  if (opts.compareWith) {
-    const researchObjectivesByStoryId: Record<string, string[]> = {};
-    for (const item of slate.selected) {
-      researchObjectivesByStoryId[item.id] = item.researchObjectives ?? [];
-    }
-    experimentCompare = compareLabExperiments(
-      {
-        publishedStories: opts.compareWith.publishedStories,
-        _meta: {
-          experiment: opts.compareWith._meta.experiment,
-          costs: opts.compareWith._meta.costs,
-        },
-      },
-      {
-        publishedStories,
-        _meta: {
-          experiment: opts.experiment,
-          costs,
-        },
-      },
-      { researchObjectivesByStoryId },
-    );
+  if (cacheOnly) {
     structuralNotes.push(
-      `experiment_compare:shared=${experimentCompare.sharedStoryIds.length}:info_gain_avg=${experimentCompare.averages.informationGain}`,
+      "CACHE_ONLY_RECOVERY: LLM served from durable cache only; paid search disabled; no new paid API calls.",
     );
   }
 
-  const markdown = renderLabBriefingMarkdown({
+  const markdownCore = renderLabBriefingMarkdown({
     editionDate: dump.edition?.editionDate,
     experiment: opts.experiment,
     stories: publishedStories,
     editionReview,
     compare,
     omissionsNote: slate.omissionsNote,
-    experimentCompare,
   });
 
-  const result = LabResultSchema.parse({
+  // Persist completed briefing BEFORE A/B comparison so compare failures can
+  // never discard paid research / synthesis work.
+  let result = LabResultSchema.parse({
     _meta: {
       label: "briefing-lab",
       experiment: opts.experiment,
       provider: providerLabel,
-      noPaidCalls: !(allowPaidInference || allowPaidSearch),
+      noPaidCalls: !(allowPaidInference || allowPaidSearch) || cacheOnly,
       synthetic: Boolean(dump._meta?.synthetic || dump.edition?.isFixture),
       candidatePoolSize: cards.length,
       generatedAt: new Date().toISOString(),
@@ -1823,33 +1822,164 @@ export async function runBriefingLab(
     publishedStories,
     editionReview,
     compare,
-    experimentCompare,
     rubric: { stories: rubricStories },
     evaluations: {
       structural: structuralNotes,
       llm: llmNotes,
       human: [],
     },
-    markdown,
+    markdown: markdownCore,
   });
 
-  if (opts.outDir) {
-    const dir = resolve(opts.outDir);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      resolve(dir, "lab-result.json"),
-      JSON.stringify(result, null, 2),
-    );
-    writeFileSync(resolve(dir, "briefing.md"), result.markdown);
-    if (experimentCompare) {
-      writeFileSync(
-        resolve(dir, "ab-compare.json"),
-        JSON.stringify(experimentCompare, null, 2),
+  persistLabArtifacts(opts.outDir, result);
+
+  let experimentCompare: LabExperimentCompare | undefined;
+  if (opts.compareWith) {
+    try {
+      const baseline = normalizeLabResult(opts.compareWith);
+      const researchObjectivesByStoryId: Record<string, string[]> = {};
+      for (const item of slate.selected) {
+        researchObjectivesByStoryId[item.id] = item.researchObjectives ?? [];
+      }
+      experimentCompare = compareLabExperiments(
+        {
+          publishedStories: baseline.publishedStories,
+          _meta: {
+            experiment: baseline._meta.experiment,
+            costs: baseline._meta.costs,
+          },
+        },
+        {
+          publishedStories: result.publishedStories,
+          _meta: {
+            experiment: result._meta.experiment,
+            costs: result._meta.costs,
+          },
+        },
+        { researchObjectivesByStoryId },
       );
+      structuralNotes.push(
+        `experiment_compare:shared=${experimentCompare.sharedStoryIds.length}:info_gain_avg=${experimentCompare.averages.informationGain}`,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      structuralNotes.push(`experiment_compare_failed:${message}`);
+      if (opts.outDir) {
+        writeLabFailureArtifact(opts.outDir, {
+          stage: "experiment_compare",
+          experiment: opts.experiment,
+          generatedAt: new Date().toISOString(),
+          error: message,
+          note: "Core lab-result.json already persisted; A/B compare failed after briefing completion.",
+        });
+      }
     }
   }
 
+  if (experimentCompare || structuralNotes.length > result.evaluations.structural.length) {
+    const markdown = renderLabBriefingMarkdown({
+      editionDate: dump.edition?.editionDate,
+      experiment: opts.experiment,
+      stories: publishedStories,
+      editionReview,
+      compare,
+      omissionsNote: slate.omissionsNote,
+      experimentCompare,
+    });
+    result = LabResultSchema.parse({
+      ...result,
+      experimentCompare,
+      evaluations: {
+        ...result.evaluations,
+        structural: structuralNotes,
+      },
+      markdown,
+    });
+    persistLabArtifacts(opts.outDir, result, experimentCompare);
+  }
+
   return result;
+}
+
+function persistLabArtifacts(
+  outDir: string | undefined,
+  result: LabResult,
+  experimentCompare?: LabExperimentCompare,
+): void {
+  if (!outDir) return;
+  const dir = resolve(outDir);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(resolve(dir, "lab-result.json"), JSON.stringify(result, null, 2));
+  writeFileSync(resolve(dir, "briefing.md"), result.markdown);
+  const compareDoc = experimentCompare ?? result.experimentCompare;
+  if (compareDoc) {
+    writeFileSync(
+      resolve(dir, "ab-compare.json"),
+      JSON.stringify(compareDoc, null, 2),
+    );
+  }
+}
+
+/**
+ * Recover A/B comparison from existing Lab artifacts without paid API calls.
+ * Normalizes older Exp A fields (e.g. missing citations) before compare.
+ */
+export function recoverLabAbCompare(input: {
+  treatment: unknown;
+  baseline: unknown;
+  outDir?: string;
+}): {
+  treatment: LabResult;
+  baseline: LabResult;
+  experimentCompare: LabExperimentCompare;
+} {
+  const treatment = normalizeLabResult(input.treatment);
+  const baseline = normalizeLabResult(input.baseline);
+  const researchObjectivesByStoryId: Record<string, string[]> = {};
+  for (const item of treatment.slate.selected) {
+    researchObjectivesByStoryId[item.id] = item.researchObjectives ?? [];
+  }
+  const experimentCompare = compareLabExperiments(
+    {
+      publishedStories: baseline.publishedStories,
+      _meta: {
+        experiment: baseline._meta.experiment,
+        costs: baseline._meta.costs ?? emptyLabCostReport(),
+      },
+    },
+    {
+      publishedStories: treatment.publishedStories,
+      _meta: {
+        experiment: treatment._meta.experiment,
+        costs: treatment._meta.costs ?? emptyLabCostReport(),
+      },
+    },
+    { researchObjectivesByStoryId },
+  );
+
+  const recovered = LabResultSchema.parse({
+    ...treatment,
+    experimentCompare,
+    evaluations: {
+      ...treatment.evaluations,
+      structural: [
+        ...treatment.evaluations.structural,
+        "recovered_ab_compare:normalized_baseline_and_treatment:no_paid_calls",
+      ],
+    },
+    markdown: renderLabBriefingMarkdown({
+      editionDate: undefined,
+      experiment: treatment._meta.experiment,
+      stories: treatment.publishedStories,
+      editionReview: treatment.editionReview,
+      compare: treatment.compare,
+      omissionsNote: treatment.slate.omissionsNote,
+      experimentCompare,
+    }),
+  });
+
+  persistLabArtifacts(input.outDir, recovered, experimentCompare);
+  return { treatment: recovered, baseline, experimentCompare };
 }
 
 export interface LabPreflightReport {

@@ -9,15 +9,17 @@
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import type { BriefingLabDump, LabExperiment, LabResult } from "@signal/domain";
+import type { BriefingLabDump, LabExperiment } from "@signal/domain";
 import {
   buildSyntheticLabCorpusDump,
   lockedSlateFromLabResult,
+  normalizeLabResult,
 } from "@signal/domain";
 import { loadRootEnv } from "./load-env.js";
 import {
   BriefingLabStageError,
   preflightBriefingLab,
+  recoverLabAbCompare,
   runBriefingLab,
 } from "./briefing-lab.js";
 
@@ -55,6 +57,38 @@ async function loadProductionSearchLedger(): Promise<
 
 async function main() {
   const preflight = hasFlag("--preflight");
+  const recoverAb = hasFlag("--recover-ab-compare");
+  const cacheOnly = hasFlag("--cache-only");
+  const outDir = resolve(argValue("--out") ?? "./briefing-lab-out");
+
+  if (recoverAb) {
+    const treatmentPath = resolve(
+      argValue("--treatment") ?? argValue("--in") ?? "",
+    );
+    const baselinePath = resolve(argValue("--compare-with") ?? "");
+    if (!treatmentPath || !baselinePath || treatmentPath === resolve("")) {
+      console.error(
+        "Usage: briefing:lab --recover-ab-compare --treatment <lab-result.json> --compare-with <exp-a-lab-result.json> --out <dir>",
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const treatmentRaw = JSON.parse(readFileSync(treatmentPath, "utf8"));
+    const baselineRaw = JSON.parse(readFileSync(baselinePath, "utf8"));
+    const recovered = recoverLabAbCompare({
+      treatment: treatmentRaw,
+      baseline: baselineRaw,
+      outDir,
+    });
+    console.log(
+      `[briefing-lab] Recovered A/B compare (no paid calls) → ${outDir}/ab-compare.json`,
+    );
+    console.log(
+      `shared=${recovered.experimentCompare.sharedStoryIds.length} info_gain_avg=${recovered.experimentCompare.averages.informationGain} baseline_normalized=true`,
+    );
+    return;
+  }
+
   const experimentRaw = (argValue("--experiment") ?? "cached").toLowerCase();
   if (experimentRaw !== "cached" && experimentRaw !== "fresh") {
     console.error('Invalid --experiment. Use "cached" or "fresh".');
@@ -63,7 +97,6 @@ async function main() {
   }
   const experiment = experimentRaw as LabExperiment;
 
-  const outDir = resolve(argValue("--out") ?? "./briefing-lab-out");
   const useSynthetic = hasFlag("--synthetic");
   const allowPaidInference = hasFlag("--allow-paid-inference");
   const allowPaidSearch = hasFlag("--allow-paid-search");
@@ -84,7 +117,7 @@ async function main() {
 
   const slateFromPath = argValue("--slate-from");
   let lockedSlate = undefined;
-  let compareWith: LabResult | undefined;
+  let compareWith = undefined;
   if (slateFromPath) {
     const prior = JSON.parse(readFileSync(resolve(slateFromPath), "utf8"));
     lockedSlate = lockedSlateFromLabResult(prior);
@@ -94,11 +127,11 @@ async function main() {
   }
   const comparePath = argValue("--compare-with");
   if (comparePath) {
-    compareWith = JSON.parse(
-      readFileSync(resolve(comparePath), "utf8"),
-    ) as LabResult;
+    compareWith = normalizeLabResult(
+      JSON.parse(readFileSync(resolve(comparePath), "utf8")),
+    );
     console.log(
-      `[briefing-lab] Will compare research quality against ${resolve(comparePath)}`,
+      `[briefing-lab] Will compare research quality against ${resolve(comparePath)} (normalized)`,
     );
   }
 
@@ -161,7 +194,13 @@ async function main() {
     return;
   }
 
-  if (allowPaidInference || allowPaidSearch) {
+  if (cacheOnly) {
+    console.log(
+      "[briefing-lab] --cache-only: durable LLM cache hits only; paid search disabled; refuse paid dispatch on cache miss.",
+    );
+  }
+
+  if ((allowPaidInference || allowPaidSearch) && !cacheOnly) {
     console.warn(
       "[briefing-lab] Paid flags set — requires founder-authorized env (SIGNAL_LLM_PROVIDER=openai / search opt-ins). Agents must not use these flags.",
     );
@@ -169,7 +208,7 @@ async function main() {
 
   // Unified ledger: production DB authoritative; unique file rows imported.
   let productionSearchLedger = undefined;
-  if (allowPaidSearch && experiment === "fresh") {
+  if (allowPaidSearch && experiment === "fresh" && !cacheOnly) {
     if (process.env.SIGNAL_LAB_SKIP_PRODUCTION_LEDGER === "true") {
       console.warn(
         "[briefing-lab] SIGNAL_LAB_SKIP_PRODUCTION_LEDGER=true — skipping production DB ledger (founder override).",
@@ -194,8 +233,9 @@ async function main() {
     dump,
     experiment,
     forceHeuristic,
-    allowPaidInference,
-    allowPaidSearch,
+    allowPaidInference: cacheOnly ? true : allowPaidInference,
+    allowPaidSearch: cacheOnly ? false : allowPaidSearch,
+    cacheOnly,
     outDir,
     lockedSlate,
     compareWith,
@@ -210,6 +250,7 @@ async function main() {
       process.env.SIGNAL_LAB_ACCEPT_LEDGER_MAX === "true",
   });
 
+  // runBriefingLab already persists; rewrite is idempotent for CLI convenience.
   mkdirSync(outDir, { recursive: true });
   writeFileSync(resolve(outDir, "lab-result.json"), JSON.stringify(result, null, 2));
   writeFileSync(resolve(outDir, "briefing.md"), result.markdown);

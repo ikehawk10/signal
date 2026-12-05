@@ -24,6 +24,7 @@ import {
   buildLabSynthesizeRequest,
   openDurableLabSearchLedger,
   preflightBriefingLab,
+  recoverLabAbCompare,
   runBriefingLab,
 } from "./briefing-lab.js";
 import {
@@ -974,5 +975,90 @@ describe("Briefing Lab unified search ledger", () => {
     expect(
       (await production.list()).some((e) => e.id === "pre_file_only"),
     ).toBe(true);
+  });
+});
+
+describe("Briefing Lab A/B recovery + artifact persistence", () => {
+  it("persists lab-result before A/B compare and recovers from legacy baseline", async () => {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "signal-lab-persist-"));
+    const dump = buildSyntheticLabCorpusDump({ clusterCount: 80 });
+    const treatment = await runBriefingLab({
+      dump,
+      experiment: "cached",
+      forceHeuristic: true,
+      allowPaidInference: false,
+      allowPaidSearch: false,
+      outDir,
+    });
+
+    const resultPath = path.join(outDir, "lab-result.json");
+    expect(fs.existsSync(resultPath)).toBe(true);
+
+    // Strip fields to simulate Exp A on disk.
+    const legacyBaseline = JSON.parse(JSON.stringify(treatment)) as Record<
+      string,
+      unknown
+    >;
+    legacyBaseline._meta = {
+      ...(legacyBaseline._meta as object),
+      experiment: "cached",
+      costEstimateUsd: { inference: 0.128, search: 0, total: 0.128 },
+    };
+    delete (legacyBaseline._meta as Record<string, unknown>).costs;
+    delete (legacyBaseline._meta as Record<string, unknown>).corpusProvenance;
+    delete (legacyBaseline._meta as Record<string, unknown>).stageMethods;
+    for (const key of ["stories", "publishedStories"] as const) {
+      legacyBaseline[key] = (
+        legacyBaseline[key] as Array<Record<string, unknown>>
+      ).map((s) => {
+        const row = { ...s };
+        delete row.citations;
+        delete row.factualClaims;
+        return row;
+      });
+    }
+
+    // Broken compareWith must not discard the already-persisted briefing.
+    const brokenOut = fs.mkdtempSync(path.join(os.tmpdir(), "signal-lab-broken-"));
+    const withBrokenCompare = await runBriefingLab({
+      dump,
+      experiment: "fresh",
+      forceHeuristic: true,
+      allowPaidInference: false,
+      allowPaidSearch: false,
+      outDir: brokenOut,
+      compareWith: { publishedStories: "not-an-array", _meta: {} } as never,
+    });
+    expect(fs.existsSync(path.join(brokenOut, "lab-result.json"))).toBe(true);
+    expect(
+      withBrokenCompare.evaluations.structural.some((n) =>
+        n.includes("experiment_compare_failed"),
+      ),
+    ).toBe(true);
+    expect(fs.existsSync(path.join(brokenOut, "lab-failure.json"))).toBe(true);
+
+    // Legacy Exp A (no citations) compares cleanly via recovery (no paid calls).
+    const recovered = recoverLabAbCompare({
+      treatment,
+      baseline: legacyBaseline,
+      outDir,
+    });
+    expect(recovered.experimentCompare.sharedStoryIds.length).toBeGreaterThan(0);
+    expect(fs.existsSync(path.join(outDir, "ab-compare.json"))).toBe(true);
+
+    // Normalized compare during a normal run also works.
+    const ok = await runBriefingLab({
+      dump,
+      experiment: "fresh",
+      forceHeuristic: true,
+      allowPaidInference: false,
+      allowPaidSearch: false,
+      outDir: fs.mkdtempSync(path.join(os.tmpdir(), "signal-lab-ok-")),
+      compareWith: legacyBaseline as never,
+    });
+    expect(ok.experimentCompare?.sharedStoryIds.length).toBeGreaterThan(0);
+
+    fs.rmSync(outDir, { recursive: true, force: true });
+    fs.rmSync(brokenOut, { recursive: true, force: true });
   });
 });
