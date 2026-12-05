@@ -540,12 +540,14 @@ describe("Lab checkpoint fingerprints", () => {
         providerId: "tavily",
         cacheHit: false,
         searchCostUsd: 0.02,
+        extractCostUsd: 0,
         documentCount: 1,
         sufficiency: "partial",
         usableEvidence: true,
         warnings: [],
         packetId: "pkt_1",
         synthesisSkipped: false,
+        researchEngine: "v1",
       },
     });
     expect(store.loadResearchPacket("s1", "fp_research_a").ok).toBe(true);
@@ -575,6 +577,8 @@ describe("Lab checkpoint fingerprints", () => {
         plausibility: "pass",
         plausibilityReasons: [],
         removedByEditionReview: false,
+        researchEngine: "v1",
+        uncertaintyNotes: [],
       },
       packetFingerprint: "pkt_fp",
       promptVersion: BRIEFING_LAB_PROMPT_VERSION,

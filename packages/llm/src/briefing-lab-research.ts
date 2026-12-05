@@ -282,6 +282,152 @@ export class LabCheckpointStore {
       recoveryScope: "per_story_only",
     });
   }
+
+  agentTurnPath(storyId: string, turn: number): string {
+    return resolve(
+      this.root,
+      "agent",
+      `${sanitizeId(storyId)}-turn-${turn}.json`,
+    );
+  }
+
+  /**
+   * Durable agent-turn checkpoint — fingerprint binds inputs, evidence,
+   * prompt version, and model. When `executionComplete` + `postState` are set,
+   * recovery may skip both the director call and the paid tool execution.
+   */
+  writeAgentTurn(input: {
+    storyId: string;
+    turn: number;
+    fingerprint: string;
+    decision: { tool: string; args: Record<string, unknown> };
+    packetFingerprint: string;
+    promptVersion: string;
+    model: string;
+    stateSummary: string;
+    inputFingerprint: string;
+    /** True only after the tool finished — required to skip re-execution. */
+    executionComplete?: boolean;
+    /** Host state after tool execution (Map serialized as arrays). */
+    postState?: unknown;
+    toolResult?: {
+      ok: boolean;
+      costUsd: number;
+      billed: boolean;
+      costKind?: string;
+    };
+  }): void {
+    mkdirSync(resolve(this.root, "agent"), { recursive: true });
+    atomicWriteJson(this.agentTurnPath(input.storyId, input.turn), {
+      stage: "agent_turn",
+      storyId: input.storyId,
+      turn: input.turn,
+      fingerprint: input.fingerprint,
+      packetFingerprint: input.packetFingerprint,
+      promptVersion: input.promptVersion,
+      model: input.model,
+      stateSummary: input.stateSummary,
+      inputFingerprint: input.inputFingerprint,
+      decision: input.decision,
+      executionComplete: input.executionComplete === true,
+      postState: input.postState ?? null,
+      toolResult: input.toolResult ?? null,
+      savedAt: new Date().toISOString(),
+      recoveryScope: "per_story_agent_turn",
+    });
+  }
+
+  loadAgentTurn(
+    storyId: string,
+    turn: number,
+    expectedFingerprint: string,
+  ): LabCheckpointLoadResult<{
+    decision: { tool: string; args: Record<string, unknown> };
+    fingerprint: string;
+    packetFingerprint: string;
+    promptVersion: string;
+    model: string;
+    executionComplete: boolean;
+    postState: unknown | null;
+    toolResult: {
+      ok: boolean;
+      costUsd: number;
+      billed: boolean;
+      costKind?: string;
+    } | null;
+  }> {
+    const raw = readJsonIfExists<{
+      fingerprint?: unknown;
+      decision?: unknown;
+      packetFingerprint?: unknown;
+      promptVersion?: unknown;
+      model?: unknown;
+      executionComplete?: unknown;
+      postState?: unknown;
+      toolResult?: unknown;
+    }>(this.agentTurnPath(storyId, turn));
+    if (!raw) return { ok: false, reason: "missing" };
+    if (
+      typeof raw.fingerprint !== "string" ||
+      raw.fingerprint !== expectedFingerprint
+    ) {
+      return { ok: false, reason: "fingerprint_mismatch" };
+    }
+    const decision = raw.decision as
+      | { tool?: unknown; args?: unknown }
+      | undefined;
+    if (
+      !decision ||
+      typeof decision.tool !== "string" ||
+      typeof decision.args !== "object" ||
+      decision.args === null
+    ) {
+      return { ok: false, reason: "corrupt" };
+    }
+    const toolResult = raw.toolResult as
+      | {
+          ok?: unknown;
+          costUsd?: unknown;
+          billed?: unknown;
+          costKind?: unknown;
+        }
+      | null
+      | undefined;
+    return {
+      ok: true,
+      value: {
+        decision: {
+          tool: decision.tool,
+          args: decision.args as Record<string, unknown>,
+        },
+        fingerprint: raw.fingerprint,
+        packetFingerprint:
+          typeof raw.packetFingerprint === "string"
+            ? raw.packetFingerprint
+            : "",
+        promptVersion:
+          typeof raw.promptVersion === "string" ? raw.promptVersion : "",
+        model: typeof raw.model === "string" ? raw.model : "",
+        executionComplete: raw.executionComplete === true,
+        postState: raw.postState ?? null,
+        toolResult:
+          toolResult &&
+          typeof toolResult.ok === "boolean" &&
+          typeof toolResult.costUsd === "number" &&
+          typeof toolResult.billed === "boolean"
+            ? {
+                ok: toolResult.ok,
+                costUsd: toolResult.costUsd,
+                billed: toolResult.billed,
+                costKind:
+                  typeof toolResult.costKind === "string"
+                    ? toolResult.costKind
+                    : undefined,
+              }
+            : null,
+      },
+    };
+  }
 }
 
 function sanitizeId(id: string): string {
@@ -583,9 +729,12 @@ export function outcomeFromPacket(input: {
   dispatchMode: LabStoryResearchOutcome["dispatchMode"];
   providerId: string;
   searchCostUsd: number;
+  extractCostUsd?: number;
   warnings?: string[];
   providerError?: string;
   cacheHit?: boolean;
+  researchEngine?: "v1" | "v2";
+  holdReason?: string;
 }): LabStoryResearchOutcome {
   const packet = input.packet;
   const usable = hasUsableEvidence({ packet });
@@ -595,12 +744,15 @@ export function outcomeFromPacket(input: {
     providerId: input.providerId,
     cacheHit: input.cacheHit ?? Boolean(packet?.cacheHit),
     searchCostUsd: input.searchCostUsd,
+    extractCostUsd: input.extractCostUsd ?? 0,
     documentCount: packet?.documents.length ?? 0,
     sufficiency: packet?.sufficiency ?? "insufficient",
     usableEvidence: usable,
     warnings: input.warnings ?? [],
     providerError: input.providerError,
     packetId: packet?.packetId,
+    researchEngine: input.researchEngine ?? "v1",
+    holdReason: input.holdReason,
   });
 }
 

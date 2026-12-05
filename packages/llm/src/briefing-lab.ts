@@ -47,9 +47,11 @@ import {
   type LabStory,
   type LabStoryResearchOutcome,
   type EvidencePacket,
+  type ResearchProvider,
   ResearchPlanSchema,
   researchQueriesForTier,
   sanitizeReaderProse,
+  planLabV2Budget,
 } from "@signal/domain";
 import { getLlmConfig } from "./config.js";
 import { labFormatSchemaForProvider } from "./briefing-lab-json-schema.js";
@@ -87,6 +89,12 @@ import {
   outcomeFromPacket,
 } from "./briefing-lab-research.js";
 import { RESEARCH_WORKFLOW_VERSION } from "./research/index.js";
+import {
+  buildLabV2ReviewRequest,
+  resolveLabV2Adapters,
+  runInvestigativeAgent,
+} from "./briefing-lab-v2/index.js";
+import { FixtureResearchProvider } from "./research/providers/fixture.js";
 
 export const BRIEFING_LAB_PROMPT_VERSION = "signal-briefing-lab-v3";
 
@@ -326,6 +334,23 @@ export interface RunBriefingLabOptions {
     tracker: ResearchBudgetTracker;
     ledger: CostLedgerStore;
   }) => ResearchOrchestrator;
+  /**
+   * Lab research engine. Default `v1` (deterministic orchestrator).
+   * `v2` enables the bounded investigative agent (Lab-only; opt-in via CLI).
+   */
+  researchEngine?: "v1" | "v2";
+  /**
+   * Test-only V2 agent overrides (scripted director / mock extract / semantic).
+   * Production CLI never sets this — default remains model-directed.
+   */
+  v2AgentOverrides?: {
+    director?: import("./briefing-lab-v2/agent.js").LabV2AgentDirector;
+    directorMode?: "llm" | "scripted";
+    worldIdByStoryId?: Record<string, import("./briefing-lab-v2/fixtures.js").LabV2FixtureWorldId>;
+    provider?: import("@signal/domain").ResearchProvider;
+    extractAdapter?: import("./briefing-lab-v2/extract.js").ContentExtractPort;
+    semanticAssessor?: import("./briefing-lab-v2/semantic.js").SemanticClaimAssessor;
+  };
 }
 
 /**
@@ -661,7 +686,16 @@ Return ONE JSON object:
 /** Actual edition-review request payload + schema. */
 export function buildLabReviewRequest(stories: LabStory[]): LabLlmRequestPayload {
   const cfg = getLlmConfig();
-  const system = `You are Signal Briefing Lab's final edition editor (${BRIEFING_LAB_PROMPT_VERSION}).
+  const anyV2 = stories.some((s) => s.researchEngine === "v2" || Boolean(s.body));
+  const system = anyV2
+    ? `You are Signal Briefing Lab V2's final edition editor (${BRIEFING_LAB_PROMPT_VERSION}).
+Stories use natural journalistic body prose — there is no forced Facts/Interpretation/Implications format.
+Evaluate redundancy, significance, balance, coherence, and sentence completeness on the FULL body.
+You MAY remove weak, held, incomplete, or unverified stories. Keep ideally 5–10.
+Never invent new story ids. Stories with evidenceStatus other than verified must be removed.
+Return ONE JSON object:
+{"keptIds":["..."],"removed":[{"id":"...","reason":"..."}],"redundancyNotes":[],"balanceNotes":[],"coherenceNotes":[],"significanceNotes":[],"overallNote":"..."}`
+    : `You are Signal Briefing Lab's final edition editor (${BRIEFING_LAB_PROMPT_VERSION}).
 Evaluate the draft slate for redundancy, significance, balance, narrative coherence, and whether each story deserves inclusion.
 You MAY remove weak stories. Keep ideally 5–10; fewer is fine if quality demands it.
 Never invent new story ids. Stories with evidenceStatus other than verified must be removed.
@@ -669,19 +703,36 @@ Return ONE JSON object:
 {"keptIds":["..."],"removed":[{"id":"...","reason":"..."}],"redundancyNotes":[],"balanceNotes":[],"coherenceNotes":[],"significanceNotes":[],"overallNote":"..."}`;
 
   const user = JSON.stringify({
-    stories: stories.map((s) => ({
-      id: s.id,
-      rank: s.rank,
-      headline: s.headline,
-      theme: s.theme,
-      facts: s.facts.slice(0, 280),
-      interpretation: s.interpretation.slice(0, 200),
-      evidenceStatus: s.evidenceStatus,
-      accuracyGate: s.accuracyGate,
-      accuracyGateReasons: s.accuracyGateReasons,
-      plausibility: s.plausibility,
-    })),
+    stories: stories.map((s) =>
+      s.body
+        ? {
+            id: s.id,
+            rank: s.rank,
+            headline: s.headline,
+            theme: s.theme,
+            body: s.body,
+            uncertaintyNotes: s.uncertaintyNotes ?? [],
+            evidenceStatus: s.evidenceStatus,
+            accuracyGate: s.accuracyGate,
+            accuracyGateReasons: s.accuracyGateReasons,
+            verificationLabels: s.verificationLabels,
+            plausibility: s.plausibility,
+          }
+        : {
+            id: s.id,
+            rank: s.rank,
+            headline: s.headline,
+            theme: s.theme,
+            facts: s.facts.slice(0, 280),
+            interpretation: s.interpretation.slice(0, 200),
+            evidenceStatus: s.evidenceStatus,
+            accuracyGate: s.accuracyGate,
+            accuracyGateReasons: s.accuracyGateReasons,
+            plausibility: s.plausibility,
+          },
+    ),
   });
+  void buildLabV2ReviewRequest;
 
   return {
     system,
@@ -936,6 +987,11 @@ interface LabResearchContext {
   tracker: ResearchBudgetTracker;
   ledger: CostLedgerStore;
   orchestrator: ResearchOrchestrator | null;
+  /**
+   * Armed live ResearchProvider when paid search is authorized.
+   * Never silently substituted with FixtureResearchProvider.
+   */
+  liveResearchProvider: ResearchProvider | null;
   providerId: string;
   editionCapUsd: number;
   cumulativeLimitUsd: number;
@@ -1238,6 +1294,7 @@ export async function runBriefingLab(
   const allowPaidInference = opts.allowPaidInference ?? false;
   // Cache-only recovery never dispatches paid search network I/O.
   const allowPaidSearch = cacheOnly ? false : (opts.allowPaidSearch ?? false);
+  const researchEngine = opts.researchEngine ?? "v1";
   const dump = opts.dump;
   const prefs = parseLabPrefs(dump);
   const structuralNotes: string[] = [];
@@ -1417,6 +1474,7 @@ export async function runBriefingLab(
     tracker,
     ledger,
     orchestrator: sharedOrch,
+    liveResearchProvider: sharedOrch ? sharedOrch.getProvider() : null,
     providerId: liveProviderId,
     editionCapUsd,
     cumulativeLimitUsd: searchLimitUsd,
@@ -1566,10 +1624,152 @@ export async function runBriefingLab(
 
   const draftStories: LabStory[] = [];
   const usedPackets = new Map<string, EvidencePacket>(cachedPackets);
+  const v2DiagnosticsByStory: Record<string, unknown> = {};
+  let v2ExtractSpendUsd = 0;
+
+  // Lab V2: reserve narrative + verification + edition review BEFORE investigative spend.
+  const v2BudgetPlan =
+    researchEngine === "v2"
+      ? planLabV2Budget({
+          totalCeilingUsd:
+            combinedBudget?.limitUsd && combinedBudget.limitUsd > 0
+              ? combinedBudget.limitUsd
+              : (opts.combinedLimitUsd ?? 0.75),
+          storyCount: Math.max(1, slate.selected.length),
+        })
+      : null;
+  if (v2BudgetPlan) {
+    structuralNotes.push(
+      `research_engine:v2:investigative_headroom=$${v2BudgetPlan.investigativeHeadroomUsd}:extract_budget=$${v2BudgetPlan.extractBudgetUsd}:reserved_narrative=$${v2BudgetPlan.reservedForNarrativeSynthesisUsd}:reserved_verify=$${v2BudgetPlan.reservedForClaimVerificationUsd}:reserved_review=$${v2BudgetPlan.reservedForEditionReviewUsd}`,
+    );
+  }
 
   for (const item of slate.selected) {
     const card = cardMap.get(item.id);
     if (!card) continue;
+
+    // ——— Lab V2 investigative agent path (Option A) ———
+    if (researchEngine === "v2") {
+      // Paid authorized → real configured provider; never silent fixture.
+      // Unpaid/offline → explicit fixture provider only.
+      let v2Provider: import("@signal/domain").ResearchProvider;
+      let v2DispatchMode: "live" | "fixture_unpaid" = "fixture_unpaid";
+      if (allowPaidSearch) {
+        const live = researchCtx.liveResearchProvider;
+        if (!live || live.id === "fixture") {
+          throw new BriefingLabStageError(
+            "research",
+            "Lab V2 paid path requires the armed live research provider; refusing silent FixtureResearchProvider substitution.",
+            {
+              diagnostics: {
+                kind: "provider_error",
+                providerError: "v2_live_provider_missing",
+                provider: researchCtx.providerId,
+              },
+            },
+          );
+        }
+        v2Provider = live;
+        v2DispatchMode = "live";
+      } else if (opts.v2AgentOverrides?.provider) {
+        v2Provider = opts.v2AgentOverrides.provider;
+      } else {
+        v2Provider = new FixtureResearchProvider();
+      }
+
+      // Live path: real TavilyExtractAdapter + LlmSemanticClaimAssessor (fail-closed).
+      // Offline: mocks only. Explicit overrides allowed for tests.
+      const v2Adapters = resolveLabV2Adapters({
+        allowPaidSearch,
+        researchCfg,
+        overrides: {
+          extractAdapter: opts.v2AgentOverrides?.extractAdapter,
+          semanticAssessor: opts.v2AgentOverrides?.semanticAssessor,
+        },
+        cacheOnly,
+      });
+      structuralNotes.push(
+        `v2_adapters:${v2Adapters.mode}:extract=${v2Adapters.extractAdapter.id}:semantic=${v2Adapters.semanticAssessor instanceof Object ? v2Adapters.semanticAssessor.constructor.name : "unknown"}`,
+      );
+
+      const agentResult = await runInvestigativeAgent({
+        card,
+        slateItem: item,
+        provider: v2Provider,
+        budget: researchCtx.tracker,
+        budgetPlan: v2BudgetPlan ?? undefined,
+        totalCeilingUsd: v2BudgetPlan?.totalCeilingUsd,
+        storyCountForBudget: slate.selected.length,
+        maxQueries: 4,
+        inferenceExhausted: false,
+        combinedBudget: researchCtx.combinedBudget,
+        checkpoints: checkpoints ?? undefined,
+        allowPaidSearch: allowPaidSearch,
+        allowPaidExtract: allowPaidSearch,
+        // Authorized live research → live connectors; offline/unpaid stays fixture.
+        primaryMode: allowPaidSearch ? "live" : "fixture",
+        extractAdapter: v2Adapters.extractAdapter,
+        semanticAssessor: v2Adapters.semanticAssessor,
+        allowMockAdaptersOnLiveTestPath:
+          allowPaidSearch && v2Adapters.mode === "offline_mock",
+        director: opts.v2AgentOverrides?.director,
+        directorMode: opts.v2AgentOverrides?.directorMode,
+        worldId: opts.v2AgentOverrides?.worldIdByStoryId?.[card.id],
+        cacheOnly: cacheOnly || undefined,
+      });
+      if (agentResult.packet) usedPackets.set(card.id, agentResult.packet);
+      v2DiagnosticsByStory[card.id] = agentResult.diagnostics;
+      v2ExtractSpendUsd += agentResult.diagnostics.costs.extractCostUsd;
+      researchCtx.editionNewSpendUsd +=
+        agentResult.diagnostics.costs.searchCostUsd;
+      researchCtx.runSearchSpendUsd +=
+        agentResult.diagnostics.costs.searchCostUsd;
+      const outcome = outcomeFromPacket({
+        storyId: card.id,
+        packet: agentResult.packet,
+        dispatchMode: v2DispatchMode,
+        providerId: v2Provider.id,
+        searchCostUsd: agentResult.diagnostics.costs.searchCostUsd,
+        extractCostUsd: agentResult.diagnostics.costs.extractCostUsd,
+        researchEngine: "v2",
+        holdReason: agentResult.held
+          ? agentResult.story.holdReason
+          : undefined,
+        warnings: agentResult.held
+          ? [`held:${agentResult.story.holdReason ?? "unknown"}`]
+          : [],
+      });
+      researchByStoryId[card.id] = outcome;
+      draftStories.push(agentResult.story);
+      synthesisMethods[card.id] = stageMethod(
+        agentResult.held ? "skipped" : "llm",
+        agentResult.held ? "v2_held" : "v2_investigative_agent",
+      );
+      structuralNotes.push(
+        agentResult.held
+          ? `v2_held:${card.id}:${agentResult.story.holdReason}`
+          : `v2_agent:${card.id}:verified=${agentResult.story.verificationLabels?.verified ?? false}`,
+      );
+      if (checkpoints && agentResult.packet) {
+        const fp = labEvidencePacketFingerprint(agentResult.packet);
+        checkpoints.writeResearchPacket({
+          storyId: card.id,
+          fingerprint: `labv2:${fp}`,
+          packet: agentResult.packet,
+          outcome,
+          originalSearchCostUsd: outcome.searchCostUsd,
+        });
+        checkpoints.writeInferenceStory({
+          storyId: card.id,
+          fingerprint: `labv2:synth:${fp}`,
+          story: agentResult.story,
+          packetFingerprint: fp,
+          promptVersion: BRIEFING_LAB_PROMPT_VERSION,
+          model: "lab-v2-agent",
+        });
+      }
+      continue;
+    }
 
     let combinedPreflightSkip = false;
     let skipPaidDispatch = false;
@@ -2094,11 +2294,18 @@ export async function runBriefingLab(
       cumulativeOverageUsd: searchLimitUsd > 0 ? cumulativeOverageUsd : 0,
       budgetViolations: [...new Set(researchCtx.budgetViolations)],
       ledgerSource,
+      extractUsd: Number(v2ExtractSpendUsd.toFixed(6)),
     },
     totalActualUsd: Number(
       (inferenceDelta.costUsd + runSearchSpend).toFixed(6),
     ),
   };
+  if (researchEngine === "v2") {
+    structuralNotes.push(
+      `v2_extract_usd=${v2ExtractSpendUsd.toFixed(6)}`,
+      `v2_stories_diagnosed=${Object.keys(v2DiagnosticsByStory).length}`,
+    );
+  }
 
   // Never claim paid inference was $0 when authorized calls ran.
   if (
@@ -2187,6 +2394,7 @@ export async function runBriefingLab(
       researchByStoryId,
       researchSummary,
       researchReadiness: researchReadinessMeta,
+      researchEngine,
     },
     slate,
     stories,

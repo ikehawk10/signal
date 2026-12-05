@@ -44,6 +44,19 @@ pnpm briefing:lab -- --in "$REPO_ROOT/edition-export.json" --experiment fresh --
 
 These paths do **not** call OpenAI or paid search.
 
+### Research engine V2 (Lab-only opt-in)
+
+Default research remains the V1 deterministic orchestrator. Opt into the bounded investigative agent with:
+
+```bash
+pnpm briefing:lab -- \
+  --synthetic --experiment fresh \
+  --research-engine=v2 \
+  --out "$REPO_ROOT/lab-out-v2"
+```
+
+V2 differences (Lab only): question ledger + tool host, slot-reserved intake, primary connectors, selective extract with separately observable `extractCostUsd`, semantic verification for consequential claims, claim-specific corroboration (including authoritative primary), natural journalistic `body` (no forced Facts/Interpretation/Uncertainty/Implications), and **HOLD** (no heuristic narrative) when inference for narrative/verify is exhausted. Production Briefing / Horizon / Following / Discovery are unchanged.
+
 ## Founder-paid experiments
 
 ### A — Cached evidence only (isolate editorial quality)
