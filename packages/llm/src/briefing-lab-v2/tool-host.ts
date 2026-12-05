@@ -18,7 +18,6 @@ import {
   questionLooksSpecific,
   rankLabV2Candidates,
   selectWithSlotPolicy,
-  semanticClaimSupportedByEvidence,
   slateObjectivesToMandatoryIntents,
   wrapRetrievedDocument,
   type AgentToolName,
@@ -46,6 +45,15 @@ import {
   worstCaseSearchReserveForV2,
 } from "./cost-estimates.js";
 import type { LabV2ExtractFixture } from "./fixtures.js";
+import {
+  createContentExtractAdapter,
+  type ContentExtractPort,
+  type RetrievalPermission,
+} from "./extract.js";
+import {
+  MockSemanticClaimAssessor,
+  type SemanticClaimAssessor,
+} from "./semantic.js";
 
 export const LAB_V2_BOUNDS = {
   maxToolCalls: 10,
@@ -110,6 +118,10 @@ export type LabV2ToolHostOptions = {
   providerId?: string;
   /** Mock extract bodies keyed by URL (offline). */
   extractFixtures?: LabV2ExtractFixture[];
+  /** Injected extract adapter (live Tavily / mock). */
+  extractAdapter?: ContentExtractPort;
+  /** When true, paid extract adapter may bill (founder-authorized). */
+  allowPaidExtract?: boolean;
   /** Force fixture primary connectors. */
   primaryMode?: "fixture" | "live";
   maxQueries?: number;
@@ -118,8 +130,18 @@ export type LabV2ToolHostOptions = {
   extractBudgetUsd?: number;
   /** When true, refuse write_narrative / semantic verify — HOLD. */
   inferenceExhausted?: boolean;
-  /** Optional scripted semantic results for consequential claims. */
-  semanticOverride?: (claimText: string) => boolean | null;
+  /**
+   * Genuine semantic assessor (LLM or mock entailment).
+   * Keyword heuristics must not be passed as semantic verification.
+   */
+  semanticAssessor?: SemanticClaimAssessor;
+  /**
+   * Test-only outcome override for MockSemanticClaimAssessor.
+   * Maps claim text → supported/contradicted/insufficient; null = use mock entailment.
+   */
+  semanticOutcomeOverride?: (
+    claimText: string,
+  ) => "supported" | "contradicted" | "insufficient" | null;
 };
 
 const ProposeArgs = z.object({
@@ -370,10 +392,25 @@ function wrapUntrusted(text: string, url: string): string {
 export class LabV2ToolHost {
   readonly opts: LabV2ToolHostOptions;
   state: LabV2HostState;
+  readonly extractAdapter: ContentExtractPort;
+  readonly semanticAssessor: SemanticClaimAssessor;
 
   constructor(state: LabV2HostState, opts: LabV2ToolHostOptions) {
     this.state = state;
     this.opts = opts;
+    this.extractAdapter =
+      opts.extractAdapter ??
+      createContentExtractAdapter({
+        providerId: "fixture",
+        mockFixtures: (opts.extractFixtures ?? []).map((e) => ({
+          url: e.url,
+          body: e.body,
+          costUsd: e.costUsd,
+        })),
+      });
+    this.semanticAssessor =
+      opts.semanticAssessor ??
+      new MockSemanticClaimAssessor(opts.semanticOutcomeOverride);
   }
 
   async execute(
@@ -407,7 +444,7 @@ export class LabV2ToolHost {
         case "evaluate_evidence":
           return this.evaluateEvidence(rawArgs);
         case "verify_claims":
-          return this.verifyClaims(rawArgs);
+          return await this.verifyClaims(rawArgs);
         case "write_narrative":
           return this.writeNarrative(rawArgs);
         case "stop":
@@ -918,26 +955,40 @@ export class LabV2ToolHost {
       reservation = res.reservation;
     }
 
-    const fixture = this.opts.extractFixtures?.find((e) => e.url === args.url);
-    let body = fixture?.body ?? "";
-    let actualCost = fixture?.costUsd ?? (providerId === "fixture" ? 0 : reserveUsd / 2);
+    const permission: RetrievalPermission =
+      existing.sourceClass === "primary" ? "full" : "extended_excerpt";
+    const extracted = await this.extractAdapter.extract({
+      url: args.url,
+      maxChars: args.maxChars,
+      retrievalPermission: permission,
+      allowPaid: this.opts.allowPaidExtract === true,
+    });
+    warnings.push(...extracted.warnings);
 
-    if (!body) {
-      // Offline / unpaid: no live extract — use snippet only and warn.
-      body = existing.rawSnippet;
-      warnings.push("extract_fallback_to_snippet");
-      actualCost = providerId === "fixture" ? 0 : actualCost;
+    // Fail closed when live extract is required but unavailable — never invent body.
+    // Offline mock adapters return fixture bodies; unpaid live adapters return warnings.
+    let body = extracted.body;
+    let actualCost = extracted.costUsd;
+    if (!body.trim() && this.extractAdapter.id === "mock_extract") {
+      // Mock miss: do not silently bill live rates; leave empty.
+      warnings.push("extract_mock_empty");
+      actualCost = 0;
     }
 
     body = body.slice(0, args.maxChars);
-    existing.extractedBody = wrapUntrusted(body, args.url).slice(0, args.maxChars);
-    // Also store raw for verification (host-side, not re-fed as instructions)
-    existing.rawSnippet = body;
+    if (body.trim()) {
+      existing.extractedBody = (extracted.wrappedBody || wrapUntrusted(body, args.url)).slice(
+        0,
+        args.maxChars,
+      );
+      existing.rawSnippet = body;
+    }
 
     if (this.opts.budget && reservation) {
       await this.opts.budget.settle({
         reservation,
-        outcome: "confirmed",
+        outcome:
+          extracted.ok || actualCost > 0 ? "confirmed" : "failed_no_charge",
         actualUsd: actualCost,
       });
     }
@@ -956,6 +1007,7 @@ export class LabV2ToolHost {
         url: args.url,
         chars: body.length,
         extractCostUsd: this.state.costs.extractCostUsd,
+        extractProviderId: extracted.providerId,
       },
     });
     pushTrace(this.state, {
@@ -1147,7 +1199,7 @@ export class LabV2ToolHost {
     return { ...result, data: { question: q } };
   }
 
-  private verifyClaims(rawArgs: unknown) {
+  private async verifyClaims(rawArgs: unknown) {
     const args = VerifyArgs.parse(rawArgs);
     if (this.opts.inferenceExhausted) {
       this.state.holdReason = "inference_exhausted_before_verification";
@@ -1179,45 +1231,46 @@ export class LabV2ToolHost {
       arr.push(ex.text);
       excerptsByDoc.set(ex.sourceDocumentId, arr);
     }
-    const allExcerpts = packet.excerpts.map((e) => e.text);
+
+    // Never auto-attach arbitrary packet document IDs as claim support.
+    const claimsForAssess = args.claims.map((claim) => ({
+      id: claim.id,
+      text: claim.text,
+      sourceIds: claim.sourceIds,
+      consequential: claim.consequential,
+      kind: claim.kind,
+      allowAuthoritativePrimary: claim.allowAuthoritativePrimary,
+    }));
+
+    const excerptRows = packet.excerpts.map((e) => ({
+      sourceDocumentId: e.sourceDocumentId,
+      text: e.text,
+    }));
+
+    const assessments = await this.semanticAssessor.assess({
+      claims: claimsForAssess.map((c) => ({
+        id: c.id,
+        text: c.text,
+        sourceIds: c.sourceIds,
+      })),
+      excerpts: excerptRows,
+    });
+    const assessById = new Map(assessments.map((a) => [a.claimId, a] as const));
 
     const ledger: import("@signal/domain").ClaimLedgerEntry[] = [];
-    for (const claim of args.claims) {
-      const sourceIds =
-        claim.sourceIds.length > 0
-          ? claim.sourceIds
-          : packet.documents.slice(0, 2).map((d) => d.id);
-
-      // Lexical: keyword overlap (insufficient alone for consequential)
-      const claimTokens = claim.text
-        .toLowerCase()
-        .split(/[^a-z0-9]+/)
-        .filter((t) => t.length > 3);
-      const corpus = allExcerpts.join(" ").toLowerCase();
-      const lexicalHits = claimTokens.filter((t) => corpus.includes(t)).length;
-      const lexicalOk =
-        claimTokens.length > 0 && lexicalHits / claimTokens.length >= 0.5;
-
-      const claimExcerpts = sourceIds.flatMap(
-        (id) => excerptsByDoc.get(id) ?? [],
-      );
+    for (const claim of claimsForAssess) {
+      const sourceIds = claim.sourceIds;
+      const assessment = assessById.get(claim.id);
+      const lexicalOk = assessment?.lexicalOk ?? false;
       let semanticOk: boolean | null = null;
+      let semanticOutcome:
+        | "supported"
+        | "contradicted"
+        | "insufficient"
+        | undefined;
       if (claim.consequential) {
-        if (this.opts.semanticOverride) {
-          const o = this.opts.semanticOverride(claim.text);
-          semanticOk =
-            o === null
-              ? semanticClaimSupportedByEvidence(
-                  claim.text,
-                  claimExcerpts.length ? claimExcerpts : allExcerpts,
-                )
-              : o;
-        } else {
-          semanticOk = semanticClaimSupportedByEvidence(
-            claim.text,
-            claimExcerpts.length ? claimExcerpts : allExcerpts,
-          );
-        }
+        semanticOutcome = assessment?.outcome ?? "insufficient";
+        semanticOk = semanticOutcome === "supported";
       }
 
       const corroboration = assessClaimCorroboration({
@@ -1229,12 +1282,13 @@ export class LabV2ToolHost {
         },
         packet,
         allowAuthoritativePrimary: claim.allowAuthoritativePrimary,
+        semanticSupported: semanticOk,
       });
 
       const supported =
         claim.consequential
-          ? lexicalOk && semanticOk === true
-          : lexicalOk;
+          ? lexicalOk && semanticOk === true && sourceIds.length > 0
+          : lexicalOk && sourceIds.length > 0;
 
       ledger.push({
         id: claim.id,
@@ -1254,6 +1308,7 @@ export class LabV2ToolHost {
           disposition: supported ? "keep" : "flag",
         },
       });
+      void excerptsByDoc;
     }
 
     this.state.claimLedger = ledger;
@@ -1274,6 +1329,7 @@ export class LabV2ToolHost {
         semanticFails: ledger.filter(
           (c) => c.consequential && c.verification.semanticOk !== true,
         ).length,
+        semanticMethod: assessments[0]?.method ?? "none",
       },
     });
     pushTrace(this.state, {
@@ -1285,7 +1341,7 @@ export class LabV2ToolHost {
       summary: `claims=${ledger.length}`,
       diagnostics: result.diagnostics,
     });
-    return { ...result, data: { claimLedger: ledger } };
+    return { ...result, data: { claimLedger: ledger, assessments } };
   }
 
   private writeNarrative(rawArgs: unknown) {

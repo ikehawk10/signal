@@ -273,6 +273,8 @@ describe("Lab V2 Phase 2–3 — agent loop + labels", () => {
       provider: new FixtureResearchProvider(),
       worldId: "corroborated_primary",
       maxQueries: 3,
+      directorMode: "scripted" as const,
+      director: createScriptedDirector({ worldId: "corroborated_primary" }),
     });
     expect(result.held).toBe(false);
     expect(result.packet?.documents.some((d) => d.sourceClass === "primary")).toBe(
@@ -293,6 +295,8 @@ describe("Lab V2 Phase 2–3 — agent loop + labels", () => {
       provider: new FixtureResearchProvider(),
       worldId: "primary_buried",
       maxQueries: 3,
+      directorMode: "scripted" as const,
+      director: createScriptedDirector({ worldId: "primary_buried" }),
     });
     expect(result.diagnostics.primaryDocCount).toBeGreaterThanOrEqual(1);
     expect(result.story.verificationLabels?.primary_backed).toBe(true);
@@ -306,6 +310,8 @@ describe("Lab V2 Phase 2–3 — agent loop + labels", () => {
       provider: new FixtureResearchProvider(),
       worldId: "single_wire",
       maxQueries: 2,
+      directorMode: "scripted" as const,
+      director: createScriptedDirector({ worldId: "single_wire" }),
     });
     expect(result.story.verificationLabels?.verified).toBe(false);
     // May be grounded or unsupported — never verified for single-wire consequential
@@ -320,6 +326,8 @@ describe("Lab V2 Phase 2–3 — agent loop + labels", () => {
       provider: new FixtureResearchProvider(),
       worldId: "secondary_flood",
       maxQueries: 3,
+      directorMode: "scripted" as const,
+      director: createScriptedDirector({ worldId: "secondary_flood" }),
     });
     expect(result.story.verificationLabels?.verified).toBe(false);
   });
@@ -332,6 +340,8 @@ describe("Lab V2 Phase 2–3 — agent loop + labels", () => {
       provider: new FixtureResearchProvider(),
       worldId: "authoritative_primary_solo",
       maxQueries: 2,
+      directorMode: "scripted" as const,
+      director: createScriptedDirector({ worldId: "authoritative_primary_solo" }),
     });
     const claim = result.diagnostics.questionLedger
       ? result.story.factualClaims[0]
@@ -359,6 +369,8 @@ describe("Lab V2 Phase 2–3 — agent loop + labels", () => {
       provider: new FixtureResearchProvider(),
       worldId: "extract_needed",
       maxQueries: 2,
+      directorMode: "scripted" as const,
+      director: createScriptedDirector({ worldId: "extract_needed" }),
     });
     expect(result.diagnostics.costs.extractCostUsd).toBeGreaterThan(0);
     expect(
@@ -374,6 +386,7 @@ describe("Lab V2 Phase 2–3 — agent loop + labels", () => {
       provider: new FixtureResearchProvider(),
       worldId: "budget_starvation",
       maxQueries: 2,
+      directorMode: "scripted" as const,
       director: createScriptedDirector({
         worldId: "budget_starvation",
         maxSearches: 2,
@@ -396,6 +409,8 @@ describe("Lab V2 Phase 2–3 — agent loop + labels", () => {
       provider: new FixtureResearchProvider(),
       worldId: "corroborated_primary",
       inferenceExhausted: true,
+      directorMode: "scripted" as const,
+      director: createScriptedDirector({ worldId: "corroborated_primary" }),
     });
     expect(result.held).toBe(true);
     expect(result.story.evidenceStatus).toBe("held");
@@ -413,6 +428,8 @@ describe("Lab V2 Phase 2–3 — agent loop + labels", () => {
       worldId: "lexical_only_consequential",
       maxQueries: 2,
       semanticOverride: () => false,
+      directorMode: "scripted" as const,
+      director: createScriptedDirector({ worldId: "lexical_only_consequential" }),
     });
     expect(result.story.verificationLabels?.verified).toBe(false);
   });
@@ -499,6 +516,7 @@ describe("Lab V2 Phase 2–3 — agent loop + labels", () => {
       },
       packet,
       allowAuthoritativePrimary: true,
+      semanticSupported: true,
     });
     expect(corr.mode).toBe("authoritative_primary");
 

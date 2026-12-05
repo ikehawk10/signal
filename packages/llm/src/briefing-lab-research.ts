@@ -282,6 +282,101 @@ export class LabCheckpointStore {
       recoveryScope: "per_story_only",
     });
   }
+
+  agentTurnPath(storyId: string, turn: number): string {
+    return resolve(
+      this.root,
+      "agent",
+      `${sanitizeId(storyId)}-turn-${turn}.json`,
+    );
+  }
+
+  /**
+   * Durable agent-turn checkpoint — fingerprint binds inputs, evidence,
+   * prompt version, and model so recovery can skip repeating paid director calls.
+   */
+  writeAgentTurn(input: {
+    storyId: string;
+    turn: number;
+    fingerprint: string;
+    decision: { tool: string; args: Record<string, unknown> };
+    packetFingerprint: string;
+    promptVersion: string;
+    model: string;
+    stateSummary: string;
+    inputFingerprint: string;
+  }): void {
+    mkdirSync(resolve(this.root, "agent"), { recursive: true });
+    atomicWriteJson(this.agentTurnPath(input.storyId, input.turn), {
+      stage: "agent_turn",
+      storyId: input.storyId,
+      turn: input.turn,
+      fingerprint: input.fingerprint,
+      packetFingerprint: input.packetFingerprint,
+      promptVersion: input.promptVersion,
+      model: input.model,
+      stateSummary: input.stateSummary,
+      inputFingerprint: input.inputFingerprint,
+      decision: input.decision,
+      savedAt: new Date().toISOString(),
+      recoveryScope: "per_story_agent_turn",
+    });
+  }
+
+  loadAgentTurn(
+    storyId: string,
+    turn: number,
+    expectedFingerprint: string,
+  ): LabCheckpointLoadResult<{
+    decision: { tool: string; args: Record<string, unknown> };
+    fingerprint: string;
+    packetFingerprint: string;
+    promptVersion: string;
+    model: string;
+  }> {
+    const raw = readJsonIfExists<{
+      fingerprint?: unknown;
+      decision?: unknown;
+      packetFingerprint?: unknown;
+      promptVersion?: unknown;
+      model?: unknown;
+    }>(this.agentTurnPath(storyId, turn));
+    if (!raw) return { ok: false, reason: "missing" };
+    if (
+      typeof raw.fingerprint !== "string" ||
+      raw.fingerprint !== expectedFingerprint
+    ) {
+      return { ok: false, reason: "fingerprint_mismatch" };
+    }
+    const decision = raw.decision as
+      | { tool?: unknown; args?: unknown }
+      | undefined;
+    if (
+      !decision ||
+      typeof decision.tool !== "string" ||
+      typeof decision.args !== "object" ||
+      decision.args === null
+    ) {
+      return { ok: false, reason: "corrupt" };
+    }
+    return {
+      ok: true,
+      value: {
+        decision: {
+          tool: decision.tool,
+          args: decision.args as Record<string, unknown>,
+        },
+        fingerprint: raw.fingerprint,
+        packetFingerprint:
+          typeof raw.packetFingerprint === "string"
+            ? raw.packetFingerprint
+            : "",
+        promptVersion:
+          typeof raw.promptVersion === "string" ? raw.promptVersion : "",
+        model: typeof raw.model === "string" ? raw.model : "",
+      },
+    };
+  }
 }
 
 function sanitizeId(id: string): string {

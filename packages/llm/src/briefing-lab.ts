@@ -47,6 +47,7 @@ import {
   type LabStory,
   type LabStoryResearchOutcome,
   type EvidencePacket,
+  type ResearchProvider,
   ResearchPlanSchema,
   researchQueriesForTier,
   sanitizeReaderProse,
@@ -337,6 +338,18 @@ export interface RunBriefingLabOptions {
    * `v2` enables the bounded investigative agent (Lab-only; opt-in via CLI).
    */
   researchEngine?: "v1" | "v2";
+  /**
+   * Test-only V2 agent overrides (scripted director / mock extract / semantic).
+   * Production CLI never sets this — default remains model-directed.
+   */
+  v2AgentOverrides?: {
+    director?: import("./briefing-lab-v2/agent.js").LabV2AgentDirector;
+    directorMode?: "llm" | "scripted";
+    worldIdByStoryId?: Record<string, import("./briefing-lab-v2/fixtures.js").LabV2FixtureWorldId>;
+    provider?: import("@signal/domain").ResearchProvider;
+    extractAdapter?: import("./briefing-lab-v2/extract.js").ContentExtractPort;
+    semanticAssessor?: import("./briefing-lab-v2/semantic.js").SemanticClaimAssessor;
+  };
 }
 
 /**
@@ -973,6 +986,11 @@ interface LabResearchContext {
   tracker: ResearchBudgetTracker;
   ledger: CostLedgerStore;
   orchestrator: ResearchOrchestrator | null;
+  /**
+   * Armed live ResearchProvider when paid search is authorized.
+   * Never silently substituted with FixtureResearchProvider.
+   */
+  liveResearchProvider: ResearchProvider | null;
   providerId: string;
   editionCapUsd: number;
   cumulativeLimitUsd: number;
@@ -1455,6 +1473,7 @@ export async function runBriefingLab(
     tracker,
     ledger,
     orchestrator: sharedOrch,
+    liveResearchProvider: sharedOrch ? sharedOrch.getProvider() : null,
     providerId: liveProviderId,
     editionCapUsd,
     cumulativeLimitUsd: searchLimitUsd,
@@ -1630,14 +1649,33 @@ export async function runBriefingLab(
 
     // ——— Lab V2 investigative agent path (Option A) ———
     if (researchEngine === "v2") {
-      const v2Provider =
-        allowPaidSearch && sharedOrch
-          ? // Reuse live provider via a fixture-safe unpaid path unless paid search armed;
-            // V2 tool host still goes through ResearchProvider.search.
-            new FixtureResearchProvider()
-          : new FixtureResearchProvider();
-      // Prefer unpaid fixture provider for default Lab V2 offline/CI.
-      // Paid live provider wiring remains available when founder arms search and injects factory.
+      // Paid authorized → real configured provider; never silent fixture.
+      // Unpaid/offline → explicit fixture provider only.
+      let v2Provider: import("@signal/domain").ResearchProvider;
+      let v2DispatchMode: "live" | "fixture_unpaid" = "fixture_unpaid";
+      if (allowPaidSearch) {
+        const live = researchCtx.liveResearchProvider;
+        if (!live || live.id === "fixture") {
+          throw new BriefingLabStageError(
+            "research",
+            "Lab V2 paid path requires the armed live research provider; refusing silent FixtureResearchProvider substitution.",
+            {
+              diagnostics: {
+                kind: "provider_error",
+                providerError: "v2_live_provider_missing",
+                provider: researchCtx.providerId,
+              },
+            },
+          );
+        }
+        v2Provider = live;
+        v2DispatchMode = "live";
+      } else if (opts.v2AgentOverrides?.provider) {
+        v2Provider = opts.v2AgentOverrides.provider;
+      } else {
+        v2Provider = new FixtureResearchProvider();
+      }
+
       const agentResult = await runInvestigativeAgent({
         card,
         slateItem: item,
@@ -1648,6 +1686,15 @@ export async function runBriefingLab(
         storyCountForBudget: slate.selected.length,
         maxQueries: 4,
         inferenceExhausted: false,
+        combinedBudget: researchCtx.combinedBudget,
+        checkpoints: checkpoints ?? undefined,
+        allowPaidExtract: allowPaidSearch,
+        extractAdapter: opts.v2AgentOverrides?.extractAdapter,
+        semanticAssessor: opts.v2AgentOverrides?.semanticAssessor,
+        director: opts.v2AgentOverrides?.director,
+        directorMode: opts.v2AgentOverrides?.directorMode,
+        worldId: opts.v2AgentOverrides?.worldIdByStoryId?.[card.id],
+        cacheOnly: cacheOnly || undefined,
       });
       if (agentResult.packet) usedPackets.set(card.id, agentResult.packet);
       v2DiagnosticsByStory[card.id] = agentResult.diagnostics;
@@ -1659,7 +1706,7 @@ export async function runBriefingLab(
       const outcome = outcomeFromPacket({
         storyId: card.id,
         packet: agentResult.packet,
-        dispatchMode: allowPaidSearch ? "live" : "fixture_unpaid",
+        dispatchMode: v2DispatchMode,
         providerId: v2Provider.id,
         searchCostUsd: agentResult.diagnostics.costs.searchCostUsd,
         extractCostUsd: agentResult.diagnostics.costs.extractCostUsd,
@@ -1674,7 +1721,7 @@ export async function runBriefingLab(
       researchByStoryId[card.id] = outcome;
       draftStories.push(agentResult.story);
       synthesisMethods[card.id] = stageMethod(
-        agentResult.held ? "skipped" : "heuristic",
+        agentResult.held ? "skipped" : "llm",
         agentResult.held ? "v2_held" : "v2_investigative_agent",
       );
       structuralNotes.push(

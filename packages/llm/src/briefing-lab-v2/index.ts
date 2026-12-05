@@ -15,9 +15,35 @@ export {
   labV2AgentTurnFingerprint,
   type InvestigativeAgentResult,
   type LabV2AgentDirector,
+  type LabV2AgentDirectorInput,
   type LabV2AgentTurn,
   type RunInvestigativeAgentInput,
 } from "./agent.js";
+export {
+  createLlmDirector,
+  buildLabV2DirectorPrompts,
+  labV2DirectorModelId,
+  LabV2DirectorDecisionSchema,
+  type CreateLlmDirectorOptions,
+  type LabV2DirectorDecision,
+} from "./llm-director.js";
+export {
+  MockContentExtractAdapter,
+  TavilyExtractAdapter,
+  createContentExtractAdapter,
+  type ContentExtractPort,
+  type ExtractRequest,
+  type ExtractResult,
+  type RetrievalPermission,
+} from "./extract.js";
+export {
+  MockSemanticClaimAssessor,
+  LlmSemanticClaimAssessor,
+  SemanticClaimOutcomeSchema,
+  type SemanticClaimAssessor,
+  type SemanticClaimAssessment,
+  type SemanticClaimOutcome,
+} from "./semantic.js";
 export {
   LAB_V2_FIXTURE_WORLDS,
   fixtureWorld,
@@ -30,3 +56,7 @@ export {
   worstCaseSearchReserveForV2,
   LAB_V2_EXTRACT_ATTEMPT_USD,
 } from "./cost-estimates.js";
+export {
+  LAB_V2_DIRECTOR_SCHEMA_VERSION,
+  LAB_V2_SEMANTIC_SCHEMA_VERSION,
+} from "./constants.js";

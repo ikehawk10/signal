@@ -1,6 +1,7 @@
 /**
  * Lab V2 InvestigativeAgent — single bounded loop (Option A).
- * AI proposes tool calls; host enforces. HOLD when inference exhausted (no heuristic narrative).
+ * Default director is model-directed (completeJson). Scripted directors are tests-only.
+ * HOLD when inference exhausted (no heuristic narrative).
  */
 import {
   LabStorySchema,
@@ -19,7 +20,11 @@ import {
 } from "@signal/domain";
 import { createHash } from "node:crypto";
 import type { ResearchBudgetTracker } from "../research/budgets.js";
+import type { LabCombinedBudget } from "../briefing-lab-budget.js";
+import type { LabCheckpointStore } from "../briefing-lab-research.js";
+import { labEvidencePacketFingerprint } from "../briefing-lab-research.js";
 import { FixtureResearchProvider } from "../research/providers/fixture.js";
+import { BriefingLabStageError } from "../briefing-lab-errors.js";
 import {
   LAB_V2_BOUNDS,
   LabV2ToolHost,
@@ -32,19 +37,45 @@ import {
   type LabV2ExtractFixture,
   type LabV2FixtureWorldId,
 } from "./fixtures.js";
+import { LAB_V2_AGENT_PROMPT_VERSION } from "./constants.js";
+import {
+  buildLabV2DirectorPrompts,
+  createLlmDirector,
+  labV2DirectorModelId,
+} from "./llm-director.js";
+import type { ContentExtractPort } from "./extract.js";
+import type { SemanticClaimAssessor } from "./semantic.js";
 
-export const LAB_V2_AGENT_PROMPT_VERSION = "signal-briefing-lab-v2-agent-1";
+export { LAB_V2_AGENT_PROMPT_VERSION };
 
 export type LabV2AgentTurn =
   | { tool: AgentToolName; args: Record<string, unknown> }
   | { tool: "stop"; args: { rationale: string } };
 
-export type LabV2AgentDirector = (input: {
+export type LabV2AgentDirectorInput = {
   turn: number;
   stateSummary: string;
-  openQuestions: Array<{ id: string; intent: string; status: string; text: string; domainHints: string[] }>;
+  openQuestions: Array<{
+    id: string;
+    intent: string;
+    status: string;
+    text: string;
+    domainHints: string[];
+  }>;
+  availableDocuments: Array<{
+    id: string;
+    sourceClass: string;
+    publisher: string;
+    url: string;
+  }>;
   lastTool?: string;
-}) => LabV2AgentTurn | null;
+  storyTitle?: string;
+  storySummary?: string;
+};
+
+export type LabV2AgentDirector = (
+  input: LabV2AgentDirectorInput,
+) => LabV2AgentTurn | null | Promise<LabV2AgentTurn | null>;
 
 export type InvestigativeAgentResult = {
   packet: EvidencePacket | null;
@@ -57,19 +88,42 @@ export type InvestigativeAgentResult = {
 export function labV2AgentTurnFingerprint(input: {
   storyId: string;
   turn: number;
-  tool: string;
-  argsSummary: string;
   packetFingerprint?: string;
+  stateSummary?: string;
+  model?: string;
+  promptVersion?: string;
+  inputFingerprint?: string;
+  /** @deprecated retained for older test callers */
+  tool?: string;
+  argsSummary?: string;
 }): string {
   return createHash("sha256")
     .update(
       [
-        LAB_V2_AGENT_PROMPT_VERSION,
+        input.promptVersion ?? LAB_V2_AGENT_PROMPT_VERSION,
         input.storyId,
         String(input.turn),
-        input.tool,
-        input.argsSummary,
+        input.model ?? "",
         input.packetFingerprint ?? "",
+        input.stateSummary ?? "",
+        input.inputFingerprint ?? "",
+        input.tool ?? "",
+        input.argsSummary ?? "",
+      ].join("|"),
+    )
+    .digest("hex");
+}
+
+function storyInputFingerprint(card: LabCandidateCard, slate: LabSlateItem): string {
+  return createHash("sha256")
+    .update(
+      [
+        card.id,
+        card.title,
+        card.snippet,
+        card.topics.join(","),
+        slate.researchObjectives.join(","),
+        slate.whySelected,
       ].join("|"),
     )
     .digest("hex");
@@ -96,17 +150,28 @@ export function createScriptedDirector(opts?: {
     | "rank"
     | "extract"
     | "evaluate"
-    | "verify"
     | "narrate"
+    | "verify"
     | "stop" = "propose";
   const evaluated = new Set<string>();
 
-  return ({ openQuestions, lastTool }) => {
+  return ({ openQuestions, lastTool, availableDocuments }) => {
     void lastTool;
     const world = opts?.worldId ? fixtureWorld(opts.worldId) : null;
     const primary = openQuestions.find((q) => q.intent === "primary_document");
     const dated = openQuestions.find((q) => q.intent === "dated_fact");
     const corr = openQuestions.find((q) => q.intent === "independent_corroboration");
+    const pickDocs = (preferPrimary: boolean): string[] => {
+      const docs = availableDocuments ?? [];
+      const primaryDocs = docs.filter((d) => d.sourceClass === "primary");
+      const secondary = docs.filter((d) => d.sourceClass !== "primary");
+      if (preferPrimary && primaryDocs.length) {
+        return [...primaryDocs.slice(0, 1), ...secondary.slice(0, 2)].map(
+          (d) => d.id,
+        );
+      }
+      return docs.slice(0, 3).map((d) => d.id);
+    };
 
     if (phase === "propose") {
       phase = "search_primary";
@@ -249,73 +314,23 @@ export function createScriptedDirector(opts?: {
       const next = priority[0];
       if (next) {
         evaluated.add(next.id);
+        const preferPrimary = next.intent === "primary_document";
         return {
           tool: "evaluate_evidence",
           args: {
             questionId: next.id,
             status: "answered",
-            supportingDocIds: [],
+            supportingDocIds: pickDocs(preferPrimary),
             rationale: `scripted evaluate for ${next.intent}`,
           },
         };
       }
-      // Skip low-weight leftovers — stop() only requires primary/corr terminal.
-      phase = "verify";
-    }
-
-    if (phase === "verify") {
-      phase = opts?.forceHoldBeforeNarrative ? "stop" : "narrate";
-      if (opts?.forceHoldBeforeNarrative) {
-        return {
-          tool: "verify_claims",
-          args: {
-            claims: [
-              {
-                id: "c1",
-                text: "Placeholder claim that will not be narrated due to HOLD.",
-                kind: "fact",
-                consequential: true,
-                sourceIds: [],
-              },
-            ],
-          },
-        };
-      }
-      const world = opts?.worldId ? fixtureWorld(opts.worldId) : null;
-      const claimText =
-        world?.id === "lexical_only_consequential"
-          ? "The central bank cut the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026."
-          : world?.id === "extract_needed"
-            ? "On February 9, 2026, the registrant determined that a cybersecurity incident had a material impact affecting approximately 2.4 million customer records."
-            : world?.id === "authoritative_primary_solo" ||
-                world?.id === "corroborated_primary" ||
-                world?.id === "primary_buried" ||
-                world?.id === "single_wire" ||
-                world?.id === "budget_starvation"
-              ? "The Federal Open Market Committee decided to lower the target range for the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026."
-              : world?.id === "secondary_flood"
-                ? "Overnight strikes were reported near Kyiv in March 2026 according to aggregated portals."
-                : "A material policy decision was announced on March 15, 2026.";
-
-      return {
-        tool: "verify_claims",
-        args: {
-          claims: [
-            {
-              id: "c1",
-              text: claimText,
-              kind: "fact",
-              consequential: true,
-              sourceIds: [],
-              allowAuthoritativePrimary: true,
-            },
-          ],
-        },
-      };
+      // Skip low-weight leftovers — publication verifies finished narrative next.
+      phase = "narrate";
     }
 
     if (phase === "narrate") {
-      phase = "stop";
+      phase = opts?.forceHoldBeforeNarrative ? "stop" : "verify";
       if (opts?.forceHoldBeforeNarrative) {
         return {
           tool: "write_narrative",
@@ -341,7 +356,28 @@ export function createScriptedDirector(opts?: {
               ? "According to an Associated Press dispatch, the Federal Reserve cut interest rates by half a percentage point on March 15, 2026. Independent institutional confirmation was not retrieved in this packet."
               : world?.id === "secondary_flood"
                 ? "Aggregated portals reported explosions near Kyiv overnight in March 2026. No originating institutional primary document was retrieved, so the core claim remains unresolved."
-                : "Reporting described a policy-relevant development dated March 2026. Remaining gaps are listed as open questions rather than resolved facts.";
+                : world?.id === "lexical_only_consequential"
+                  ? "The central bank cut the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026. Analysts discussed inflation and the federal funds rate in March 2026."
+                  : "Reporting described a policy-relevant development dated March 2026. Remaining gaps are listed as open questions rather than resolved facts.";
+
+      const claimText =
+        world?.id === "lexical_only_consequential"
+          ? "The central bank cut the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026."
+          : world?.id === "extract_needed"
+            ? "On February 9, 2026, the registrant determined that a cybersecurity incident had a material impact affecting approximately 2.4 million customer records."
+            : world?.id === "authoritative_primary_solo" ||
+                world?.id === "corroborated_primary" ||
+                world?.id === "primary_buried" ||
+                world?.id === "single_wire" ||
+                world?.id === "budget_starvation"
+              ? "The Federal Open Market Committee decided to lower the target range for the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026."
+              : world?.id === "secondary_flood"
+                ? "Overnight strikes were reported near Kyiv in March 2026 according to aggregated portals."
+                : body.split(". ")[0] + ".";
+
+      const sourceIds = pickDocs(
+        world?.id !== "secondary_flood" && world?.id !== "single_wire",
+      );
 
       return {
         tool: "write_narrative",
@@ -351,8 +387,8 @@ export function createScriptedDirector(opts?: {
           claimLedger: [
             {
               id: "c1",
-              text: body.split(". ")[0] + ".",
-              sourceIds: [],
+              text: claimText,
+              sourceIds,
               epistemic: "fact",
             },
           ],
@@ -360,6 +396,45 @@ export function createScriptedDirector(opts?: {
             world?.id === "secondary_flood" || world?.id === "single_wire"
               ? ["Primary institutional document not retrieved or not corroborated."]
               : [],
+        },
+      };
+    }
+
+    if (phase === "verify") {
+      phase = "stop";
+      const world = opts?.worldId ? fixtureWorld(opts.worldId) : null;
+      const claimText =
+        world?.id === "lexical_only_consequential"
+          ? "The central bank cut the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026."
+          : world?.id === "extract_needed"
+            ? "On February 9, 2026, the registrant determined that a cybersecurity incident had a material impact affecting approximately 2.4 million customer records."
+            : world?.id === "authoritative_primary_solo" ||
+                world?.id === "corroborated_primary" ||
+                world?.id === "primary_buried" ||
+                world?.id === "single_wire" ||
+                world?.id === "budget_starvation"
+              ? "The Federal Open Market Committee decided to lower the target range for the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026."
+              : world?.id === "secondary_flood"
+                ? "Overnight strikes were reported near Kyiv in March 2026 according to aggregated portals."
+                : "A material policy decision was announced on March 15, 2026.";
+
+      const sourceIds = pickDocs(
+        world?.id !== "secondary_flood" && world?.id !== "single_wire",
+      );
+
+      return {
+        tool: "verify_claims",
+        args: {
+          claims: [
+            {
+              id: "c1",
+              text: claimText,
+              kind: "fact",
+              consequential: true,
+              sourceIds,
+              allowAuthoritativePrimary: true,
+            },
+          ],
         },
       };
     }
@@ -383,12 +458,28 @@ export type RunInvestigativeAgentInput = {
   totalCeilingUsd?: number;
   storyCountForBudget?: number;
   extractFixtures?: LabV2ExtractFixture[];
+  extractAdapter?: ContentExtractPort;
+  allowPaidExtract?: boolean;
+  semanticAssessor?: SemanticClaimAssessor;
+  /** Injected director (required for scripted offline tests). */
   director?: LabV2AgentDirector;
+  /**
+   * Default `llm`. `scripted` is tests-only and requires an explicit director
+   * or worldId (creates createScriptedDirector).
+   */
+  directorMode?: "llm" | "scripted";
   worldId?: LabV2FixtureWorldId;
   inferenceExhausted?: boolean;
   maxQueries?: number;
+  /**
+   * @deprecated Use semanticAssessor / semanticOutcomeOverride on host.
+   * Boolean override mapped to supported/insufficient for legacy tests.
+   */
   semanticOverride?: (claimText: string) => boolean | null;
   primaryMode?: "fixture" | "live";
+  combinedBudget?: LabCombinedBudget | null;
+  checkpoints?: LabCheckpointStore;
+  cacheOnly?: boolean;
 };
 
 export async function runInvestigativeAgent(
@@ -435,27 +526,54 @@ export async function runInvestigativeAgent(
     slateObjectives: input.slateItem.researchObjectives,
   });
 
+  const semanticOutcomeOverride = input.semanticOverride
+    ? (claimText: string) => {
+        const o = input.semanticOverride!(claimText);
+        if (o === null) return null;
+        return o ? ("supported" as const) : ("insufficient" as const);
+      }
+    : undefined;
+
   const hostOpts: LabV2ToolHostOptions = {
     provider,
     budget: input.budget,
     providerId: provider.id,
     extractFixtures,
-    primaryMode: input.primaryMode ?? "fixture",
+    extractAdapter: input.extractAdapter,
+    allowPaidExtract: input.allowPaidExtract,
+    primaryMode: input.primaryMode ?? (input.worldId ? "fixture" : "fixture"),
     maxQueries: input.maxQueries ?? LAB_V2_BOUNDS.maxQueries,
     investigativeHeadroomUsd: budgetPlan.investigativeHeadroomUsd,
     extractBudgetUsd: budgetPlan.extractBudgetUsd,
     inferenceExhausted: input.inferenceExhausted,
-    semanticOverride: input.semanticOverride,
+    semanticAssessor: input.semanticAssessor,
+    semanticOutcomeOverride,
   };
 
   const host = new LabV2ToolHost(state, hostOpts);
-  const director =
+
+  const directorMode = input.directorMode ?? "llm";
+  let directorUnavailableReason: string | undefined;
+  const director: LabV2AgentDirector =
     input.director ??
-    createScriptedDirector({
-      worldId: input.worldId,
-      maxSearches: input.maxQueries ?? 4,
-      forceHoldBeforeNarrative: false,
-    });
+    (directorMode === "scripted"
+      ? createScriptedDirector({
+          worldId: input.worldId,
+          maxSearches: input.maxQueries ?? 4,
+          forceHoldBeforeNarrative: false,
+        })
+      : createLlmDirector({
+          storyTitle: input.card.title,
+          storySummary: input.card.snippet,
+          cacheOnly: input.cacheOnly,
+          onUnavailable: (reason) => {
+            directorUnavailableReason = reason;
+          },
+        }));
+
+  const modelId = labV2DirectorModelId();
+  const inputFp = storyInputFingerprint(input.card, input.slateItem);
+  let consecutiveNullDecisions = 0;
 
   let turn = 0;
   while (
@@ -477,16 +595,126 @@ export async function runInvestigativeAgent(
       text: q.text,
       domainHints: q.domainHints,
     }));
-    const decision = director({
+    const availableDocuments = (host.state.packet?.documents ?? []).map((d) => ({
+      id: d.id,
+      sourceClass: d.sourceClass,
+      publisher: d.publisher,
+      url: d.url,
+    }));
+    const stateSummary = compactStateSummary(host);
+    const packetFp = host.state.packet
+      ? labEvidencePacketFingerprint(host.state.packet)
+      : "";
+    const turnFp = labV2AgentTurnFingerprint({
+      storyId: input.card.id,
       turn,
-      stateSummary: compactStateSummary(host),
-      openQuestions,
-      lastTool: host.state.lastTool,
+      packetFingerprint: packetFp,
+      stateSummary,
+      model: modelId,
+      promptVersion: LAB_V2_AGENT_PROMPT_VERSION,
+      inputFingerprint: inputFp,
     });
+
+    let decision: LabV2AgentTurn | null = null;
+    const cached =
+      input.checkpoints?.loadAgentTurn(input.card.id, turn, turnFp) ?? null;
+    if (cached?.ok) {
+      const tool = cached.value.decision.tool as AgentToolName | "stop";
+      decision = {
+        tool,
+        args: cached.value.decision.args,
+      } as LabV2AgentTurn;
+    } else {
+      // Reserve combined-ceiling headroom for director inference (LLM mode).
+      let reserved = 0;
+      if (input.combinedBudget && directorMode === "llm") {
+        const prompts = buildLabV2DirectorPrompts({
+          turn,
+          stateSummary,
+          openQuestions,
+          availableDocuments,
+          lastTool: host.state.lastTool,
+          storyTitle: input.card.title,
+          storySummary: input.card.snippet,
+        });
+        try {
+          const est = input.combinedBudget.estimateInferenceReserve({
+            system: prompts.system,
+            user: prompts.user,
+            formatSchema: {
+              type: "object",
+              properties: { tool: { type: "string" }, args: { type: "object" } },
+            },
+            numPredict: 900,
+          });
+          reserved = input.combinedBudget.reserve(
+            est,
+            `lab_v2_director:${input.card.id}:turn:${turn}`,
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (err instanceof BriefingLabStageError) {
+            return heldResult(
+              input,
+              budgetPlan,
+              `inference_reserve_exhausted_director:${msg}`,
+              host,
+            );
+          }
+          return heldResult(
+            input,
+            budgetPlan,
+            `inference_reserve_exhausted_director:${msg}`,
+            host,
+          );
+        }
+      }
+
+      try {
+        decision = await director({
+          turn,
+          stateSummary,
+          openQuestions,
+          availableDocuments,
+          lastTool: host.state.lastTool,
+          storyTitle: input.card.title,
+          storySummary: input.card.snippet,
+        });
+      } finally {
+        if (reserved > 0 && input.combinedBudget) {
+          input.combinedBudget.release(reserved);
+        }
+      }
+
+      if (decision && input.checkpoints) {
+        input.checkpoints.writeAgentTurn({
+          storyId: input.card.id,
+          turn,
+          fingerprint: turnFp,
+          decision: { tool: decision.tool, args: decision.args },
+          packetFingerprint: packetFp,
+          promptVersion: LAB_V2_AGENT_PROMPT_VERSION,
+          model: modelId,
+          stateSummary,
+          inputFingerprint: inputFp,
+        });
+      }
+    }
+
     if (!decision) {
+      consecutiveNullDecisions += 1;
+      if (directorUnavailableReason || consecutiveNullDecisions >= 2) {
+        return heldResult(
+          input,
+          budgetPlan,
+          `llm_director_unavailable:${directorUnavailableReason ?? "null_decision"}`,
+          host,
+        );
+      }
       turn += 1;
       continue;
     }
+    consecutiveNullDecisions = 0;
 
     let args = decision.args;
     if (decision.tool === "rank_and_intake") {
@@ -511,44 +739,50 @@ export async function runInvestigativeAgent(
       }
     }
 
-    if (decision.tool === "evaluate_evidence") {
-      const docs = host.state.packet?.documents ?? [];
-      const a = args as {
-        questionId: string;
-        status: string;
-        supportingDocIds: string[];
-        rationale: string;
-      };
-      if (!a.supportingDocIds?.length && docs.length) {
-        const q = host.state.ledger.questions.find((x) => x.id === a.questionId);
-        const pick =
-          q?.intent === "primary_document"
-            ? docs.filter((d) => d.sourceClass === "primary")
-            : docs;
-        a.supportingDocIds = (pick.length ? pick : docs).slice(0, 3).map((d) => d.id);
-        args = a;
-      }
-    }
-
-    if (decision.tool === "verify_claims") {
-      const docs = host.state.packet?.documents ?? [];
-      const a = args as {
-        claims: Array<{ sourceIds: string[]; text: string }>;
-      };
-      for (const c of a.claims) {
-        if (!c.sourceIds?.length) {
-          c.sourceIds = docs.slice(0, 3).map((d) => d.id);
-        }
-      }
-      args = a;
-    }
+    // Do NOT auto-attach arbitrary packet document IDs as claim support.
+    // Directors (LLM or scripted tests) must supply explicit sourceIds.
 
     if (decision.tool === "write_narrative" && hostOpts.inferenceExhausted) {
       host.state.holdReason = "inference_exhausted_before_narrative";
       break;
     }
 
-    const result = await host.execute(decision.tool, args);
+    // Reserve verification / narrative inference under combined ceiling when applicable.
+    let stageReserved = 0;
+    if (
+      input.combinedBudget &&
+      (decision.tool === "verify_claims" || decision.tool === "write_narrative")
+    ) {
+      try {
+        const est = input.combinedBudget.estimateInferenceReserve({
+          system: `lab_v2_${decision.tool}`,
+          user: JSON.stringify(args).slice(0, 4000),
+          numPredict: decision.tool === "write_narrative" ? 1200 : 800,
+        });
+        stageReserved = input.combinedBudget.reserve(
+          est,
+          `lab_v2_${decision.tool}:${input.card.id}`,
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return heldResult(
+          input,
+          budgetPlan,
+          `inference_reserve_exhausted_${decision.tool}:${msg}`,
+          host,
+        );
+      }
+    }
+
+    let result;
+    try {
+      result = await host.execute(decision.tool, args);
+    } finally {
+      if (stageReserved > 0 && input.combinedBudget) {
+        input.combinedBudget.release(stageReserved);
+      }
+    }
+
     if (
       decision.tool === "verify_claims" &&
       hostOpts.inferenceExhausted &&
@@ -565,22 +799,33 @@ export async function runInvestigativeAgent(
     return heldResult(input, budgetPlan, host.state.holdReason, host);
   }
 
-  if (!host.state.verified && host.state.narrative.body) {
-    await host.execute("verify_claims", {
-      claims: [
-        {
-          id: "c_auto",
-          text:
-            host.state.narrative.body.split(/[.!?]/)[0] ||
-            host.state.narrative.body.slice(0, 120),
-          kind: "fact",
-          consequential: true,
-          sourceIds: (host.state.packet?.documents ?? [])
-            .slice(0, 3)
-            .map((d) => d.id),
-        },
-      ],
-    });
+  // Publication gates validate the finished narrative's consequential claims —
+  // never a preliminary ledger alone, and never with auto-filled doc IDs.
+  if (host.state.narrative.body) {
+    const narrativeClaims =
+      host.state.claimLedger.length > 0
+        ? host.state.claimLedger.map((c) => ({
+            id: c.id,
+            text: c.text,
+            kind: c.epistemic === "attribution" ? "attribution" : "fact",
+            consequential: c.consequential,
+            sourceIds: c.sourceIds,
+            allowAuthoritativePrimary: true,
+          }))
+        : [
+            {
+              id: "c_body",
+              text:
+                host.state.narrative.body.split(/[.!?]/)[0]?.trim() ||
+                host.state.narrative.body.slice(0, 160),
+              kind: "fact" as const,
+              consequential: true,
+              // Empty sourceIds fail closed — do not invent packet doc IDs.
+              sourceIds: [] as string[],
+              allowAuthoritativePrimary: true,
+            },
+          ];
+    await host.execute("verify_claims", { claims: narrativeClaims });
   }
 
   if (!host.state.narrative.body) {

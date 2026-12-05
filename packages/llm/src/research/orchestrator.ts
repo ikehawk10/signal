@@ -215,6 +215,11 @@ function isLiveCacheEntry(
  */
 export class ResearchOrchestrator {
   private readonly provider: ResearchProvider;
+
+  /** Live research provider backing this orchestrator (Lab V2 tool host). */
+  getProvider(): ResearchProvider {
+    return this.provider;
+  }
   private readonly config: ResearchRuntimeConfig;
   private readonly cache: OrchestratorCacheStore;
   private readonly packetStore: EvidencePacketStore;

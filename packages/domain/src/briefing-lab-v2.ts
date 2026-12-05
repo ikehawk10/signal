@@ -524,10 +524,10 @@ export function questionLooksSpecific(q: Pick<EditorialQuestion, "text">): boole
 }
 
 /**
- * Semantic claim-to-evidence check (deterministic offline stand-in).
- * Lexical overlap alone is insufficient for consequential claims.
- * Requires: claim content words appear in evidence AND a supporting predicate
- * structure (entity + action/date or numeric) co-located in the same excerpt.
+ * Deterministic excerpt-presence helper for offline unit tests / ranker fixtures.
+ * NOT Lab V2 semantic verification — consequential claims require a SemanticClaimAssessor
+ * outcome (supported | contradicted | insufficient), never this heuristic alone.
+ * @deprecated Prefer MockSemanticClaimAssessor / LlmSemanticClaimAssessor in V2 verify path.
  */
 export function semanticClaimSupportedByEvidence(
   claimText: string,
@@ -637,6 +637,12 @@ export function assessClaimCorroboration(input: {
   packet: EvidencePacket;
   /** When true, a single primary/connector doc may establish this claim. */
   allowAuthoritativePrimary?: boolean;
+  /**
+   * Required for authoritative_primary: true only when a real semantic assessor
+   * returned `supported` for this claim against cited primary excerpts.
+   * Keyword/heuristic presence checks must not set this.
+   */
+  semanticSupported?: boolean | null;
 }): ClaimLedgerEntry["corroboration"] {
   const docs = input.packet.documents ?? [];
   const byId = new Map(docs.map((d) => [d.id, d]));
@@ -652,19 +658,16 @@ export function assessClaimCorroboration(input: {
   if (
     input.allowAuthoritativePrimary !== false &&
     primaryDocIds.length >= 1 &&
-    (input.claim.epistemic === "fact" || input.claim.consequential)
+    (input.claim.epistemic === "fact" || input.claim.consequential) &&
+    input.semanticSupported === true
   ) {
-    // Authoritative primary may independently establish dated institutional facts.
-    const excerpts = (input.packet.excerpts ?? [])
-      .filter((e) => primaryDocIds.includes(e.sourceDocumentId))
-      .map((e) => e.text);
-    if (semanticClaimSupportedByEvidence(input.claim.text, excerpts)) {
-      return {
-        mode: "authoritative_primary",
-        independentGroupIds: [...groups],
-        primaryDocIds,
-      };
-    }
+    // Authoritative primary may independently establish dated institutional facts
+    // only when semantic assessment explicitly supported the claim.
+    return {
+      mode: "authoritative_primary",
+      independentGroupIds: [...groups],
+      primaryDocIds,
+    };
   }
 
   if (groups.size >= 2) {
