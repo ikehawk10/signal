@@ -236,7 +236,9 @@ describe("Lab V2 model-directed + live adapter integration (mocked)", () => {
           tool: "write_narrative",
           args: {
             headline: "Federal Reserve cuts rates by 50 basis points",
-            body: "The Federal Reserve cut its benchmark rate by 50 basis points on March 15, 2026, lowering the federal funds target range to 4.00–4.25 percent. The FOMC statement cited easing inflation as policymakers surprised markets that had priced in a hold.",
+            // Body assertion must match ledger text — assessor supported required;
+            // deterministic overlap cannot upgrade insufficient.
+            body: "The Federal Open Market Committee decided to lower the target range for the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026. Markets that had priced in a hold reacted as policymakers pointed to easing inflation.",
             claimLedger: [
               {
                 id: "c1",

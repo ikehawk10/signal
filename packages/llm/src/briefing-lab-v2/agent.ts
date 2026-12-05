@@ -354,22 +354,8 @@ export function createScriptedDirector(opts?: {
       }
       const world = opts?.worldId ? fixtureWorld(opts.worldId) : null;
       const headline = world?.story.title ?? "Developments under review";
-      const body =
-        world?.id === "corroborated_primary" ||
-        world?.id === "authoritative_primary_solo" ||
-        world?.id === "primary_buried" ||
-        world?.id === "budget_starvation"
-          ? "The Federal Reserve cut its benchmark rate by 50 basis points on March 15, 2026, lowering the federal funds target range to 4.00–4.25 percent. The FOMC statement cited easing inflation as policymakers surprised markets that had priced in a hold."
-          : world?.id === "extract_needed"
-            ? "A public company disclosed a material cybersecurity incident in an SEC Form 8-K. On February 9, 2026, the registrant determined unauthorized access affected approximately 2.4 million customer records and notified regulators the same day."
-            : world?.id === "single_wire"
-              ? "According to an Associated Press dispatch, the Federal Reserve cut interest rates by half a percentage point on March 15, 2026. Independent institutional confirmation was not retrieved in this packet."
-              : world?.id === "secondary_flood"
-                ? "Aggregated portals reported explosions near Kyiv overnight in March 2026. No originating institutional primary document was retrieved, so the core claim remains unresolved."
-                : world?.id === "lexical_only_consequential"
-                  ? "The central bank cut the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026. Analysts discussed inflation and the federal funds rate in March 2026."
-                  : "Reporting described a policy-relevant development dated March 2026. Remaining gaps are listed as open questions rather than resolved facts.";
-
+      // Narrative body assertions must appear in claimLedger for assessor-backed
+      // coverage (deterministic matching cannot upgrade insufficient → supported).
       const claimText =
         world?.id === "lexical_only_consequential"
           ? "The central bank cut the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026."
@@ -383,7 +369,23 @@ export function createScriptedDirector(opts?: {
               ? "The Federal Open Market Committee decided to lower the target range for the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026."
               : world?.id === "secondary_flood"
                 ? "Overnight strikes were reported near Kyiv in March 2026 according to aggregated portals."
-                : body.split(". ")[0] + ".";
+                : "A material policy decision was announced on March 15, 2026.";
+
+      const body =
+        world?.id === "corroborated_primary" ||
+        world?.id === "authoritative_primary_solo" ||
+        world?.id === "primary_buried" ||
+        world?.id === "budget_starvation"
+          ? `${claimText} Markets that had priced in a hold reacted as policymakers pointed to easing inflation.`
+          : world?.id === "extract_needed"
+            ? `${claimText} Remaining notification details are still under review.`
+            : world?.id === "single_wire"
+              ? "According to an Associated Press dispatch, the Federal Reserve cut interest rates by half a percentage point on March 15, 2026. Independent institutional confirmation was not retrieved in this packet."
+              : world?.id === "secondary_flood"
+                ? "Aggregated portals reported explosions near Kyiv overnight in March 2026. No originating institutional primary document was retrieved, so the core claim remains unresolved."
+                : world?.id === "lexical_only_consequential"
+                  ? `${claimText} Analysts discussed inflation and the federal funds rate in March 2026.`
+                  : "Reporting described a policy-relevant development dated March 2026. Remaining gaps are listed as open questions rather than resolved facts.";
 
       const sourceIds = pickDocs(
         world?.id !== "secondary_flood" && world?.id !== "single_wire",
@@ -921,10 +923,12 @@ export async function runInvestigativeAgent(
   }
 
   // Independent semantic coverage: missing / contradicted / unsupported block publication.
+  // Live path requires assessor `supported` per assertion — deterministic cannot upgrade.
   const coverage = await assessNarrativeLedgerCoverage({
     body: host.state.narrative.body,
     claimLedger: host.state.claimLedger,
     assessor: host.semanticAssessor,
+    requireAssessor: hostOpts.primaryMode === "live",
   });
   if (!coverage.covered) {
     const parts = [

@@ -285,31 +285,75 @@ export type NarrativeLedgerCoverageResult = {
   contradicted: string[];
   unsupported: string[];
   extracted: string[];
-  method: "assessor" | "deterministic_semantic";
+  method: "assessor" | "deterministic_semantic" | "fail_closed";
 };
 
 /**
  * Gate publication on finished-narrative consequential assertions vs claim ledger.
- * Uses semantic relation (support / contradict / insufficient), not keyword overlap.
- * When an assessor is provided, each assertion is assessed against ledger texts.
+ *
+ * Publication policy when an assessor is configured (live / required):
+ * - Each consequential assertion must receive assessor outcome `supported`.
+ * - `contradicted` or `insufficient` always blocks publication.
+ * - Missing assessor results fail closed (unsupported).
+ * - Deterministic matching may flag contradictions or assist discovery, but
+ *   can NEVER upgrade an unsupported/insufficient assertion to covered.
+ *
+ * Live narrative coverage must not fall back to deterministic-only verification
+ * (`requireAssessor: true`).
  */
 export async function assessNarrativeLedgerCoverage(input: {
   body: string;
   claimLedger: Array<{ text: string; consequential?: boolean }>;
   assessor?: SemanticClaimAssessor;
+  /**
+   * When true (authorized live path), refuse deterministic-only coverage.
+   * Missing assessor → fail closed.
+   */
+  requireAssessor?: boolean;
 }): Promise<NarrativeLedgerCoverageResult> {
   const extracted = extractConsequentialNarrativeClaims(input.body);
   const ledger = input.claimLedger.filter(
     (c) => c.consequential !== false && c.text.trim().length > 0,
   );
 
-  // Deterministic semantic baseline (negation-aware) — always computed.
-  const baseline = narrativeClaimCoverage({
-    body: input.body,
-    claimLedger: ledger,
-  });
+  if (extracted.length === 0) {
+    const baseline = narrativeClaimCoverage({
+      body: input.body,
+      claimLedger: ledger,
+    });
+    if (input.requireAssessor && !input.assessor) {
+      return {
+        covered: false,
+        missing: [],
+        contradicted: [],
+        unsupported: ["assessor_required_but_missing"],
+        extracted,
+        method: "fail_closed",
+      };
+    }
+    return {
+      ...baseline,
+      method: input.assessor ? "assessor" : "deterministic_semantic",
+    };
+  }
 
-  if (!input.assessor || extracted.length === 0) {
+  if (input.requireAssessor && !input.assessor) {
+    return {
+      covered: false,
+      missing: extracted,
+      contradicted: [],
+      unsupported: extracted,
+      extracted,
+      method: "fail_closed",
+    };
+  }
+
+  if (!input.assessor) {
+    // Offline / unpaid only — deterministic negation-aware baseline.
+    const baseline = narrativeClaimCoverage({
+      body: input.body,
+      claimLedger: ledger,
+    });
     return { ...baseline, method: "deterministic_semantic" };
   }
 
@@ -327,26 +371,42 @@ export async function assessNarrativeLedgerCoverage(input: {
     excerpts,
   });
 
+  const byId = new Map(assessments.map((a) => [a.claimId, a] as const));
+
   const missing: string[] = [];
   const contradicted: string[] = [];
   const unsupported: string[] = [];
 
   for (let i = 0; i < extracted.length; i++) {
     const assertion = extracted[i]!;
-    const assessed = assessments[i];
-    // Cross-check: if deterministic relation finds contradiction, trust that.
-    const det = ledger.map((c) =>
-      narrativeAssertionLedgerRelation(assertion, c.text),
+    const assessed = byId.get(`narr:${i}`) ?? assessments[i];
+
+    // Deterministic may only add contradiction signals — never upgrade support.
+    const detContradicted = ledger.some(
+      (c) =>
+        narrativeAssertionLedgerRelation(assertion, c.text) === "contradicted",
     );
-    if (det.some((r) => r === "contradicted") || assessed?.outcome === "contradicted") {
+
+    if (!assessed || assessed.outcome == null) {
+      // Missing assessor result → fail closed.
+      unsupported.push(assertion);
+      missing.push(assertion);
+      continue;
+    }
+
+    if (assessed.outcome === "contradicted" || detContradicted) {
       contradicted.push(assertion);
       continue;
     }
-    if (assessed?.outcome === "supported" || det.some((r) => r === "supported")) {
+
+    if (assessed.outcome === "supported") {
       continue;
     }
-    missing.push(assertion);
+
+    // insufficient (or any non-supported outcome): deterministic overlap
+    // cannot upgrade this to covered.
     unsupported.push(assertion);
+    missing.push(assertion);
   }
 
   return {

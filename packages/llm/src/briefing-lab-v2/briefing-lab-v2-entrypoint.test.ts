@@ -31,6 +31,9 @@ import {
   resolveLabV2Adapters,
   createScriptedDirector,
   createLlmDirector,
+  assessNarrativeLedgerCoverage,
+  type SemanticClaimAssessor,
+  type SemanticClaimAssessment,
 } from "./index.js";
 
 class RecordingLiveProvider implements ResearchProvider {
@@ -487,5 +490,126 @@ describe("Lab V2 entrypoint — live adapters + narrative coverage", () => {
     });
     expect(missing.covered).toBe(false);
     expect(missing.missing.length).toBeGreaterThan(0);
+  });
+
+  it("does not let deterministic overlap upgrade assessor insufficient", async () => {
+    const body =
+      "The Justice Department accused the company of unlawful market allocation. Executives denied wrongdoing in a statement.";
+    const claimLedger = [
+      {
+        text: "The Justice Department accused the company of unlawful market allocation.",
+        consequential: true,
+      },
+      {
+        text: "Executives denied wrongdoing in a statement.",
+        consequential: true,
+      },
+    ];
+
+    // Deterministic matching would pass — same assertions in the ledger.
+    expect(narrativeClaimCoverage({ body, claimLedger }).covered).toBe(true);
+
+    const assessor = new MockSemanticClaimAssessor(() => "insufficient");
+    const result = await assessNarrativeLedgerCoverage({
+      body,
+      claimLedger,
+      assessor,
+      requireAssessor: true,
+    });
+
+    expect(result.method).toBe("assessor");
+    expect(result.covered).toBe(false);
+    expect(result.unsupported.length).toBeGreaterThan(0);
+    expect(result.contradicted).toEqual([]);
+  });
+
+  it("does not let deterministic overlap upgrade assessor contradicted", async () => {
+    const body =
+      "The Justice Department accused the company of unlawful market allocation. Executives denied wrongdoing in a statement.";
+    const claimLedger = [
+      {
+        text: "The Justice Department accused the company of unlawful market allocation.",
+        consequential: true,
+      },
+      {
+        text: "Executives denied wrongdoing in a statement.",
+        consequential: true,
+      },
+    ];
+
+    expect(narrativeClaimCoverage({ body, claimLedger }).covered).toBe(true);
+
+    const assessor = new MockSemanticClaimAssessor(() => "contradicted");
+    const result = await assessNarrativeLedgerCoverage({
+      body,
+      claimLedger,
+      assessor,
+      requireAssessor: true,
+    });
+
+    expect(result.method).toBe("assessor");
+    expect(result.covered).toBe(false);
+    expect(result.contradicted.length).toBeGreaterThan(0);
+  });
+
+  it("fails closed when assessor results are missing", async () => {
+    const body =
+      "The Justice Department accused the company of unlawful market allocation. Executives denied wrongdoing in a statement.";
+    const claimLedger = [
+      {
+        text: "The Justice Department accused the company of unlawful market allocation.",
+        consequential: true,
+      },
+      {
+        text: "Executives denied wrongdoing in a statement.",
+        consequential: true,
+      },
+    ];
+
+    expect(narrativeClaimCoverage({ body, claimLedger }).covered).toBe(true);
+
+    const silentAssessor: SemanticClaimAssessor = {
+      async assess() {
+        return [] as SemanticClaimAssessment[];
+      },
+    };
+
+    const result = await assessNarrativeLedgerCoverage({
+      body,
+      claimLedger,
+      assessor: silentAssessor,
+      requireAssessor: true,
+    });
+
+    expect(result.covered).toBe(false);
+    expect(result.unsupported.length).toBeGreaterThan(0);
+    expect(result.method).toBe("assessor");
+  });
+
+  it("live coverage fails closed without an assessor (no deterministic fallback)", async () => {
+    const body =
+      "The Justice Department accused the company of unlawful market allocation. Executives denied wrongdoing in a statement.";
+    const claimLedger = [
+      {
+        text: "The Justice Department accused the company of unlawful market allocation.",
+        consequential: true,
+      },
+      {
+        text: "Executives denied wrongdoing in a statement.",
+        consequential: true,
+      },
+    ];
+
+    expect(narrativeClaimCoverage({ body, claimLedger }).covered).toBe(true);
+
+    const result = await assessNarrativeLedgerCoverage({
+      body,
+      claimLedger,
+      requireAssessor: true,
+    });
+
+    expect(result.method).toBe("fail_closed");
+    expect(result.covered).toBe(false);
+    expect(result.unsupported.length).toBeGreaterThan(0);
   });
 });
