@@ -612,10 +612,11 @@ describe("Briefing Lab paid search budget", () => {
     });
   });
 
-  it("does not dispatch paid search when historical cumulative spend is exhausted", async () => {
+  it("fails closed before inference when historical cumulative spend cannot fund live search", async () => {
     await withPaidSearchEnv(async () => {
       process.env.SIGNAL_SEARCH_LIMIT_USD = "1";
       process.env.SIGNAL_EDITION_RESEARCH_LIMIT_USD = "0.35";
+      process.env.TAVILY_API_KEY = "tvly-test";
 
       const historical = [
         CostLedgerEntrySchema.parse({
@@ -632,49 +633,26 @@ describe("Briefing Lab paid search budget", () => {
         }),
       ];
       const ledger = new MemoryCostLedgerStore(historical);
-      const mock = new MockPaidProvider({ costPerSearch: 0.01 });
       const dump = buildSyntheticLabCorpusDump({ clusterCount: 100 });
 
-      const result = await runBriefingLab({
-        dump,
-        experiment: "fresh",
-        forceHeuristic: true,
-        allowPaidInference: false,
-        allowPaidSearch: true,
-        costLedger: ledger,
-        paidResearchFactory: ({ tracker, ledger: shared }) => {
-          // Factory should not be reached when cumulative is exhausted —
-          // if it is, still wire mock so we can detect dispatches.
-          const cfg = getResearchConfig();
-          return new ResearchOrchestrator({
-            provider: mock,
-            budgetTracker: tracker,
-            costLedger: shared,
-            config: {
-              ...cfg,
-              providerId: "tavily",
-              searchEnabled: true,
-              allowPaidSearchNetwork: true,
-              searchLimitUsd: 1,
-              maxRetries: 0,
-            },
-            editionMode: "live",
-          });
-        },
-      });
-
-      expect(result._meta.costs.search.historicalSpentUsd).toBe(1);
-      expect(result._meta.costs.search.cumulativeLimitUsd).toBe(1);
-      expect(result._meta.costs.search.actualUsd).toBe(0);
-      expect(result._meta.costs.search.skippedDueToBudget).toBeGreaterThanOrEqual(
-        1,
+      let threw: unknown;
+      try {
+        await runBriefingLab({
+          dump,
+          experiment: "fresh",
+          forceHeuristic: true,
+          allowPaidInference: false,
+          allowPaidSearch: true,
+          costLedger: ledger,
+        });
+      } catch (err) {
+        threw = err;
+      }
+      expect(threw).toBeInstanceOf(BriefingLabStageError);
+      expect((threw as BriefingLabStageError).stage).toBe("research");
+      expect((threw as BriefingLabStageError).message).toMatch(
+        /Cannot fund live search/i,
       );
-      expect(mock.searchCalls).toBe(0);
-      expect(
-        result.evaluations.structural.some((n) =>
-          n.includes("CUMULATIVE_SEARCH_EXHAUSTED"),
-        ),
-      ).toBe(true);
       // Durable history preserved — no wipe.
       expect(computeSpentUsd(await ledger.list(), "search")).toBe(1);
     });

@@ -110,6 +110,92 @@ export const LabEvidenceStatusSchema = z.enum([
 ]);
 export type LabEvidenceStatus = z.infer<typeof LabEvidenceStatusSchema>;
 
+/** How Lab obtained (or failed to obtain) research for one story. */
+export const LabResearchDispatchModeSchema = z.enum([
+  "live",
+  "live_cache_hit",
+  "export_cache",
+  "checkpoint_recovery",
+  "budget_skip",
+  "cumulative_exhausted",
+  "live_empty",
+  "live_degraded",
+  "fixture_unpaid",
+  "error",
+]);
+export type LabResearchDispatchMode = z.infer<
+  typeof LabResearchDispatchModeSchema
+>;
+
+export const LabStoryResearchOutcomeSchema = z.object({
+  storyId: z.string().min(1),
+  dispatchMode: LabResearchDispatchModeSchema,
+  providerId: z.string().default("none"),
+  cacheHit: z.boolean().default(false),
+  searchCostUsd: z.number().nonnegative().default(0),
+  documentCount: z.number().int().nonnegative().default(0),
+  sufficiency: z.string().default("insufficient"),
+  usableEvidence: z.boolean().default(false),
+  warnings: z.array(z.string()).default([]),
+  providerError: z.string().optional(),
+  packetId: z.string().optional(),
+  synthesisSkipped: z.boolean().default(false),
+  synthesisSkipReason: z.string().optional(),
+});
+export type LabStoryResearchOutcome = z.infer<
+  typeof LabStoryResearchOutcomeSchema
+>;
+
+export const LabResearchSummarySchema = z.object({
+  liveDispatches: z.number().int().nonnegative().default(0),
+  liveCacheHits: z.number().int().nonnegative().default(0),
+  exportCacheUses: z.number().int().nonnegative().default(0),
+  fixtureFallbacks: z.number().int().nonnegative().default(0),
+  budgetSkips: z.number().int().nonnegative().default(0),
+  emptyPackets: z.number().int().nonnegative().default(0),
+  usableEvidenceStories: z.number().int().nonnegative().default(0),
+  synthesisSkipped: z.number().int().nonnegative().default(0),
+});
+export type LabResearchSummary = z.infer<typeof LabResearchSummarySchema>;
+
+export const LabCompletionStatusSchema = z.enum([
+  "completed",
+  "failed_research",
+  "failed_stage",
+]);
+export type LabCompletionStatus = z.infer<typeof LabCompletionStatusSchema>;
+
+export function summarizeLabResearchOutcomes(
+  outcomes: Iterable<LabStoryResearchOutcome>,
+): LabResearchSummary {
+  const summary = LabResearchSummarySchema.parse({});
+  for (const o of outcomes) {
+    if (o.dispatchMode === "live") summary.liveDispatches += 1;
+    if (o.dispatchMode === "live_cache_hit") summary.liveCacheHits += 1;
+    if (o.dispatchMode === "export_cache" || o.dispatchMode === "checkpoint_recovery") {
+      summary.exportCacheUses += 1;
+    }
+    if (o.dispatchMode === "fixture_unpaid") summary.fixtureFallbacks += 1;
+    if (
+      o.dispatchMode === "budget_skip" ||
+      o.dispatchMode === "cumulative_exhausted"
+    ) {
+      summary.budgetSkips += 1;
+    }
+    if (
+      !o.usableEvidence ||
+      o.dispatchMode === "live_empty" ||
+      o.dispatchMode === "live_degraded" ||
+      o.dispatchMode === "error"
+    ) {
+      summary.emptyPackets += 1;
+    }
+    if (o.usableEvidence) summary.usableEvidenceStories += 1;
+    if (o.synthesisSkipped) summary.synthesisSkipped += 1;
+  }
+  return summary;
+}
+
 export const LabFactualClaimSchema = z.object({
   text: z.string().min(1),
   /** Document ids / publishers / urls from the evidence allowlist. */
@@ -359,6 +445,26 @@ export const LabResultSchema = z.object({
       synthesis: z.record(z.string(), LabStageMethodSchema).default({}),
       review: LabStageMethodSchema,
     }),
+    /**
+     * Run completion — `failed_research` means paid fresh research produced no
+     * usable evidence (or readiness failed). Never treat as a quiet success.
+     */
+    completionStatus: LabCompletionStatusSchema.default("completed"),
+    /** Per-story research dispatch diagnostics (Exp B visibility). */
+    researchByStoryId: z
+      .record(z.string(), LabStoryResearchOutcomeSchema)
+      .default({}),
+    researchSummary: LabResearchSummarySchema.default({}),
+    researchReadiness: z
+      .object({
+        ready: z.boolean(),
+        providerId: z.string().default("none"),
+        providerArmed: z.boolean().default(false),
+        canFundLiveSearch: z.boolean().default(false),
+        healthOk: z.boolean().optional(),
+        notes: z.array(z.string()).default([]),
+      })
+      .optional(),
   }),
   slate: LabSlateSchema,
   stories: z.array(LabStorySchema),

@@ -117,9 +117,11 @@ pnpm briefing:lab -- \
 
 Writes `lab-preflight.json` with historical search spend, remaining cumulative/combined authorization, and projected Experiment B search + inference costs.
 
-If cumulative search is already exhausted at $1, paid search will not dispatch until the founder authorizes a new cumulative amount; paid inference under the $0.75 combined ceiling can still run on cached packets with the locked slate.
+If cumulative search cannot fund at least one live health+search reserve, **`--allow-paid-search` fresh runs fail closed before paid inference** (including unlocked slate). Use `--experiment cached` (no paid search) when you only want editorial synthesis on export packets.
 
-Locked slate skips the slate LLM call, leaving more of the $0.75 for research + synthesis + review. Lab **fails closed** if durable search/inference ledgers cannot be read or remaining combined authorization cannot cover the next reserved call.
+Locked slate skips the slate LLM call, leaving more of the $0.75 for research + synthesis + review. Lab **fails closed** if durable search/inference ledgers cannot be read, live research is not armed, the provider health probe fails, or remaining combined authorization cannot cover the next reserved call.
+
+**Research failure visibility:** `_meta.completionStatus` is `failed_research` (CLI exits non-zero) when paid fresh research yields no usable evidence. Per-story outcomes live in `_meta.researchByStoryId` / `researchSummary` (`live`, `live_cache_hit`, `export_cache`, `checkpoint_recovery`, `budget_skip`, `live_empty`, …). Exact packets and completed inference responses are written under `--out/checkpoints/` atomically for recovery without repeating paid work. Zero new search spend is valid only for authentic cache hits with usable evidence — never for silent fixture fallback under `--allow-paid-search`.
 
 Research behavior in B:
 
