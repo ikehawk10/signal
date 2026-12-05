@@ -265,11 +265,17 @@ async function main() {
     `Briefing Lab (${experiment}) → ${outDir}/briefing.md + lab-result.json`,
   );
   console.log(
-    `candidates=${result._meta.candidatePoolSize} published=${result.publishedStories.length} shared_with_production=${result.compare.sharedCount} provider=${result._meta.provider} paid=${!result._meta.noPaidCalls}`,
+    `candidates=${result._meta.candidatePoolSize} published=${result.publishedStories.length} shared_with_production=${result.compare.sharedCount} provider=${result._meta.provider} paid=${!result._meta.noPaidCalls} completion=${result._meta.completionStatus}`,
   );
   console.log(
     `costs inference=$${result._meta.costs.inference.actualUsd} search=$${result._meta.costs.search.actualUsd} total=$${result._meta.costs.totalActualUsd}`,
   );
+  if (result._meta.researchSummary) {
+    const rs = result._meta.researchSummary;
+    console.log(
+      `research live=${rs.liveDispatches} cache_hits=${rs.liveCacheHits} usable=${rs.usableEvidenceStories} synth_skipped=${rs.synthesisSkipped} fixture=${rs.fixtureFallbacks}`,
+    );
+  }
   if (result.experimentCompare) {
     console.log(
       `A/B info_gain_avg=${result.experimentCompare.averages.informationGain} depth_avg=${result.experimentCompare.averages.researchDepth} → ${outDir}/ab-compare.json`,
@@ -280,23 +286,57 @@ async function main() {
       `removed=${result.editionReview.removed.length}: ${result.editionReview.removed.map((r) => r.id).join(", ")}`,
     );
   }
+  if (result._meta.completionStatus === "failed_research") {
+    console.error(
+      "[briefing-lab] completionStatus=failed_research — refusing successful exit.",
+    );
+    process.exitCode = 1;
+  }
 }
 
-main().catch((err) => {
-  if (err instanceof BriefingLabStageError) {
-    console.error(err.message);
-    if (err.diagnostics) {
-      console.error(
-        `[briefing-lab] diagnostics: ${JSON.stringify(err.diagnostics)}`,
+export async function runBriefingLabCli(
+  argv: string[] = process.argv,
+): Promise<void> {
+  const prevArgv = process.argv;
+  const prevExit = process.exitCode;
+  process.argv = argv;
+  process.exitCode = 0;
+  try {
+    await main();
+    if (process.exitCode && process.exitCode !== 0) {
+      throw new BriefingLabStageError(
+        "cli",
+        `Briefing Lab CLI exited with code ${process.exitCode}`,
       );
     }
-    if (err.failureArtifactPath) {
-      console.error(
-        `[briefing-lab] failure artifact (includes token/cost usage): ${err.failureArtifactPath}`,
-      );
-    }
-  } else {
-    console.error(err);
+  } finally {
+    process.argv = prevArgv;
+    if (prevExit !== undefined) process.exitCode = prevExit;
   }
-  process.exitCode = 1;
-});
+}
+
+function isDirectCli(): boolean {
+  const entry = process.argv[1] ?? "";
+  return entry.includes("cli-briefing-lab");
+}
+
+if (isDirectCli()) {
+  main().catch((err) => {
+    if (err instanceof BriefingLabStageError) {
+      console.error(err.message);
+      if (err.diagnostics) {
+        console.error(
+          `[briefing-lab] diagnostics: ${JSON.stringify(err.diagnostics)}`,
+        );
+      }
+      if (err.failureArtifactPath) {
+        console.error(
+          `[briefing-lab] failure artifact (includes token/cost usage): ${err.failureArtifactPath}`,
+        );
+      }
+    } else {
+      console.error(err);
+    }
+    process.exitCode = 1;
+  });
+}
