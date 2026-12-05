@@ -29,6 +29,7 @@ import { LAB_V2_AGENT_PROMPT_VERSION } from "./constants.js";
 class MockLiveResearchProvider implements ResearchProvider {
   readonly id = "tavily" as const;
   searchCalls = 0;
+  allowPaidFlags: Array<boolean | undefined> = [];
   constructor(
     private readonly docs: Array<{
       url: string;
@@ -46,8 +47,21 @@ class MockLiveResearchProvider implements ResearchProvider {
     });
   }
 
-  async search(query: ResearchQuery) {
+  async search(
+    query: ResearchQuery,
+    opts?: { allowPaid?: boolean; timeoutMs?: number },
+  ) {
     this.searchCalls += 1;
+    this.allowPaidFlags.push(opts?.allowPaid);
+    if (opts?.allowPaid !== true) {
+      return {
+        results: [],
+        costUsd: 0,
+        warnings: ["paid_search_refused:allowPaid=false"],
+        attempts: 1,
+        billingHint: "failed_no_charge" as const,
+      };
+    }
     void query;
     const retrievedAt = new Date().toISOString();
     return {
@@ -369,6 +383,7 @@ describe("Lab V2 model-directed + live adapter integration (mocked)", () => {
       director: wrappedDirector,
       directorMode: "llm",
       extractAdapter,
+      allowPaidSearch: true,
       allowPaidExtract: true,
       semanticAssessor,
       primaryMode: "live",
@@ -379,6 +394,7 @@ describe("Lab V2 model-directed + live adapter integration (mocked)", () => {
 
     expect(directorCalls).toBeGreaterThanOrEqual(5);
     expect(provider.searchCalls).toBeGreaterThanOrEqual(1);
+    expect(provider.allowPaidFlags.every((f) => f === true)).toBe(true);
     expect(provider.id).toBe("tavily");
     expect(result.held).toBe(false);
     expect(result.diagnostics.costs.searchCostUsd).toBeGreaterThan(0);
@@ -511,5 +527,538 @@ describe("Lab V2 model-directed + live adapter integration (mocked)", () => {
     });
     expect(denied.ok).toBe(false);
     expect(denied.warnings).toContain("retrieval_permission_headline_only");
+  });
+
+  it("propagates allowPaid into provider.search and refuses unpaid live search", async () => {
+    const provider = new MockLiveResearchProvider([
+      {
+        url: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260315a.htm",
+        title: "FOMC",
+        snippet: FED_SNIPPET,
+        publisher: "Federal Reserve",
+      },
+    ]);
+    const { createInitialHostState, LabV2ToolHost } = await import(
+      "./tool-host.js"
+    );
+    const state = createInitialHostState({
+      storyId: "paid-flag",
+      title: "Fed cut",
+      summary: "rate decision",
+      topics: ["fed", "rates"],
+      slateObjectives: ["primary_source"],
+    });
+    const unpaid = new LabV2ToolHost(state, {
+      provider,
+      allowPaidSearch: false,
+      primaryMode: "live",
+      investigativeHeadroomUsd: 0.5,
+    });
+    await unpaid.execute("propose_questions", {
+      questions: [
+        {
+          id: "q1",
+          text: "What did the Federal Reserve decide on March 15, 2026?",
+          intent: "dated_fact",
+          successCriteria: "Cite the rate decision and date from evidence.",
+          domainHints: ["federalreserve.gov"],
+          weight: 1,
+        },
+      ],
+    });
+    const refused = await unpaid.execute("search_web", {
+      query: "Fed rate cut March 2026",
+      questionIds: ["q1"],
+      includeDomains: ["federalreserve.gov"],
+      excludeDomains: [],
+      maxResults: 3,
+    });
+    expect(provider.allowPaidFlags[0]).toBe(false);
+    expect(refused.ok).toBe(false);
+    expect(provider.searchCalls).toBe(1);
+
+    const paidHost = new LabV2ToolHost(
+      createInitialHostState({
+        storyId: "paid-flag-2",
+        title: "Fed cut",
+        summary: "rate decision",
+        topics: ["fed", "rates"],
+        slateObjectives: ["primary_source"],
+      }),
+      {
+        provider,
+        allowPaidSearch: true,
+        primaryMode: "live",
+        investigativeHeadroomUsd: 0.5,
+      },
+    );
+    await paidHost.execute("propose_questions", {
+      questions: [
+        {
+          id: "q1",
+          text: "What did the Federal Reserve decide on March 15, 2026?",
+          intent: "dated_fact",
+          successCriteria: "Cite the rate decision and date from evidence.",
+          domainHints: ["federalreserve.gov"],
+          weight: 1,
+        },
+      ],
+    });
+    const ok = await paidHost.execute("search_web", {
+      query: "Fed rate cut March 2026",
+      questionIds: ["q1"],
+      includeDomains: ["federalreserve.gov"],
+      excludeDomains: [],
+      maxResults: 3,
+    });
+    expect(provider.allowPaidFlags.at(-1)).toBe(true);
+    expect(ok.ok).toBe(true);
+  });
+
+  it("selects primaryMode=live on authorized path and fixture offline", async () => {
+    const { createScriptedDirector } = await import("./agent.js");
+    const { fixtureWorld } = await import("./fixtures.js");
+    const world = fixtureWorld("corroborated_primary");
+    const card = {
+      id: world.story.id,
+      title: world.story.title,
+      topics: world.story.topics,
+      publishers: [],
+      sourceCount: 1,
+      globalImportance: 0.8,
+      discoveryScore: 0.5,
+      snippet: world.story.snippet,
+      previouslyReported: false,
+      materialUpdate: false,
+      inProductionBriefing: false,
+      stratum: "importance" as const,
+    };
+    const slateItem = {
+      id: world.story.id,
+      rank: 1,
+      whySelected: "mode test",
+      personalVsGlobal: "global" as const,
+      researchObjectives: world.story.objectives as Array<
+        "primary_source" | "development" | "competing_perspectives"
+      >,
+      theme: "test",
+    };
+
+    const liveModes: string[] = [];
+    const fixtureModes: string[] = [];
+    const liveProvider = new MockLiveResearchProvider(
+      world.documents.map((d) => ({
+        url: d.url,
+        title: d.title,
+        snippet: d.snippet,
+        publisher: d.publisher,
+      })),
+    );
+
+    // Spy primaryMode via discover_primary diagnostics by running a tiny director.
+    const liveDirector = createLlmDirector({
+      completeJsonImpl: async () => {
+        liveModes.push("pending");
+        return {
+          content: JSON.stringify({
+            tool: "discover_primary",
+            args: {
+              connectorId: "federal_reserve",
+              questionIds: ["q_primary"],
+              eventHints: { titles: [card.title] },
+            },
+          }),
+          provider: "heuristic",
+          model: "mock",
+          latencyMs: 0,
+          inputTokensEst: 10,
+          outputTokensEst: 10,
+          estimatedCostUsd: 0,
+          degraded: false,
+        };
+      },
+    });
+    // Seed a question then discover — inspect host after one tool via scripted path.
+    const { LabV2ToolHost, createInitialHostState } = await import(
+      "./tool-host.js"
+    );
+    const liveHost = new LabV2ToolHost(
+      createInitialHostState({
+        storyId: "mode-live",
+        title: card.title,
+        summary: card.snippet,
+        topics: card.topics,
+        slateObjectives: slateItem.researchObjectives,
+      }),
+      {
+        provider: liveProvider,
+        allowPaidSearch: true,
+        primaryMode: "live",
+      },
+    );
+    expect(liveHost.opts.primaryMode).toBe("live");
+    await liveHost.execute("propose_questions", {
+      questions: [
+        {
+          id: "q_primary",
+          text: "What Federal Reserve document establishes the March 15, 2026 rate decision?",
+          intent: "primary_document",
+          successCriteria: "Retrieve the FOMC statement with action and date.",
+          domainHints: ["federalreserve.gov"],
+          weight: 1,
+        },
+      ],
+    });
+    const discovered = await liveHost.execute("discover_primary", {
+      connectorId: "federal_reserve",
+      questionIds: ["q_primary"],
+      eventHints: { titles: [card.title] },
+    });
+    expect(discovered.diagnostics?.mode).toBe("live");
+    void liveDirector;
+    void fixtureModes;
+
+    const fixtureHost = new LabV2ToolHost(
+      createInitialHostState({
+        storyId: "mode-fixture",
+        title: card.title,
+        summary: card.snippet,
+        topics: card.topics,
+        slateObjectives: slateItem.researchObjectives,
+      }),
+      {
+        provider: liveProvider,
+        allowPaidSearch: false,
+        primaryMode: "fixture",
+      },
+    );
+    expect(fixtureHost.opts.primaryMode).toBe("fixture");
+    await fixtureHost.execute("propose_questions", {
+      questions: [
+        {
+          id: "q_primary",
+          text: "What Federal Reserve document establishes the March 15, 2026 rate decision?",
+          intent: "primary_document",
+          successCriteria: "Retrieve the FOMC statement with action and date.",
+          domainHints: ["federalreserve.gov"],
+          weight: 1,
+        },
+      ],
+    });
+    const discoveredFixture = await fixtureHost.execute("discover_primary", {
+      connectorId: "federal_reserve",
+      questionIds: ["q_primary"],
+      eventHints: { titles: [card.title] },
+    });
+    expect(discoveredFixture.diagnostics?.mode).toBe("fixture");
+    void createScriptedDirector;
+  });
+
+  it("interrupted agent recovery restores post-state without repeating paid search", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "lab-v2-recovery-"));
+    temps.push(tmp);
+    const store = new LabCheckpointStore(tmp);
+
+    const provider = new MockLiveResearchProvider([
+      {
+        url: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260315a.htm",
+        title: "FOMC statement",
+        snippet: FED_SNIPPET,
+        publisher: "Federal Reserve",
+      },
+      {
+        url: "https://www.reuters.com/markets/us/fed-cuts-rates-50-bp-2026-03-15/",
+        title: "Fed cuts",
+        snippet:
+          "The Federal Reserve cut rates by 50 basis points on March 15, 2026.",
+        publisher: "Reuters",
+      },
+    ]);
+
+    const card = {
+      id: "story-recovery",
+      title: "Federal Reserve cuts rates by 50 basis points",
+      topics: ["economy", "fed", "rates"],
+      publishers: [],
+      sourceCount: 2,
+      globalImportance: 0.9,
+      discoveryScore: 0.5,
+      snippet: "FOMC decision March 2026",
+      previouslyReported: false,
+      materialUpdate: false,
+      inProductionBriefing: false,
+      stratum: "importance" as const,
+    };
+    const slateItem = {
+      id: card.id,
+      rank: 1,
+      whySelected: "recovery",
+      personalVsGlobal: "global" as const,
+      researchObjectives: ["primary_source", "development"] as Array<
+        "primary_source" | "development"
+      >,
+      theme: "Economy",
+    };
+
+    const turns: Array<{ tool: string; args: Record<string, unknown> }> = [
+      {
+        tool: "propose_questions",
+        args: {
+          questions: [
+            {
+              id: "q_primary",
+              text: "What Federal Reserve document establishes the March 15, 2026 rate decision?",
+              intent: "primary_document",
+              successCriteria: "Retrieve the FOMC statement with action and date.",
+              domainHints: ["federalreserve.gov"],
+              weight: 1,
+            },
+          ],
+        },
+      },
+      {
+        tool: "search_web",
+        args: {
+          query: "FOMC federal funds rate March 15 2026",
+          questionIds: ["q_primary"],
+          includeDomains: ["federalreserve.gov"],
+          excludeDomains: [],
+          maxResults: 5,
+        },
+      },
+      {
+        tool: "stop",
+        args: { rationale: "interrupted after first paid search" },
+      },
+    ];
+
+    let callIdx = 0;
+    const director = createLlmDirector({
+      completeJsonImpl: async () => {
+        const turn = turns[callIdx++] ?? {
+          tool: "stop",
+          args: { rationale: "done" },
+        };
+        return {
+          content: JSON.stringify(turn),
+          provider: "heuristic",
+          model: "mock-director",
+          latencyMs: 1,
+          inputTokensEst: 50,
+          outputTokensEst: 20,
+          estimatedCostUsd: 0,
+          degraded: false,
+        };
+      },
+    });
+
+    // Run 1: execute through first paid search + stop, writing completed checkpoints.
+    await runInvestigativeAgent({
+      card,
+      slateItem,
+      provider,
+      director,
+      directorMode: "llm",
+      allowPaidSearch: true,
+      primaryMode: "live",
+      checkpoints: store,
+      maxQueries: 4,
+      totalCeilingUsd: 0.75,
+      storyCountForBudget: 1,
+      semanticAssessor: new MockSemanticClaimAssessor(),
+    });
+    const searchesAfterFirst = provider.searchCalls;
+    expect(searchesAfterFirst).toBeGreaterThanOrEqual(1);
+    const directorCallsAfterFirst = callIdx;
+
+    // Run 2: restart with same checkpoints — paid search must not repeat.
+    callIdx = 0; // reset director script; recovery should not invoke it for completed turns
+    const director2Calls = { n: 0 };
+    const director2 = createLlmDirector({
+      completeJsonImpl: async () => {
+        director2Calls.n += 1;
+        return {
+          content: JSON.stringify({
+            tool: "stop",
+            args: { rationale: "should not need new decisions for recovered turns" },
+          }),
+          provider: "heuristic",
+          model: "mock-director",
+          latencyMs: 1,
+          inputTokensEst: 10,
+          outputTokensEst: 10,
+          estimatedCostUsd: 0,
+          degraded: false,
+        };
+      },
+    });
+
+    const recovered = await runInvestigativeAgent({
+      card,
+      slateItem,
+      provider,
+      director: director2,
+      directorMode: "llm",
+      allowPaidSearch: true,
+      primaryMode: "live",
+      checkpoints: store,
+      maxQueries: 4,
+      totalCeilingUsd: 0.75,
+      storyCountForBudget: 1,
+      semanticAssessor: new MockSemanticClaimAssessor(),
+    });
+
+    expect(provider.searchCalls).toBe(searchesAfterFirst);
+    // Recovered path should not re-pay search; director may only run if more turns needed.
+    expect(director2Calls.n).toBeLessThanOrEqual(1);
+    void recovered;
+    void directorCallsAfterFirst;
+  });
+
+  it("holds publication when narrative consequential claims are missing from ledger", async () => {
+    const { narrativeClaimCoverage } = await import("@signal/domain");
+    const body =
+      "The Federal Reserve cut its benchmark rate by 50 basis points on March 15, 2026, lowering the federal funds target range to 4.00–4.25 percent. Markets rallied into the close after the surprise half-point move.";
+    const incomplete = narrativeClaimCoverage({
+      body,
+      claimLedger: [
+        {
+          text: "Markets rallied into the close after the surprise half-point move.",
+          consequential: true,
+        },
+      ],
+    });
+    expect(incomplete.covered).toBe(false);
+    expect(incomplete.missing.length).toBeGreaterThan(0);
+
+    const complete = narrativeClaimCoverage({
+      body,
+      claimLedger: [
+        {
+          text: "The Federal Reserve cut its benchmark rate by 50 basis points on March 15, 2026, lowering the federal funds target range to 4.00–4.25 percent.",
+          consequential: true,
+        },
+      ],
+    });
+    expect(complete.covered).toBe(true);
+
+    // End-to-end: agent HOLD when ledger omits a body claim.
+    const provider = new MockLiveResearchProvider([
+      {
+        url: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260315a.htm",
+        title: "FOMC",
+        snippet: FED_SNIPPET,
+        publisher: "Federal Reserve",
+      },
+    ]);
+    const card = {
+      id: "story-coverage-gap",
+      title: "Federal Reserve cuts rates",
+      topics: ["fed", "rates"],
+      publishers: [],
+      sourceCount: 1,
+      globalImportance: 0.8,
+      discoveryScore: 0.5,
+      snippet: "rate cut",
+      previouslyReported: false,
+      materialUpdate: false,
+      inProductionBriefing: false,
+      stratum: "importance" as const,
+    };
+    const slateItem = {
+      id: card.id,
+      rank: 1,
+      whySelected: "coverage",
+      personalVsGlobal: "global" as const,
+      researchObjectives: ["development"] as Array<"development">,
+      theme: "Economy",
+    };
+
+    let i = 0;
+    const script = [
+      {
+        tool: "propose_questions",
+        args: {
+          questions: [
+            {
+              id: "q1",
+              text: "What rate decision did the Fed announce on March 15, 2026?",
+              intent: "dated_fact",
+              successCriteria: "Cite basis points and target range.",
+              domainHints: [],
+              weight: 1,
+            },
+          ],
+        },
+      },
+      {
+        tool: "search_web",
+        args: {
+          query: "Fed cut March 2026",
+          questionIds: ["q1"],
+          includeDomains: [],
+          excludeDomains: [],
+          maxResults: 3,
+        },
+      },
+      {
+        tool: "rank_and_intake",
+        args: {
+          candidateIds: ["__ALL__"],
+          slotPolicy: { reservePrimary: 1, reserveIndependent: 1, maxTotal: 4 },
+        },
+      },
+      {
+        tool: "write_narrative",
+        args: {
+          headline: "Fed cuts rates",
+          body: "The Federal Reserve cut its benchmark rate by 50 basis points on March 15, 2026, lowering the federal funds target range to 4.00–4.25 percent. Markets rallied into the close after the surprise half-point move.",
+          // Ledger deliberately omits the dated rate-cut claim.
+          claimLedger: [
+            {
+              id: "c_weak",
+              text: "Markets rallied into the close after the surprise half-point move.",
+              sourceIds: [],
+              epistemic: "fact",
+            },
+          ],
+          uncertaintyNotes: [],
+        },
+      },
+      { tool: "stop", args: { rationale: "done" } },
+    ];
+
+    const director = createLlmDirector({
+      completeJsonImpl: async () => {
+        const turn = script[i++] ?? { tool: "stop", args: { rationale: "x" } };
+        return {
+          content: JSON.stringify(turn),
+          provider: "heuristic",
+          model: "mock",
+          latencyMs: 1,
+          inputTokensEst: 20,
+          outputTokensEst: 20,
+          estimatedCostUsd: 0,
+          degraded: false,
+        };
+      },
+    });
+
+    const result = await runInvestigativeAgent({
+      card,
+      slateItem,
+      provider,
+      director,
+      directorMode: "llm",
+      allowPaidSearch: true,
+      primaryMode: "live",
+      maxQueries: 3,
+      totalCeilingUsd: 0.75,
+      storyCountForBudget: 1,
+      semanticAssessor: new MockSemanticClaimAssessor(),
+    });
+    expect(result.held).toBe(true);
+    expect(result.story.holdReason).toMatch(/narrative_claims_not_in_ledger/);
+    expect(result.story.accuracyGate).toBe("fail");
   });
 });

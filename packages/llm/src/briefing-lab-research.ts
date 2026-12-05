@@ -293,7 +293,8 @@ export class LabCheckpointStore {
 
   /**
    * Durable agent-turn checkpoint — fingerprint binds inputs, evidence,
-   * prompt version, and model so recovery can skip repeating paid director calls.
+   * prompt version, and model. When `executionComplete` + `postState` are set,
+   * recovery may skip both the director call and the paid tool execution.
    */
   writeAgentTurn(input: {
     storyId: string;
@@ -305,6 +306,16 @@ export class LabCheckpointStore {
     model: string;
     stateSummary: string;
     inputFingerprint: string;
+    /** True only after the tool finished — required to skip re-execution. */
+    executionComplete?: boolean;
+    /** Host state after tool execution (Map serialized as arrays). */
+    postState?: unknown;
+    toolResult?: {
+      ok: boolean;
+      costUsd: number;
+      billed: boolean;
+      costKind?: string;
+    };
   }): void {
     mkdirSync(resolve(this.root, "agent"), { recursive: true });
     atomicWriteJson(this.agentTurnPath(input.storyId, input.turn), {
@@ -318,6 +329,9 @@ export class LabCheckpointStore {
       stateSummary: input.stateSummary,
       inputFingerprint: input.inputFingerprint,
       decision: input.decision,
+      executionComplete: input.executionComplete === true,
+      postState: input.postState ?? null,
+      toolResult: input.toolResult ?? null,
       savedAt: new Date().toISOString(),
       recoveryScope: "per_story_agent_turn",
     });
@@ -333,6 +347,14 @@ export class LabCheckpointStore {
     packetFingerprint: string;
     promptVersion: string;
     model: string;
+    executionComplete: boolean;
+    postState: unknown | null;
+    toolResult: {
+      ok: boolean;
+      costUsd: number;
+      billed: boolean;
+      costKind?: string;
+    } | null;
   }> {
     const raw = readJsonIfExists<{
       fingerprint?: unknown;
@@ -340,6 +362,9 @@ export class LabCheckpointStore {
       packetFingerprint?: unknown;
       promptVersion?: unknown;
       model?: unknown;
+      executionComplete?: unknown;
+      postState?: unknown;
+      toolResult?: unknown;
     }>(this.agentTurnPath(storyId, turn));
     if (!raw) return { ok: false, reason: "missing" };
     if (
@@ -359,6 +384,15 @@ export class LabCheckpointStore {
     ) {
       return { ok: false, reason: "corrupt" };
     }
+    const toolResult = raw.toolResult as
+      | {
+          ok?: unknown;
+          costUsd?: unknown;
+          billed?: unknown;
+          costKind?: unknown;
+        }
+      | null
+      | undefined;
     return {
       ok: true,
       value: {
@@ -374,6 +408,23 @@ export class LabCheckpointStore {
         promptVersion:
           typeof raw.promptVersion === "string" ? raw.promptVersion : "",
         model: typeof raw.model === "string" ? raw.model : "",
+        executionComplete: raw.executionComplete === true,
+        postState: raw.postState ?? null,
+        toolResult:
+          toolResult &&
+          typeof toolResult.ok === "boolean" &&
+          typeof toolResult.costUsd === "number" &&
+          typeof toolResult.billed === "boolean"
+            ? {
+                ok: toolResult.ok,
+                costUsd: toolResult.costUsd,
+                billed: toolResult.billed,
+                costKind:
+                  typeof toolResult.costKind === "string"
+                    ? toolResult.costKind
+                    : undefined,
+              }
+            : null,
       },
     };
   }

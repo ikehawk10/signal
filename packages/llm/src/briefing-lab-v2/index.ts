@@ -3,7 +3,10 @@ export {
   LabV2ToolHost,
   allowContinue,
   createInitialHostState,
+  serializeHostState,
+  restoreHostState,
   type LabV2HostState,
+  type LabV2HostStateSnapshot,
   type LabV2ToolHostOptions,
   type LabV2Candidate,
 } from "./tool-host.js";

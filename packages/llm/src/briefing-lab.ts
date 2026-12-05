@@ -1688,7 +1688,10 @@ export async function runBriefingLab(
         inferenceExhausted: false,
         combinedBudget: researchCtx.combinedBudget,
         checkpoints: checkpoints ?? undefined,
+        allowPaidSearch: allowPaidSearch,
         allowPaidExtract: allowPaidSearch,
+        // Authorized live research → live connectors; offline/unpaid stays fixture.
+        primaryMode: allowPaidSearch ? "live" : "fixture",
         extractAdapter: opts.v2AgentOverrides?.extractAdapter,
         semanticAssessor: opts.v2AgentOverrides?.semanticAssessor,
         director: opts.v2AgentOverrides?.director,

@@ -122,7 +122,12 @@ export type LabV2ToolHostOptions = {
   extractAdapter?: ContentExtractPort;
   /** When true, paid extract adapter may bill (founder-authorized). */
   allowPaidExtract?: boolean;
-  /** Force fixture primary connectors. */
+  /**
+   * When true, ResearchProvider.search may bill (founder-authorized paid search).
+   * Must stay false unless explicitly authorized — providers refuse network otherwise.
+   */
+  allowPaidSearch?: boolean;
+  /** Force fixture primary connectors. Live only on authorized paid research path. */
   primaryMode?: "fixture" | "live";
   maxQueries?: number;
   maxExtracts?: number;
@@ -725,7 +730,7 @@ export class LabV2ToolHost {
     let billed = false;
     try {
       const outcome = await this.opts.provider.search(query, {
-        allowPaid: false,
+        allowPaid: this.opts.allowPaidSearch === true,
       });
       results = outcome.results ?? [];
       actualCost =
@@ -1504,4 +1509,97 @@ export class LabV2ToolHost {
     });
     return result;
   }
+}
+
+/** Serializable host snapshot for durable agent-turn recovery. */
+export type LabV2HostStateSnapshot = {
+  storyId: string;
+  title: string;
+  summary: string;
+  topics: string[];
+  slateObjectives: string[];
+  ledger: QuestionLedger;
+  candidates: LabV2Candidate[];
+  intakenIds: string[];
+  packet: EvidencePacket | null;
+  toolTrace: LabV2ToolTraceEntry[];
+  costs: LabV2StoryCostBreakdown;
+  queriesExecuted: number;
+  extractsExecuted: number;
+  toolCalls: number;
+  startedAtMs: number;
+  claimLedger: import("@signal/domain").ClaimLedgerEntry[];
+  narrative: LabV2HostState["narrative"];
+  stopped: boolean;
+  stopReason?: string;
+  holdReason?: string;
+  verified: boolean;
+  lastTool?: AgentToolName;
+};
+
+export function serializeHostState(state: LabV2HostState): LabV2HostStateSnapshot {
+  return {
+    storyId: state.storyId,
+    title: state.title,
+    summary: state.summary,
+    topics: [...state.topics],
+    slateObjectives: [...state.slateObjectives],
+    ledger: structuredClone(state.ledger),
+    candidates: [...state.candidates.values()].map((c) => ({ ...c })),
+    intakenIds: [...state.intakenIds],
+    packet: state.packet ? structuredClone(state.packet) : null,
+    toolTrace: structuredClone(state.toolTrace),
+    costs: { ...state.costs },
+    queriesExecuted: state.queriesExecuted,
+    extractsExecuted: state.extractsExecuted,
+    toolCalls: state.toolCalls,
+    startedAtMs: state.startedAtMs,
+    claimLedger: structuredClone(state.claimLedger),
+    narrative: {
+      headline: state.narrative.headline,
+      body: state.narrative.body,
+      uncertaintyNotes: [...state.narrative.uncertaintyNotes],
+    },
+    stopped: state.stopped,
+    stopReason: state.stopReason,
+    holdReason: state.holdReason,
+    verified: state.verified,
+    lastTool: state.lastTool,
+  };
+}
+
+export function restoreHostState(
+  host: LabV2ToolHost,
+  snapshot: LabV2HostStateSnapshot,
+): void {
+  host.state = {
+    storyId: snapshot.storyId,
+    title: snapshot.title,
+    summary: snapshot.summary,
+    topics: [...snapshot.topics],
+    slateObjectives: [...snapshot.slateObjectives],
+    ledger: structuredClone(snapshot.ledger),
+    candidates: new Map(
+      snapshot.candidates.map((c) => [c.id, { ...c }] as const),
+    ),
+    intakenIds: [...snapshot.intakenIds],
+    packet: snapshot.packet ? structuredClone(snapshot.packet) : null,
+    toolTrace: structuredClone(snapshot.toolTrace),
+    costs: { ...snapshot.costs },
+    queriesExecuted: snapshot.queriesExecuted,
+    extractsExecuted: snapshot.extractsExecuted,
+    toolCalls: snapshot.toolCalls,
+    startedAtMs: snapshot.startedAtMs,
+    claimLedger: structuredClone(snapshot.claimLedger),
+    narrative: {
+      headline: snapshot.narrative.headline,
+      body: snapshot.narrative.body,
+      uncertaintyNotes: [...snapshot.narrative.uncertaintyNotes],
+    },
+    stopped: snapshot.stopped,
+    stopReason: snapshot.stopReason,
+    holdReason: snapshot.holdReason,
+    verified: snapshot.verified,
+    lastTool: snapshot.lastTool,
+  };
 }

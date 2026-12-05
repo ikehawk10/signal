@@ -632,6 +632,93 @@ export function bodyPassesCompletenessGate(body: string): {
   return { pass: reasons.length === 0, reasons };
 }
 
+const NARRATIVE_STOP = new Set([
+  "the", "and", "for", "that", "with", "from", "this", "were", "was", "are",
+  "been", "have", "has", "had", "will", "would", "could", "should", "their",
+  "there", "about", "into", "over", "under", "after", "before", "than", "then",
+  "also", "said", "a", "an", "of", "to", "in", "on", "by", "as", "or", "at",
+]);
+
+/**
+ * Extract consequential factual sentences from a finished narrative body.
+ * Used to ensure the claim ledger fully represents what the prose asserts.
+ */
+export function extractConsequentialNarrativeClaims(body: string): string[] {
+  const text = body.replace(/\s+/g, " ").trim();
+  if (!text) return [];
+  const sentences = text
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 40);
+  return sentences.filter((s) => {
+    // Consequential publication claims need a dated/numeric anchor — color
+    // sentences without figures are not independently ledgered requirements.
+    const hasDateOrNum =
+      /\b(20\d{2}|\d+(?:\.\d+)?%?|\d{1,3}(?:,\d{3})+)\b/.test(s);
+    const hasAction =
+      /\b(announced|cut|raised|held|approved|passed|filed|reported|confirmed|decided|issued|signed|voted|published|disclosed|determined|lower(?:ed|ing)?)\b/i.test(
+        s,
+      );
+    return hasDateOrNum && hasAction;
+  });
+}
+
+function contentTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length > 2 && !NARRATIVE_STOP.has(t));
+}
+
+function claimCoversNarrativeSentence(
+  claimText: string,
+  sentence: string,
+): boolean {
+  const claim = claimText.toLowerCase().replace(/\s+/g, " ").trim();
+  const sent = sentence.toLowerCase().replace(/\s+/g, " ").trim();
+  if (!claim || !sent) return false;
+  if (sent.includes(claim.slice(0, Math.min(claim.length, 80)))) return true;
+  if (claim.includes(sent.slice(0, Math.min(sent.length, 80)))) return true;
+  const claimToks = contentTokens(claim);
+  const sentToks = new Set(contentTokens(sent));
+  if (claimToks.length < 4) return false;
+  const hits = claimToks.filter((t) => sentToks.has(t)).length;
+  return hits / claimToks.length >= 0.6;
+}
+
+/**
+ * Independently verify that every consequential narrative sentence is
+ * represented in the claim ledger. Missing claims must prevent publication.
+ */
+export function narrativeClaimCoverage(input: {
+  body: string;
+  claimLedger: Array<{ text: string; consequential?: boolean }>;
+}): {
+  covered: boolean;
+  missing: string[];
+  extracted: string[];
+} {
+  const extracted = extractConsequentialNarrativeClaims(input.body);
+  const ledger = input.claimLedger.filter(
+    (c) => c.consequential !== false && c.text.trim().length > 0,
+  );
+  if (extracted.length === 0) {
+    return { covered: ledger.length > 0, missing: [], extracted };
+  }
+  if (ledger.length === 0) {
+    return { covered: false, missing: extracted, extracted };
+  }
+  const missing = extracted.filter(
+    (sentence) =>
+      !ledger.some((c) => claimCoversNarrativeSentence(c.text, sentence)),
+  );
+  return {
+    covered: missing.length === 0,
+    missing,
+    extracted,
+  };
+}
+
 export function assessClaimCorroboration(input: {
   claim: Pick<ClaimLedgerEntry, "text" | "sourceIds" | "consequential" | "epistemic">;
   packet: EvidencePacket;

@@ -8,6 +8,7 @@ import {
   LabV2StoryDiagnosticsSchema,
   computeLabV2VerificationLabels,
   bodyPassesCompletenessGate,
+  narrativeClaimCoverage,
   planLabV2Budget,
   type AgentToolName,
   type EvidencePacket,
@@ -30,6 +31,9 @@ import {
   LabV2ToolHost,
   allowContinue,
   createInitialHostState,
+  restoreHostState,
+  serializeHostState,
+  type LabV2HostStateSnapshot,
   type LabV2ToolHostOptions,
 } from "./tool-host.js";
 import {
@@ -460,6 +464,11 @@ export type RunInvestigativeAgentInput = {
   extractFixtures?: LabV2ExtractFixture[];
   extractAdapter?: ContentExtractPort;
   allowPaidExtract?: boolean;
+  /**
+   * Propagate founder-authorized paid search into ResearchProvider.search({ allowPaid }).
+   * Strict budget reservation still applies; unpaid/offline must leave this false.
+   */
+  allowPaidSearch?: boolean;
   semanticAssessor?: SemanticClaimAssessor;
   /** Injected director (required for scripted offline tests). */
   director?: LabV2AgentDirector;
@@ -541,7 +550,11 @@ export async function runInvestigativeAgent(
     extractFixtures,
     extractAdapter: input.extractAdapter,
     allowPaidExtract: input.allowPaidExtract,
-    primaryMode: input.primaryMode ?? (input.worldId ? "fixture" : "fixture"),
+    allowPaidSearch: input.allowPaidSearch === true,
+    // Live connectors only on the authorized paid research path; offline/tests stay fixture.
+    primaryMode:
+      input.primaryMode ??
+      (input.allowPaidSearch === true && !input.worldId ? "live" : "fixture"),
     maxQueries: input.maxQueries ?? LAB_V2_BOUNDS.maxQueries,
     investigativeHeadroomUsd: budgetPlan.investigativeHeadroomUsd,
     extractBudgetUsd: budgetPlan.extractBudgetUsd,
@@ -618,7 +631,28 @@ export async function runInvestigativeAgent(
     let decision: LabV2AgentTurn | null = null;
     const cached =
       input.checkpoints?.loadAgentTurn(input.card.id, turn, turnFp) ?? null;
+
+    // Full turn recovery: restore post-execution host state — skip director AND paid tools.
+    if (
+      cached?.ok &&
+      cached.value.executionComplete &&
+      cached.value.postState &&
+      typeof cached.value.postState === "object"
+    ) {
+      restoreHostState(
+        host,
+        cached.value.postState as LabV2HostStateSnapshot,
+      );
+      if (host.state.stopped || cached.value.decision.tool === "stop") {
+        break;
+      }
+      if (host.state.holdReason) break;
+      turn += 1;
+      continue;
+    }
+
     if (cached?.ok) {
+      // Decision-only checkpoint (legacy / incomplete) — still must re-execute tools.
       const tool = cached.value.decision.tool as AgentToolName | "stop";
       decision = {
         tool,
@@ -653,14 +687,6 @@ export async function runInvestigativeAgent(
           );
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          if (err instanceof BriefingLabStageError) {
-            return heldResult(
-              input,
-              budgetPlan,
-              `inference_reserve_exhausted_director:${msg}`,
-              host,
-            );
-          }
           return heldResult(
             input,
             budgetPlan,
@@ -684,20 +710,6 @@ export async function runInvestigativeAgent(
         if (reserved > 0 && input.combinedBudget) {
           input.combinedBudget.release(reserved);
         }
-      }
-
-      if (decision && input.checkpoints) {
-        input.checkpoints.writeAgentTurn({
-          storyId: input.card.id,
-          turn,
-          fingerprint: turnFp,
-          decision: { tool: decision.tool, args: decision.args },
-          packetFingerprint: packetFp,
-          promptVersion: LAB_V2_AGENT_PROMPT_VERSION,
-          model: modelId,
-          stateSummary,
-          inputFingerprint: inputFp,
-        });
       }
     }
 
@@ -783,6 +795,39 @@ export async function runInvestigativeAgent(
       }
     }
 
+    // Persist completed turn (decision + post-state) so restart skips paid re-execution.
+    if (input.checkpoints) {
+      input.checkpoints.writeAgentTurn({
+        storyId: input.card.id,
+        turn,
+        fingerprint: turnFp,
+        decision: { tool: decision.tool, args },
+        packetFingerprint: host.state.packet
+          ? labEvidencePacketFingerprint(host.state.packet)
+          : packetFp,
+        promptVersion: LAB_V2_AGENT_PROMPT_VERSION,
+        model: modelId,
+        stateSummary,
+        inputFingerprint: inputFp,
+        executionComplete: true,
+        postState: serializeHostState(host.state),
+        toolResult: {
+          ok: result.ok,
+          costUsd: result.costUsd ?? 0,
+          billed: result.billed ?? false,
+          costKind:
+            decision.tool === "search_web"
+              ? "search"
+              : decision.tool === "extract_content"
+                ? "extract"
+                : decision.tool === "verify_claims" ||
+                    decision.tool === "write_narrative"
+                  ? "inference"
+                  : "none",
+        },
+      });
+    }
+
     if (
       decision.tool === "verify_claims" &&
       hostOpts.inferenceExhausted &&
@@ -833,6 +878,22 @@ export async function runInvestigativeAgent(
       input,
       budgetPlan,
       "narrative_missing_hold_no_heuristic",
+      host,
+    );
+  }
+
+  // Independent coverage: every consequential body sentence must appear in the ledger.
+  const coverage = narrativeClaimCoverage({
+    body: host.state.narrative.body,
+    claimLedger: host.state.claimLedger,
+  });
+  if (!coverage.covered) {
+    return heldResult(
+      input,
+      budgetPlan,
+      `narrative_claims_not_in_ledger:${coverage.missing
+        .map((m) => m.slice(0, 64))
+        .join("|")}`,
       host,
     );
   }
