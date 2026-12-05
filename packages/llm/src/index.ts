@@ -20,3 +20,4 @@ export * from "./briefing-lab.js";
 export * from "./briefing-lab-json-schema.js";
 export * from "./briefing-lab-budget.js";
 export * from "./briefing-lab-errors.js";
+export * from "./briefing-lab-v2/index.js";

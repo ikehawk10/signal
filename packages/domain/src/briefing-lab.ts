@@ -107,6 +107,10 @@ export const LabEvidenceStatusSchema = z.enum([
   "verified",
   "unsupported",
   "insufficient_evidence",
+  /** Lab V2 only — structural grounding without corroboration/semantic verify. */
+  "grounded",
+  /** Lab V2 only — inference exhausted or gates force hold; never heuristic-fill. */
+  "held",
 ]);
 export type LabEvidenceStatus = z.infer<typeof LabEvidenceStatusSchema>;
 
@@ -133,6 +137,8 @@ export const LabStoryResearchOutcomeSchema = z.object({
   providerId: z.string().default("none"),
   cacheHit: z.boolean().default(false),
   searchCostUsd: z.number().nonnegative().default(0),
+  /** Lab V2: extract/full-text stage cost — separately observable from search. */
+  extractCostUsd: z.number().nonnegative().default(0),
   documentCount: z.number().int().nonnegative().default(0),
   sufficiency: z.string().default("insufficient"),
   usableEvidence: z.boolean().default(false),
@@ -141,6 +147,8 @@ export const LabStoryResearchOutcomeSchema = z.object({
   packetId: z.string().optional(),
   synthesisSkipped: z.boolean().default(false),
   synthesisSkipReason: z.string().optional(),
+  researchEngine: z.enum(["v1", "v2"]).default("v1"),
+  holdReason: z.string().optional(),
 });
 export type LabStoryResearchOutcome = z.infer<
   typeof LabStoryResearchOutcomeSchema
@@ -210,43 +218,81 @@ export const LabCitationSchema = z.object({
 });
 export type LabCitation = z.infer<typeof LabCitationSchema>;
 
-export const LabStorySchema = z.object({
-  id: z.string().min(1),
-  rank: z.number().int().positive(),
-  headline: z.string().min(1),
-  facts: z.string().min(1),
-  interpretation: z.string().min(1),
-  uncertainty: z.string().default(""),
-  implications: z.string().min(1),
-  theme: z.string().optional(),
-  groupId: z.string().optional(),
-  whyIncluded: z.string().default(""),
-  sourcesUsed: z.array(z.string()).default([]),
-  /** Explicit evidence-linked claims when the synthesizer provides them. */
-  factualClaims: z.array(LabFactualClaimSchema).default([]),
-  /** Readable citations for the briefing surface (not internal doc ids). */
-  citations: z.array(LabCitationSchema).default([]),
-  packetId: z.string().optional(),
-  /**
-   * Evidence grounding status — publication requires `verified`.
-   * This is not a claim of human fact-checking.
-   */
-  evidenceStatus: LabEvidenceStatusSchema.default("insufficient_evidence"),
-  /**
-   * Publication gate derived from evidenceStatus (+ hard blockers).
-   * Fail blocks publication; not an averaged rubric score.
-   */
-  accuracyGate: z.enum(["pass", "fail"]).default("fail"),
-  accuracyGateReasons: z.array(z.string()).default([]),
-  /**
-   * Keyword/structure plausibility only — NOT factual verification.
-   * Invented statistics can still fail evidenceStatus while overlapping vocabulary.
-   */
-  plausibility: z.enum(["pass", "fail"]).default("fail"),
-  plausibilityReasons: z.array(z.string()).default([]),
-  removedByEditionReview: z.boolean().default(false),
-  removalReason: z.string().optional(),
-});
+export const LabStorySchema = z
+  .object({
+    id: z.string().min(1),
+    rank: z.number().int().positive(),
+    headline: z.string().min(1),
+    /**
+     * V1 four-section fields. Lab V2 may leave these empty when `body` is set
+     * (forced four-section reader format removed for V2).
+     */
+    facts: z.string().default(""),
+    interpretation: z.string().default(""),
+    uncertainty: z.string().default(""),
+    implications: z.string().default(""),
+    /**
+     * Lab V2 journalistic narrative. When present, markdown renders body only
+     * (no Facts / Interpretation / Uncertainty / Implications headings).
+     */
+    body: z.string().optional(),
+    uncertaintyNotes: z.array(z.string()).default([]),
+    theme: z.string().optional(),
+    groupId: z.string().optional(),
+    whyIncluded: z.string().default(""),
+    sourcesUsed: z.array(z.string()).default([]),
+    /** Explicit evidence-linked claims when the synthesizer provides them. */
+    factualClaims: z.array(LabFactualClaimSchema).default([]),
+    /** Readable citations for the briefing surface (not internal doc ids). */
+    citations: z.array(LabCitationSchema).default([]),
+    packetId: z.string().optional(),
+    /**
+     * Evidence grounding status — publication requires `verified`.
+     * This is not a claim of human fact-checking.
+     */
+    evidenceStatus: LabEvidenceStatusSchema.default("insufficient_evidence"),
+    /**
+     * Publication gate derived from evidenceStatus (+ hard blockers).
+     * Fail blocks publication; not an averaged rubric score.
+     */
+    accuracyGate: z.enum(["pass", "fail"]).default("fail"),
+    accuracyGateReasons: z.array(z.string()).default([]),
+    /**
+     * Keyword/structure plausibility only — NOT factual verification.
+     * Invented statistics can still fail evidenceStatus while overlapping vocabulary.
+     */
+    plausibility: z.enum(["pass", "fail"]).default("fail"),
+    plausibilityReasons: z.array(z.string()).default([]),
+    removedByEditionReview: z.boolean().default(false),
+    removalReason: z.string().optional(),
+    /** Lab V2 hold reason when inference exhausted or gates force hold. */
+    holdReason: z.string().optional(),
+    /** Lab research engine that produced this story (default v1). */
+    researchEngine: z.enum(["v1", "v2"]).default("v1"),
+    verificationLabels: z
+      .object({
+        grounded: z.boolean().default(false),
+        primary_backed: z.boolean().default(false),
+        corroborated: z.boolean().default(false),
+        verified: z.boolean().default(false),
+        held: z.boolean().default(false),
+      })
+      .optional(),
+  })
+  .superRefine((story, ctx) => {
+    const hasBody = Boolean(story.body && story.body.trim().length >= 24);
+    const hasClassic =
+      story.facts.trim().length >= 1 &&
+      story.interpretation.trim().length >= 1 &&
+      story.implications.trim().length >= 1;
+    if (!hasBody && !hasClassic) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "Lab story requires either V2 body or V1 facts/interpretation/implications",
+      });
+    }
+  });
 export type LabStory = z.infer<typeof LabStorySchema>;
 
 export const LabRubricScoresSchema = z.object({
@@ -360,6 +406,11 @@ export const LabCostReportSchema = z.object({
     budgetViolations: z.array(z.string()).default([]),
     /** Durable ledger path or "memory:test" / "memory:unpaid". */
     ledgerSource: z.string().default("none"),
+    /**
+     * Lab V2: extract/full-text stage spend — separately observable from search
+     * (not folded into search actualUsd diagnostics).
+     */
+    extractUsd: z.number().nonnegative().default(0),
   }),
   totalActualUsd: z.number().nonnegative().default(0),
 });
@@ -465,6 +516,8 @@ export const LabResultSchema = z.object({
         notes: z.array(z.string()).default([]),
       })
       .optional(),
+    /** Lab research engine used for this run (default v1). */
+    researchEngine: z.enum(["v1", "v2"]).default("v1"),
   }),
   slate: LabSlateSchema,
   stories: z.array(LabStorySchema),
@@ -508,6 +561,7 @@ export function emptyLabCostReport(
       authorized: overrides?.searchAuthorized ?? false,
       actualUsd: searchUsd,
       ledgerSpentUsd: searchUsd,
+      extractUsd: 0,
     },
     totalActualUsd: Number((inferenceUsd + searchUsd).toFixed(6)),
   });
@@ -941,10 +995,11 @@ export function hasUsableEvidence(evidence: {
 
 /** True when facts or packet materials carry an event-date / contemporaneity signal. */
 export function hasEventDatingSignal(
-  story: Pick<LabStory, "facts" | "headline">,
+  story: Pick<LabStory, "facts" | "headline"> & Partial<Pick<LabStory, "body">>,
   evidence: { packet?: EvidencePacket | null; snippet?: string; title?: string },
 ): boolean {
   const blob = [
+    story.body ?? "",
     story.facts,
     story.headline,
     evidence.title ?? "",
@@ -1044,7 +1099,8 @@ export function evaluateLabStoryEvidence(
   story: Pick<
     LabStory,
     "facts" | "headline" | "sourcesUsed" | "factualClaims"
-  >,
+  > &
+    Partial<Pick<LabStory, "body" | "researchEngine" | "holdReason" | "verificationLabels">>,
   evidence: {
     snippet?: string;
     packet?: EvidencePacket | null;
@@ -1053,8 +1109,47 @@ export function evaluateLabStoryEvidence(
   },
 ): LabEvidenceEvaluation {
   const reasons: string[] = [];
-  const facts = sanitizeReaderProse(story.facts, 2000);
-  const plausibility = structuralPlausibilityCheck(story, evidence);
+  // Lab V2: prefer journalistic body; V1 uses facts section.
+  const proseSource =
+    story.body && story.body.trim().length > 0 ? story.body : story.facts;
+  const facts = sanitizeReaderProse(proseSource, 2000);
+  const plausibility = structuralPlausibilityCheck(
+    { ...story, facts: proseSource },
+    evidence,
+  );
+
+  if (story.holdReason || story.verificationLabels?.held) {
+    return {
+      evidenceStatus: "held",
+      accuracyGate: "fail",
+      reasons: ["HELD", story.holdReason ?? "held"],
+      plausibility: plausibility.pass ? "pass" : "fail",
+      plausibilityReasons: plausibility.reasons,
+    };
+  }
+
+  // Lab V2 stacked labels: publication requires redefined verified.
+  if (story.researchEngine === "v2" && story.verificationLabels) {
+    const labels = story.verificationLabels;
+    if (labels.verified) {
+      return {
+        evidenceStatus: "verified",
+        accuracyGate: "pass",
+        reasons: [],
+        plausibility: plausibility.pass ? "pass" : "fail",
+        plausibilityReasons: plausibility.reasons,
+      };
+    }
+    if (labels.grounded) {
+      return {
+        evidenceStatus: "grounded",
+        accuracyGate: "fail",
+        reasons: ["V2_GROUNDED_NOT_VERIFIED"],
+        plausibility: plausibility.pass ? "pass" : "fail",
+        plausibilityReasons: plausibility.reasons,
+      };
+    }
+  }
 
   if (!hasUsableEvidence(evidence)) {
     return {
@@ -1885,24 +1980,34 @@ export function structuralRubricForStory(
   const accuracy =
     story.evidenceStatus === "verified"
       ? 4
-      : story.evidenceStatus === "insufficient_evidence"
-        ? 2
-        : 1;
+      : story.evidenceStatus === "grounded"
+        ? 3
+        : story.evidenceStatus === "insufficient_evidence" ||
+            story.evidenceStatus === "held"
+          ? 2
+          : 1;
+  const bodyLen = story.body?.length ?? 0;
   const depth =
-    (story.interpretation.length > 80 ? 1 : 0) +
-    (story.uncertainty.length > 40 ? 1 : 0) +
-    (story.implications.length > 40 ? 1 : 0) +
-    (story.facts.length > 120 ? 1 : 0);
+    (story.interpretation.length > 80 || bodyLen > 200 ? 1 : 0) +
+    (story.uncertainty.length > 40 || (story.uncertaintyNotes?.length ?? 0) > 0
+      ? 1
+      : 0) +
+    (story.implications.length > 40 || bodyLen > 400 ? 1 : 0) +
+    (story.facts.length > 120 || bodyLen > 120 ? 1 : 0);
   const infoGain =
-    story.packetId || story.uncertainty.length > 20 || story.interpretation.length > 100
+    story.packetId ||
+    story.uncertainty.length > 20 ||
+    story.interpretation.length > 100 ||
+    bodyLen > 160
       ? 4
       : 2;
+  const proseForRead = story.body?.trim() || story.facts;
   return LabRubricScoresSchema.parse({
     significance: Math.min(5, Math.max(2, 6 - story.rank)),
     accuracy,
     depth: Math.min(5, Math.max(1, depth + 1)),
     informationGain: infoGain,
-    readability: /[<>|]{2}|&\w+;/.test(story.facts) ? 2 : 4,
+    readability: /[<>|]{2}|&\w+;/.test(proseForRead) ? 2 : 4,
     personalization: opts.inProduction ? 3 : 3,
     notes: story.accuracyGateReasons.join("; "),
     judge: "structural",
@@ -1936,20 +2041,30 @@ export function renderLabBriefingMarkdown(input: {
     lines.push(`## ${i}. ${s.headline}`);
     if (s.theme) lines.push(`*Theme: ${s.theme}*`);
     lines.push("");
-    lines.push("**Facts**");
-    lines.push(s.facts);
-    lines.push("");
-    lines.push("**Interpretation**");
-    lines.push(s.interpretation);
-    lines.push("");
-    if (s.uncertainty) {
-      lines.push("**Uncertainty**");
-      lines.push(s.uncertainty);
+    // Lab V2: natural journalistic body — no forced four-section headings.
+    if (s.body && s.body.trim().length > 0) {
+      lines.push(s.body.trim());
+      lines.push("");
+      if (s.uncertaintyNotes?.length) {
+        lines.push(`_Open questions: ${s.uncertaintyNotes.join("; ")}_`);
+        lines.push("");
+      }
+    } else {
+      lines.push("**Facts**");
+      lines.push(s.facts);
+      lines.push("");
+      lines.push("**Interpretation**");
+      lines.push(s.interpretation);
+      lines.push("");
+      if (s.uncertainty) {
+        lines.push("**Uncertainty**");
+        lines.push(s.uncertainty);
+        lines.push("");
+      }
+      lines.push("**Implications**");
+      lines.push(s.implications);
       lines.push("");
     }
-    lines.push("**Implications**");
-    lines.push(s.implications);
-    lines.push("");
     const citationLines =
       s.citations.length > 0
         ? s.citations.map((c) =>

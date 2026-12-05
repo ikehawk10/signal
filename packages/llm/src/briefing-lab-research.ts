@@ -583,9 +583,12 @@ export function outcomeFromPacket(input: {
   dispatchMode: LabStoryResearchOutcome["dispatchMode"];
   providerId: string;
   searchCostUsd: number;
+  extractCostUsd?: number;
   warnings?: string[];
   providerError?: string;
   cacheHit?: boolean;
+  researchEngine?: "v1" | "v2";
+  holdReason?: string;
 }): LabStoryResearchOutcome {
   const packet = input.packet;
   const usable = hasUsableEvidence({ packet });
@@ -595,12 +598,15 @@ export function outcomeFromPacket(input: {
     providerId: input.providerId,
     cacheHit: input.cacheHit ?? Boolean(packet?.cacheHit),
     searchCostUsd: input.searchCostUsd,
+    extractCostUsd: input.extractCostUsd ?? 0,
     documentCount: packet?.documents.length ?? 0,
     sufficiency: packet?.sufficiency ?? "insufficient",
     usableEvidence: usable,
     warnings: input.warnings ?? [],
     providerError: input.providerError,
     packetId: packet?.packetId,
+    researchEngine: input.researchEngine ?? "v1",
+    holdReason: input.holdReason,
   });
 }
 

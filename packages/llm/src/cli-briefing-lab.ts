@@ -26,6 +26,8 @@ import {
 loadRootEnv();
 
 function argValue(flag: string): string | undefined {
+  const eq = process.argv.find((a) => a.startsWith(`${flag}=`));
+  if (eq) return eq.slice(flag.length + 1);
   const idx = process.argv.indexOf(flag);
   if (idx < 0) return undefined;
   return process.argv[idx + 1];
@@ -96,6 +98,19 @@ async function main() {
     return;
   }
   const experiment = experimentRaw as LabExperiment;
+
+  const researchEngineRaw = (argValue("--research-engine") ?? "v1").toLowerCase();
+  if (researchEngineRaw !== "v1" && researchEngineRaw !== "v2") {
+    console.error('Invalid --research-engine. Use "v1" or "v2".');
+    process.exitCode = 1;
+    return;
+  }
+  const researchEngine = researchEngineRaw as "v1" | "v2";
+  if (researchEngine === "v2") {
+    console.log(
+      "[briefing-lab] Research engine V2 (bounded investigative agent) — Lab-only opt-in.",
+    );
+  }
 
   const useSynthetic = hasFlag("--synthetic");
   const allowPaidInference = hasFlag("--allow-paid-inference");
@@ -239,6 +254,7 @@ async function main() {
     outDir,
     lockedSlate,
     compareWith,
+    researchEngine,
     combinedLimitUsd:
       combinedLimitUsd && Number.isFinite(combinedLimitUsd)
         ? combinedLimitUsd
