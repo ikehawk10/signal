@@ -91,6 +91,7 @@ import {
 import { RESEARCH_WORKFLOW_VERSION } from "./research/index.js";
 import {
   buildLabV2ReviewRequest,
+  resolveLabV2Adapters,
   runInvestigativeAgent,
 } from "./briefing-lab-v2/index.js";
 import { FixtureResearchProvider } from "./research/providers/fixture.js";
@@ -1676,6 +1677,21 @@ export async function runBriefingLab(
         v2Provider = new FixtureResearchProvider();
       }
 
+      // Live path: real TavilyExtractAdapter + LlmSemanticClaimAssessor (fail-closed).
+      // Offline: mocks only. Explicit overrides allowed for tests.
+      const v2Adapters = resolveLabV2Adapters({
+        allowPaidSearch,
+        researchCfg,
+        overrides: {
+          extractAdapter: opts.v2AgentOverrides?.extractAdapter,
+          semanticAssessor: opts.v2AgentOverrides?.semanticAssessor,
+        },
+        cacheOnly,
+      });
+      structuralNotes.push(
+        `v2_adapters:${v2Adapters.mode}:extract=${v2Adapters.extractAdapter.id}:semantic=${v2Adapters.semanticAssessor instanceof Object ? v2Adapters.semanticAssessor.constructor.name : "unknown"}`,
+      );
+
       const agentResult = await runInvestigativeAgent({
         card,
         slateItem: item,
@@ -1692,8 +1708,10 @@ export async function runBriefingLab(
         allowPaidExtract: allowPaidSearch,
         // Authorized live research → live connectors; offline/unpaid stays fixture.
         primaryMode: allowPaidSearch ? "live" : "fixture",
-        extractAdapter: opts.v2AgentOverrides?.extractAdapter,
-        semanticAssessor: opts.v2AgentOverrides?.semanticAssessor,
+        extractAdapter: v2Adapters.extractAdapter,
+        semanticAssessor: v2Adapters.semanticAssessor,
+        allowMockAdaptersOnLiveTestPath:
+          allowPaidSearch && v2Adapters.mode === "offline_mock",
         director: opts.v2AgentOverrides?.director,
         directorMode: opts.v2AgentOverrides?.directorMode,
         worldId: opts.v2AgentOverrides?.worldIdByStoryId?.[card.id],

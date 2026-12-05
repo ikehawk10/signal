@@ -4,6 +4,11 @@
  * Lexical overlap is a separate signal — never labeled as semantic verification.
  */
 import { z } from "zod";
+import {
+  narrativeAssertionLedgerRelation,
+  narrativeClaimCoverage,
+  extractConsequentialNarrativeClaims,
+} from "@signal/domain";
 import { completeJson } from "../provider.js";
 import {
   LAB_V2_AGENT_PROMPT_VERSION,
@@ -272,4 +277,87 @@ export class LlmSemanticClaimAssessor implements SemanticClaimAssessor {
       };
     });
   }
+}
+
+export type NarrativeLedgerCoverageResult = {
+  covered: boolean;
+  missing: string[];
+  contradicted: string[];
+  unsupported: string[];
+  extracted: string[];
+  method: "assessor" | "deterministic_semantic";
+};
+
+/**
+ * Gate publication on finished-narrative consequential assertions vs claim ledger.
+ * Uses semantic relation (support / contradict / insufficient), not keyword overlap.
+ * When an assessor is provided, each assertion is assessed against ledger texts.
+ */
+export async function assessNarrativeLedgerCoverage(input: {
+  body: string;
+  claimLedger: Array<{ text: string; consequential?: boolean }>;
+  assessor?: SemanticClaimAssessor;
+}): Promise<NarrativeLedgerCoverageResult> {
+  const extracted = extractConsequentialNarrativeClaims(input.body);
+  const ledger = input.claimLedger.filter(
+    (c) => c.consequential !== false && c.text.trim().length > 0,
+  );
+
+  // Deterministic semantic baseline (negation-aware) — always computed.
+  const baseline = narrativeClaimCoverage({
+    body: input.body,
+    claimLedger: ledger,
+  });
+
+  if (!input.assessor || extracted.length === 0) {
+    return { ...baseline, method: "deterministic_semantic" };
+  }
+
+  const excerpts = ledger.map((c, i) => ({
+    sourceDocumentId: `ledger:${i}`,
+    text: c.text,
+  }));
+
+  const assessments = await input.assessor.assess({
+    claims: extracted.map((text, i) => ({
+      id: `narr:${i}`,
+      text,
+      sourceIds: excerpts.map((e) => e.sourceDocumentId),
+    })),
+    excerpts,
+  });
+
+  const missing: string[] = [];
+  const contradicted: string[] = [];
+  const unsupported: string[] = [];
+
+  for (let i = 0; i < extracted.length; i++) {
+    const assertion = extracted[i]!;
+    const assessed = assessments[i];
+    // Cross-check: if deterministic relation finds contradiction, trust that.
+    const det = ledger.map((c) =>
+      narrativeAssertionLedgerRelation(assertion, c.text),
+    );
+    if (det.some((r) => r === "contradicted") || assessed?.outcome === "contradicted") {
+      contradicted.push(assertion);
+      continue;
+    }
+    if (assessed?.outcome === "supported" || det.some((r) => r === "supported")) {
+      continue;
+    }
+    missing.push(assertion);
+    unsupported.push(assertion);
+  }
+
+  return {
+    covered:
+      missing.length === 0 &&
+      contradicted.length === 0 &&
+      unsupported.length === 0,
+    missing,
+    contradicted,
+    unsupported,
+    extracted,
+    method: "assessor",
+  };
 }

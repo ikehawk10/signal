@@ -287,8 +287,18 @@ export function createContentExtractAdapter(input: {
   fetchImpl?: FetchLike;
   /** Offline fixtures — forces mock adapter. */
   mockFixtures?: Array<{ url: string; body: string; costUsd?: number }>;
+  /**
+   * When true, never return a mock — throw if a live adapter cannot be built.
+   * Use on the authorized Lab V2 paid path.
+   */
+  requireLive?: boolean;
 }): ContentExtractPort {
   if (input.mockFixtures) {
+    if (input.requireLive) {
+      throw new Error(
+        "createContentExtractAdapter: requireLive=true refuses mockFixtures",
+      );
+    }
     return new MockContentExtractAdapter(input.mockFixtures);
   }
   if (input.providerId === "tavily") {
@@ -298,6 +308,11 @@ export function createContentExtractAdapter(input: {
       fetchImpl: input.fetchImpl,
     });
   }
-  // Exa / others: mock-empty fail-closed until a dedicated extract adapter exists.
+  if (input.requireLive) {
+    throw new Error(
+      `createContentExtractAdapter: requireLive=true but no live extract adapter for provider "${input.providerId}"`,
+    );
+  }
+  // Offline only — empty mock. Live path must set requireLive and fail closed above.
   return new MockContentExtractAdapter([]);
 }

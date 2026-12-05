@@ -640,8 +640,9 @@ const NARRATIVE_STOP = new Set([
 ]);
 
 /**
- * Extract consequential factual sentences from a finished narrative body.
- * Used to ensure the claim ledger fully represents what the prose asserts.
+ * Extract consequential factual assertions from a finished narrative body.
+ * Does NOT require numbers/dates — any factual predicate assertion qualifies.
+ * Hedging/color-only sentences without a factual predicate are excluded.
  */
 export function extractConsequentialNarrativeClaims(body: string): string[] {
   const text = body.replace(/\s+/g, " ").trim();
@@ -649,17 +650,24 @@ export function extractConsequentialNarrativeClaims(body: string): string[] {
   const sentences = text
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 40);
+    .filter((s) => s.length >= 28);
   return sentences.filter((s) => {
-    // Consequential publication claims need a dated/numeric anchor — color
-    // sentences without figures are not independently ledgered requirements.
-    const hasDateOrNum =
-      /\b(20\d{2}|\d+(?:\.\d+)?%?|\d{1,3}(?:,\d{3})+)\b/.test(s);
-    const hasAction =
-      /\b(announced|cut|raised|held|approved|passed|filed|reported|confirmed|decided|issued|signed|voted|published|disclosed|determined|lower(?:ed|ing)?)\b/i.test(
+    if (/^(however|meanwhile|separately|overall|still)\b/i.test(s) && s.length < 50) {
+      return false;
+    }
+    const hasFactualPredicate =
+      /\b(announced|cut|raised|held|approved|passed|filed|reported|confirmed|decided|issued|signed|voted|published|disclosed|determined|lower(?:ed|ing)?|denied|rejected|blocked|authorized|ordered|ruled|found|concluded|stated|said|accused|alleged|warned|claimed|acknowledged|conceded|established|revealed|showed|demonstrated)\b/i.test(
         s,
-      );
-    return hasDateOrNum && hasAction;
+      ) ||
+      /\b(is|are|was|were|has|have|had)\b.+\b(responsible|liable|illegal|unlawful|authorized|confirmed|approved)\b/i.test(
+        s,
+      ) ||
+      /\baccording to\b/i.test(s);
+    const looksLikeColorOnly =
+      /^(investors|markets|observers|analysts)\b.+\b(reacted|watched|awaited|priced in)\b/i.test(
+        s,
+      ) && !/\b(20\d{2}|\d+\s*basis|\d+%)\b/.test(s);
+    return hasFactualPredicate && !looksLikeColorOnly;
   });
 }
 
@@ -670,25 +678,82 @@ function contentTokens(text: string): string[] {
     .filter((t) => t.length > 2 && !NARRATIVE_STOP.has(t));
 }
 
-function claimCoversNarrativeSentence(
-  claimText: string,
-  sentence: string,
-): boolean {
-  const claim = claimText.toLowerCase().replace(/\s+/g, " ").trim();
-  const sent = sentence.toLowerCase().replace(/\s+/g, " ").trim();
-  if (!claim || !sent) return false;
-  if (sent.includes(claim.slice(0, Math.min(claim.length, 80)))) return true;
-  if (claim.includes(sent.slice(0, Math.min(sent.length, 80)))) return true;
-  const claimToks = contentTokens(claim);
-  const sentToks = new Set(contentTokens(sent));
-  if (claimToks.length < 4) return false;
-  const hits = claimToks.filter((t) => sentToks.has(t)).length;
-  return hits / claimToks.length >= 0.6;
+const NEGATION_RE =
+  /\b(not|no|never|neither|nor|without|cannot|can't|won't|didn't|did not|doesn't|does not|hasn't|has not|haven't|have not|wasn't|was not|weren't|were not|failed to|refused to|denied)\b/i;
+
+function polarityScore(text: string): number {
+  const matches = text.toLowerCase().match(new RegExp(NEGATION_RE.source, "gi"));
+  return (matches?.length ?? 0) % 2; // 0 affirmative-ish, 1 negated-ish
+}
+
+function stripPolarity(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(new RegExp(NEGATION_RE.source, "gi"), " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /**
- * Independently verify that every consequential narrative sentence is
- * represented in the claim ledger. Missing claims must prevent publication.
+ * Semantic-ish narrative↔ledger match: entailment of factual predicate,
+ * with explicit contradiction when polarity flips on the same content.
+ * Keyword overlap alone is not support.
+ */
+export function narrativeAssertionLedgerRelation(
+  assertion: string,
+  ledgerClaim: string,
+): "supported" | "contradicted" | "insufficient" {
+  const a = assertion.toLowerCase().replace(/\s+/g, " ").trim();
+  const c = ledgerClaim.toLowerCase().replace(/\s+/g, " ").trim();
+  if (!a || !c) return "insufficient";
+
+  const aCore = stripPolarity(a);
+  const cCore = stripPolarity(c);
+  const aToks = contentTokens(aCore);
+  const cToks = contentTokens(cCore);
+  if (aToks.length < 3 || cToks.length < 3) return "insufficient";
+
+  const cSet = new Set(cToks);
+  const overlap =
+    aToks.filter((t) => cSet.has(t)).length /
+    Math.max(aToks.length, cToks.length);
+  // Require strong content alignment before polarity can support or contradict.
+  const orderedOk = (() => {
+    const shorter = aToks.length <= cToks.length ? aToks : cToks;
+    const longerText = aToks.length <= cToks.length ? cCore : aCore;
+    let idx = 0;
+    let hits = 0;
+    for (const t of shorter) {
+      const at = longerText.indexOf(t, idx);
+      if (at >= 0) {
+        hits += 1;
+        idx = at + t.length;
+      }
+    }
+    return hits / shorter.length >= 0.7 && shorter.length >= 4;
+  })();
+
+  const aligned =
+    overlap >= 0.55 ||
+    orderedOk ||
+    aCore.includes(cCore.slice(0, Math.min(64, cCore.length))) ||
+    cCore.includes(aCore.slice(0, Math.min(64, aCore.length)));
+
+  if (!aligned) return "insufficient";
+
+  const aPol = polarityScore(a);
+  const cPol = polarityScore(c);
+  if (aPol !== cPol) return "contradicted";
+
+  // Affirmative alignment still needs a predicate span — not bare keyword soup.
+  if (overlap < 0.45 && !orderedOk) return "insufficient";
+  return "supported";
+}
+
+/**
+ * Independently verify that every consequential narrative assertion is
+ * represented in the claim ledger with semantic support (not keyword alone).
+ * Missing, contradicted, or unsupported assertions block publication.
  */
 export function narrativeClaimCoverage(input: {
   body: string;
@@ -696,6 +761,8 @@ export function narrativeClaimCoverage(input: {
 }): {
   covered: boolean;
   missing: string[];
+  contradicted: string[];
+  unsupported: string[];
   extracted: string[];
 } {
   const extracted = extractConsequentialNarrativeClaims(input.body);
@@ -703,18 +770,51 @@ export function narrativeClaimCoverage(input: {
     (c) => c.consequential !== false && c.text.trim().length > 0,
   );
   if (extracted.length === 0) {
-    return { covered: ledger.length > 0, missing: [], extracted };
+    return {
+      covered: ledger.length > 0,
+      missing: [],
+      contradicted: [],
+      unsupported: [],
+      extracted,
+    };
   }
   if (ledger.length === 0) {
-    return { covered: false, missing: extracted, extracted };
+    return {
+      covered: false,
+      missing: extracted,
+      contradicted: [],
+      unsupported: extracted,
+      extracted,
+    };
   }
-  const missing = extracted.filter(
-    (sentence) =>
-      !ledger.some((c) => claimCoversNarrativeSentence(c.text, sentence)),
-  );
+
+  const missing: string[] = [];
+  const contradicted: string[] = [];
+  const unsupported: string[] = [];
+
+  for (const assertion of extracted) {
+    const relations = ledger.map((c) =>
+      narrativeAssertionLedgerRelation(assertion, c.text),
+    );
+    if (relations.some((r) => r === "contradicted")) {
+      contradicted.push(assertion);
+      continue;
+    }
+    if (relations.some((r) => r === "supported")) {
+      continue;
+    }
+    missing.push(assertion);
+    unsupported.push(assertion);
+  }
+
   return {
-    covered: missing.length === 0,
+    covered:
+      missing.length === 0 &&
+      contradicted.length === 0 &&
+      unsupported.length === 0,
     missing,
+    contradicted,
+    unsupported,
     extracted,
   };
 }

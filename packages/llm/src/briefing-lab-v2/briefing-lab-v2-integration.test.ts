@@ -386,6 +386,7 @@ describe("Lab V2 model-directed + live adapter integration (mocked)", () => {
       allowPaidSearch: true,
       allowPaidExtract: true,
       semanticAssessor,
+      allowMockAdaptersOnLiveTestPath: true,
       primaryMode: "live",
       maxQueries: 4,
       totalCeilingUsd: 0.75,
@@ -865,7 +866,14 @@ describe("Lab V2 model-directed + live adapter integration (mocked)", () => {
       maxQueries: 4,
       totalCeilingUsd: 0.75,
       storyCountForBudget: 1,
+      extractAdapter: new TavilyExtractAdapter({
+        apiKey: "tvly-test",
+        allowPaidSearchNetwork: true,
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ results: [] }), { status: 200 }),
+      }),
       semanticAssessor: new MockSemanticClaimAssessor(),
+      allowMockAdaptersOnLiveTestPath: true,
     });
     const searchesAfterFirst = provider.searchCalls;
     expect(searchesAfterFirst).toBeGreaterThanOrEqual(1);
@@ -905,7 +913,14 @@ describe("Lab V2 model-directed + live adapter integration (mocked)", () => {
       maxQueries: 4,
       totalCeilingUsd: 0.75,
       storyCountForBudget: 1,
+      extractAdapter: new TavilyExtractAdapter({
+        apiKey: "tvly-test",
+        allowPaidSearchNetwork: true,
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ results: [] }), { status: 200 }),
+      }),
       semanticAssessor: new MockSemanticClaimAssessor(),
+      allowMockAdaptersOnLiveTestPath: true,
     });
 
     expect(provider.searchCalls).toBe(searchesAfterFirst);
@@ -1055,10 +1070,17 @@ describe("Lab V2 model-directed + live adapter integration (mocked)", () => {
       maxQueries: 3,
       totalCeilingUsd: 0.75,
       storyCountForBudget: 1,
+      extractAdapter: new TavilyExtractAdapter({
+        apiKey: "tvly-test",
+        allowPaidSearchNetwork: true,
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ results: [] }), { status: 200 }),
+      }),
       semanticAssessor: new MockSemanticClaimAssessor(),
+      allowMockAdaptersOnLiveTestPath: true,
     });
     expect(result.held).toBe(true);
-    expect(result.story.holdReason).toMatch(/narrative_claims_not_in_ledger/);
+    expect(result.story.holdReason).toMatch(/narrative_claim_coverage_failed/);
     expect(result.story.accuracyGate).toBe("fail");
   });
 });

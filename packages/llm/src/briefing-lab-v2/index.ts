@@ -43,10 +43,18 @@ export {
   MockSemanticClaimAssessor,
   LlmSemanticClaimAssessor,
   SemanticClaimOutcomeSchema,
+  assessNarrativeLedgerCoverage,
   type SemanticClaimAssessor,
   type SemanticClaimAssessment,
   type SemanticClaimOutcome,
+  type NarrativeLedgerCoverageResult,
 } from "./semantic.js";
+export {
+  resolveLabV2Adapters,
+  assertLiveAdaptersNotMocks,
+  type LabV2AdapterOverrides,
+  type ResolvedLabV2Adapters,
+} from "./adapters.js";
 export {
   LAB_V2_FIXTURE_WORLDS,
   fixtureWorld,

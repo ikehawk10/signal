@@ -8,7 +8,6 @@ import {
   LabV2StoryDiagnosticsSchema,
   computeLabV2VerificationLabels,
   bodyPassesCompletenessGate,
-  narrativeClaimCoverage,
   planLabV2Budget,
   type AgentToolName,
   type EvidencePacket,
@@ -47,8 +46,15 @@ import {
   createLlmDirector,
   labV2DirectorModelId,
 } from "./llm-director.js";
-import type { ContentExtractPort } from "./extract.js";
-import type { SemanticClaimAssessor } from "./semantic.js";
+import {
+  MockContentExtractAdapter,
+  type ContentExtractPort,
+} from "./extract.js";
+import {
+  MockSemanticClaimAssessor,
+  assessNarrativeLedgerCoverage,
+  type SemanticClaimAssessor,
+} from "./semantic.js";
 
 export { LAB_V2_AGENT_PROMPT_VERSION };
 
@@ -489,6 +495,11 @@ export type RunInvestigativeAgentInput = {
   combinedBudget?: LabCombinedBudget | null;
   checkpoints?: LabCheckpointStore;
   cacheOnly?: boolean;
+  /**
+   * Test-only: allow mock extract/semantic on allowPaidSearch path when the
+   * Lab entrypoint injects explicit overrides. Production never sets this.
+   */
+  allowMockAdaptersOnLiveTestPath?: boolean;
 };
 
 export async function runInvestigativeAgent(
@@ -542,6 +553,33 @@ export async function runInvestigativeAgent(
         return o ? ("supported" as const) : ("insufficient" as const);
       }
     : undefined;
+
+  // Live authorized path must receive real adapters — never silently default to mocks.
+  if (input.allowPaidSearch === true && !input.worldId) {
+    if (!input.extractAdapter || !input.semanticAssessor) {
+      return heldResult(
+        input,
+        budgetPlan,
+        "live_adapters_missing:extract_or_semantic",
+      );
+    }
+    if (
+      input.extractAdapter instanceof MockContentExtractAdapter ||
+      input.extractAdapter.id === "mock_extract" ||
+      input.semanticAssessor instanceof MockSemanticClaimAssessor
+    ) {
+      // Explicit test overrides may still pass mocks via Lab entrypoint; only
+      // refuse implicit host defaults. Callers that intentionally inject mocks
+      // must set allowMockAdaptersOnLiveTestPath.
+      if (input.allowMockAdaptersOnLiveTestPath !== true) {
+        return heldResult(
+          input,
+          budgetPlan,
+          "live_adapters_refused_mock_on_authorized_path",
+        );
+      }
+    }
+  }
 
   const hostOpts: LabV2ToolHostOptions = {
     provider,
@@ -882,18 +920,22 @@ export async function runInvestigativeAgent(
     );
   }
 
-  // Independent coverage: every consequential body sentence must appear in the ledger.
-  const coverage = narrativeClaimCoverage({
+  // Independent semantic coverage: missing / contradicted / unsupported block publication.
+  const coverage = await assessNarrativeLedgerCoverage({
     body: host.state.narrative.body,
     claimLedger: host.state.claimLedger,
+    assessor: host.semanticAssessor,
   });
   if (!coverage.covered) {
+    const parts = [
+      ...coverage.contradicted.map((m) => `contradicted:${m.slice(0, 48)}`),
+      ...coverage.missing.map((m) => `missing:${m.slice(0, 48)}`),
+      ...coverage.unsupported.map((m) => `unsupported:${m.slice(0, 48)}`),
+    ];
     return heldResult(
       input,
       budgetPlan,
-      `narrative_claims_not_in_ledger:${coverage.missing
-        .map((m) => m.slice(0, 64))
-        .join("|")}`,
+      `narrative_claim_coverage_failed:${parts.join("|")}`,
       host,
     );
   }
