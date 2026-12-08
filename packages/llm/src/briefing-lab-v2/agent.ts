@@ -37,6 +37,12 @@ import {
   type LabV2ToolHostOptions,
 } from "./tool-host.js";
 import {
+  buildDirectorBudgetPolicy,
+  resolveLifecyclePhase,
+  type LabV2DirectorBudgetPolicy,
+  type LifecycleBounds,
+} from "./lifecycle.js";
+import {
   fixtureWorld,
   type LabV2ExtractFixture,
   type LabV2FixtureWorldId,
@@ -86,7 +92,14 @@ export { LAB_V2_AGENT_PROMPT_VERSION };
 
 export type LabV2AgentTurn =
   | { tool: AgentToolName; args: Record<string, unknown> }
-  | { tool: "stop"; args: { rationale: string } };
+  | {
+      tool: "stop";
+      args: {
+        rationale: string;
+        decision?: "hold" | "complete";
+        unresolvedQuestionIds?: string[];
+      };
+    };
 
 export type LabV2AgentDirectorInput = {
   turn: number;
@@ -110,6 +123,8 @@ export type LabV2AgentDirectorInput = {
   storySummary?: string;
   /** Bounded evidence-aware host context for grounded tool selection / narrative. */
   investigativeContext?: LabV2DirectorInvestigativeContext;
+  /** Live phase + remaining budgets (authoritative; replaces static policy ceilings). */
+  budgetPolicy?: LabV2DirectorBudgetPolicy;
 };
 
 export type LabV2AgentDirector = (
@@ -484,6 +499,8 @@ export function createScriptedDirector(opts?: {
       tool: "stop",
       args: {
         rationale: "High-weight questions resolved or marked unanswerable; stopping.",
+        decision: "complete",
+        unresolvedQuestionIds: [],
       },
     };
   };
@@ -640,6 +657,7 @@ export async function runInvestigativeAgent(
       input.primaryMode ??
       (input.allowPaidSearch === true && !input.worldId ? "live" : "fixture"),
     maxQueries: input.maxQueries ?? LAB_V2_BOUNDS.maxQueries,
+    maxExtracts: LAB_V2_BOUNDS.maxExtracts,
     investigativeHeadroomUsd: budgetPlan.investigativeHeadroomUsd,
     extractBudgetUsd: budgetPlan.extractBudgetUsd,
     inferenceExhausted: input.inferenceExhausted,
@@ -787,6 +805,19 @@ export async function runInvestigativeAgent(
   const modelId = labV2DirectorModelId();
   const inputFp = storyInputFingerprint(input.card, input.slateItem);
   let consecutiveNullDecisions = 0;
+  const lifecycleBounds = (): LifecycleBounds => ({
+    maxToolCalls: LAB_V2_BOUNDS.maxToolCalls,
+    maxQueries: hostOpts.maxQueries ?? LAB_V2_BOUNDS.maxQueries,
+    maxExtracts: hostOpts.maxExtracts ?? LAB_V2_BOUNDS.maxExtracts,
+    maxDurationMs: LAB_V2_BOUNDS.maxDurationMs,
+    investigativeHeadroomUsd: budgetPlan.investigativeHeadroomUsd,
+    combinedRemainingUsd: input.combinedBudget
+      ? input.combinedBudget.remainingUsd()
+      : null,
+    reservedNarrativeUsd: budgetPlan.reservedForNarrativeSynthesisUsd,
+    reservedVerifyUsd: budgetPlan.reservedForClaimVerificationUsd,
+    reservedReviewUsd: budgetPlan.reservedForEditionReviewUsd,
+  });
 
   let turn = 0;
   while (
@@ -801,6 +832,19 @@ export async function runInvestigativeAgent(
     }) &&
     turn < LAB_V2_BOUNDS.maxToolCalls + 2
   ) {
+    const bounds = lifecycleBounds();
+    const prevPhase = host.state.phase;
+    host.state.phase = resolveLifecyclePhase(host.state, bounds);
+    if (prevPhase !== host.state.phase) {
+      await recordStateTransition(agentSpan, {
+        from: prevPhase,
+        to: host.state.phase,
+        turn,
+        tool: "lifecycle",
+      });
+    }
+    const budgetPolicy = buildDirectorBudgetPolicy(host.state, bounds);
+
     const openQuestions = host.state.ledger.questions.map((q) => ({
       id: q.id,
       intent: q.intent,
@@ -834,10 +878,19 @@ export async function runInvestigativeAgent(
       url: d.url,
       title: d.title || host.state.candidates.get(d.id)?.title,
     }));
-    // Prefer packet docs; pre-intake expose ranked candidates so selection is not id-blind.
+    // Keep packet evidence AND not-yet-intaken candidates visible/actionable.
+    const pendingDocs = investigativeContext.candidateSources
+      .filter((c) => !host.state.intakenIds.includes(c.id))
+      .map((c) => ({
+        id: c.id,
+        sourceClass: c.sourceClass,
+        publisher: c.publisher,
+        url: c.url,
+        title: c.title,
+      }));
     const availableDocumentsForDirector =
       packetDocuments.length > 0
-        ? packetDocuments
+        ? [...packetDocuments, ...pendingDocs]
         : investigativeContext.candidateSources.map((c) => ({
             id: c.id,
             sourceClass: c.sourceClass,
@@ -845,7 +898,7 @@ export async function runInvestigativeAgent(
             url: c.url,
             title: c.title,
           }));
-    const stateSummary = compactStateSummary(host);
+    const stateSummary = compactStateSummary(host, budgetPolicy);
     const contextFp = labV2DirectorContextFingerprint(investigativeContext);
     const packetFp = host.state.packet
       ? labEvidencePacketFingerprint(host.state.packet)
@@ -908,6 +961,7 @@ export async function runInvestigativeAgent(
           storyTitle: input.card.title,
           storySummary: input.card.snippet,
           investigativeContext,
+          budgetPolicy,
         });
         try {
           const est = input.combinedBudget.estimateInferenceReserve({
@@ -970,6 +1024,7 @@ export async function runInvestigativeAgent(
               storyTitle: input.card.title,
               storySummary: input.card.snippet,
               investigativeContext,
+              budgetPolicy,
             }),
         );
       } finally {
@@ -1015,6 +1070,35 @@ export async function runInvestigativeAgent(
       continue;
     }
     consecutiveNullDecisions = 0;
+
+    // Host-enforce phase allowlist (director may still propose banned tools).
+    if (
+      decision.tool !== "stop" &&
+      !budgetPolicy.allowedTools.includes(decision.tool as AgentToolName)
+    ) {
+      host.state.toolTrace.push({
+        turn: host.state.toolTrace.length,
+        tool: decision.tool as AgentToolName,
+        ok: false,
+        costUsd: 0,
+        billed: false,
+        costKind: "none",
+        summary: `phase_tool_rejected:${host.state.phase}`,
+        diagnostics: {
+          phase: host.state.phase,
+          allowedTools: budgetPolicy.allowedTools,
+          rejectedTool: decision.tool,
+        },
+      });
+      // Nudge toward converge synthesis/HOLD rather than burning turns on search.
+      if (host.state.phase === "investigation") {
+        host.state.phase = resolveLifecyclePhase(host.state, lifecycleBounds(), {
+          forceConvergence: true,
+        });
+      }
+      turn += 1;
+      continue;
+    }
 
     let args = decision.args;
     if (decision.tool === "rank_and_intake") {
@@ -1186,6 +1270,16 @@ export async function runInvestigativeAgent(
       break;
     }
     if (decision.tool === "stop" && result.ok) break;
+    if (
+      decision.tool === "stop" &&
+      !result.ok &&
+      result.warnings?.includes("stop_rejected_open_mandatory_intents")
+    ) {
+      // Rejected complete-stop with open intents → enter convergence so HOLD/synthesis can run.
+      host.state.phase = resolveLifecyclePhase(host.state, lifecycleBounds(), {
+        forceConvergence: true,
+      });
+    }
     if (host.state.holdReason) break;
     turn += 1;
   }
@@ -1224,13 +1318,13 @@ export async function runInvestigativeAgent(
   }
 
   if (!host.state.narrative.body) {
-    return await finishHeld(
-      input,
-      budgetPlan,
-      "narrative_missing_hold_no_heuristic",
-      host,
-      agentSpan,
-    );
+    // Prefer an explicit director HOLD if one was recorded; otherwise protected
+    // synthesis was skipped/declined — still no heuristic prose.
+    const hold =
+      host.state.directorHold != null
+        ? `director_hold:${host.state.directorHold.rationale.slice(0, 160)}`
+        : "narrative_missing_hold_no_heuristic";
+    return await finishHeld(input, budgetPlan, hold, host, agentSpan);
   }
 
   // Independent semantic coverage: missing / contradicted / unsupported block publication.
@@ -1415,6 +1509,23 @@ function heldResult(
     primaryQuestionAnswered: false,
     holdReason,
   });
+  const unresolvedIds =
+    host?.state.directorHold?.unresolvedQuestionIds ??
+    host?.state.ledger.questions
+      .filter((q) => q.status === "open" || q.status === "partial")
+      .map((q) => q.id) ??
+    [];
+  const unresolvedNotes = unresolvedIds.map((id) => {
+    const q = host?.state.ledger.questions.find((x) => x.id === id);
+    return q ? `unresolved:${q.id}:${q.status}:${q.text.slice(0, 80)}` : `unresolved:${id}`;
+  });
+  const uncertaintyNotes = [
+    holdReason,
+    ...(host?.state.directorHold?.rationale
+      ? [`director_rationale:${host.state.directorHold.rationale.slice(0, 240)}`]
+      : []),
+    ...unresolvedNotes,
+  ];
   const story = LabStorySchema.parse({
     id: input.card.id,
     rank: input.slateItem.rank,
@@ -1424,7 +1535,7 @@ function heldResult(
     interpretation: "",
     uncertainty: "",
     implications: "",
-    uncertaintyNotes: [holdReason],
+    uncertaintyNotes,
     theme: input.slateItem.theme,
     groupId: input.slateItem.groupId,
     whyIncluded: input.slateItem.whySelected,
@@ -1448,6 +1559,9 @@ function heldResult(
     costs: host?.state.costs ?? {},
     verificationLabels: labels,
     holdReason,
+    lifecyclePhase: host?.state.phase,
+    directorHoldRationale: host?.state.directorHold?.rationale,
+    unresolvedQuestionIds: unresolvedIds,
     primaryDocCount: (host?.state.packet?.documents ?? []).filter(
       (d) => d.sourceClass === "primary",
     ).length,
@@ -1463,7 +1577,10 @@ function heldResult(
   };
 }
 
-function compactStateSummary(host: LabV2ToolHost): string {
+function compactStateSummary(
+  host: LabV2ToolHost,
+  budgetPolicy?: LabV2DirectorBudgetPolicy,
+): string {
   const open = host.state.ledger.questions
     .filter((q) => q.status === "open" || q.status === "partial")
     .map((q) => `${q.id}:${q.intent}:${q.status}`)
@@ -1472,7 +1589,12 @@ function compactStateSummary(host: LabV2ToolHost): string {
     .slice(0, 5)
     .map((d) => `${d.sourceClass}@${d.publisher}`)
     .join(",");
-  return `open=[${open}] docs=[${docs}] q=${host.state.queriesExecuted} x=${host.state.extractsExecuted} $s=${host.state.costs.searchCostUsd} $x=${host.state.costs.extractCostUsd}`;
+  // Keep fingerprint-stable: do not embed wall-clock remaining (remMs) here —
+  // live duration/combined remaining still flow through budgetPolicy in prompts.
+  const base = `phase=${host.state.phase} open=[${open}] docs=[${docs}] q=${host.state.queriesExecuted} x=${host.state.extractsExecuted} $s=${host.state.costs.searchCostUsd} $x=${host.state.costs.extractCostUsd}`;
+  if (!budgetPolicy) return base;
+  const r = budgetPolicy.remaining;
+  return `${base} remTools=${r.toolCalls} remQ=${r.queries} remX=${r.extracts} remInv=$${r.investigativeUsd} synth=${budgetPolicy.synthesisOpportunity} reviewCands=${budgetPolicy.candidateReviewRequired}`;
 }
 
 /** Build Lab V2 edition review request — full prose, not 280-char stubs. */

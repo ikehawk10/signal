@@ -65,6 +65,10 @@ import {
   VerifyClaimsArgsSchema,
   WriteNarrativeArgsSchema,
 } from "./tool-args.js";
+import {
+  normalizeRetrievalUrl,
+  type LabV2LifecyclePhase,
+} from "./lifecycle.js";
 
 export { LAB_V2_BOUNDS } from "./constants.js";
 
@@ -83,6 +87,10 @@ export type LabV2Candidate = {
   connectorId?: string;
   rawSnippet: string;
   extractedBody?: string;
+  /** Normalized URL key after a successful extract (dedupe). */
+  extractUrlKey?: string;
+  /** Content hash of extracted body (dedupe across mirror URLs). */
+  extractContentHash?: string;
 };
 
 export type LabV2HostState = {
@@ -112,6 +120,22 @@ export type LabV2HostState = {
   holdReason?: string;
   verified: boolean;
   lastTool?: AgentToolName;
+  /** investigation | convergence — host-authoritative lifecycle phase. */
+  phase: LabV2LifecyclePhase;
+  /** Normalized URL keys that already have extracted bodies (no second charge). */
+  extractedUrlKeys: string[];
+  /** Content hashes already extracted. */
+  extractedContentHashes: string[];
+  /**
+   * When true, pending non-intaken candidates have been considered
+   * (rank_and_intake or explicit skip via evaluate/stop hold notes).
+   */
+  candidateReviewSatisfied: boolean;
+  /** Director HOLD payload when stop(decision=hold) succeeds. */
+  directorHold?: {
+    rationale: string;
+    unresolvedQuestionIds: string[];
+  };
 };
 
 export type LabV2ToolHostOptions = {
@@ -232,6 +256,10 @@ export function createInitialHostState(input: {
     narrative: { uncertaintyNotes: [] },
     stopped: false,
     verified: false,
+    phase: "investigation",
+    extractedUrlKeys: [],
+    extractedContentHashes: [],
+    candidateReviewSatisfied: true,
   };
 }
 
@@ -693,6 +721,12 @@ export class LabV2ToolHost {
     // Enrich sourceClass from fixture provider documents when available
     this.enrichCandidatesFromFixtureProvider();
 
+    // New discovery requires director consideration before convergence synthesis.
+    const intaken = new Set(this.state.intakenIds);
+    if (shortlist.some((c) => !intaken.has(c.id))) {
+      this.state.candidateReviewSatisfied = false;
+    }
+
     const result = ToolResultBaseSchema.parse({
       ok: shortlist.length > 0,
       warnings,
@@ -774,6 +808,11 @@ export class LabV2ToolHost {
       shortlist.push({ id, url: c.url, title: c.title });
     }
 
+    const intaken = new Set(this.state.intakenIds);
+    if (shortlist.some((c) => !intaken.has(c.id))) {
+      this.state.candidateReviewSatisfied = false;
+    }
+
     const result = ToolResultBaseSchema.parse({
       ok: shortlist.length > 0,
       warnings,
@@ -814,9 +853,10 @@ export class LabV2ToolHost {
       );
     }
 
-    // Must already appear in discovery results
+    const urlKey = normalizeRetrievalUrl(args.url);
+    // Must already appear in discovery results (match raw or normalized URL)
     const existing = [...this.state.candidates.values()].find(
-      (c) => c.url === args.url,
+      (c) => c.url === args.url || normalizeRetrievalUrl(c.url) === urlKey,
     );
     if (!existing) {
       return this.failTool(
@@ -824,6 +864,53 @@ export class LabV2ToolHost {
         "url_not_in_discovery",
         "extract",
       );
+    }
+
+    // Dedupe: reuse prior extract by normalized URL or existing body — no second charge.
+    const priorByUrl = this.state.extractedUrlKeys.includes(urlKey);
+    const cachedBody =
+      existing.extractedBody ||
+      [...this.state.candidates.values()].find(
+        (c) =>
+          (c.extractUrlKey === urlKey ||
+            normalizeRetrievalUrl(c.url) === urlKey) &&
+          c.extractedBody,
+      )?.extractedBody;
+    if (priorByUrl || cachedBody) {
+      if (cachedBody && !existing.extractedBody) {
+        existing.extractedBody = cachedBody;
+        existing.extractUrlKey = urlKey;
+      }
+      const result = ToolResultBaseSchema.parse({
+        ok: true,
+        warnings: ["extract_cache_hit"],
+        costUsd: 0,
+        billed: false,
+        diagnostics: {
+          url: args.url,
+          urlKey,
+          extractCacheHit: true,
+          chars: (existing.extractedBody ?? cachedBody ?? "").length,
+          extractCostUsd: this.state.costs.extractCostUsd,
+        },
+      });
+      pushTrace(this.state, {
+        tool: "extract_content",
+        ok: true,
+        costUsd: 0,
+        billed: false,
+        costKind: "extract",
+        summary: `cache_hit url=${args.url.slice(0, 56)}`,
+        diagnostics: result.diagnostics,
+      });
+      return {
+        ...result,
+        data: {
+          url: args.url,
+          excerpt: (existing.extractedBody ?? "").slice(0, 600),
+          extractCacheHit: true,
+        },
+      };
     }
 
     const providerId = (this.opts.providerId ??
@@ -881,12 +968,30 @@ export class LabV2ToolHost {
     }
 
     body = body.slice(0, args.maxChars);
+    const bodyHash = body.trim()
+      ? contentHash([body.trim()]).slice(0, 24)
+      : "";
+    // If another URL already yielded this exact body, reuse that cache — do not
+    // settle a second paid extract against the ledger (provider call skipped only
+    // when URL/body cache hit earlier; this path covers same-body mirrors found
+    // via an already-stored hash without a new adapter call).
+    if (
+      bodyHash &&
+      this.state.extractedContentHashes.includes(bodyHash)
+    ) {
+      // Should be rare: adapter was invoked only when URL cache missed. Still
+      // treat as cache for director visibility; settle reservation at actual.
+      warnings.push("extract_content_hash_seen");
+    }
+
     if (body.trim()) {
       existing.extractedBody = (extracted.wrappedBody || wrapUntrusted(body, args.url)).slice(
         0,
         args.maxChars,
       );
       existing.rawSnippet = body;
+      existing.extractUrlKey = urlKey;
+      existing.extractContentHash = bodyHash || undefined;
     }
 
     if (this.opts.budget && reservation) {
@@ -902,6 +1007,12 @@ export class LabV2ToolHost {
     this.state.costs.extractCostUsd = Number(
       (this.state.costs.extractCostUsd + actualCost).toFixed(6),
     );
+    if (!this.state.extractedUrlKeys.includes(urlKey)) {
+      this.state.extractedUrlKeys.push(urlKey);
+    }
+    if (bodyHash && !this.state.extractedContentHashes.includes(bodyHash)) {
+      this.state.extractedContentHashes.push(bodyHash);
+    }
 
     const result = ToolResultBaseSchema.parse({
       ok: body.trim().length > 40,
@@ -910,9 +1021,11 @@ export class LabV2ToolHost {
       billed: actualCost > 0,
       diagnostics: {
         url: args.url,
+        urlKey,
         chars: body.length,
         extractCostUsd: this.state.costs.extractCostUsd,
         extractProviderId: extracted.providerId,
+        extractCacheHit: false,
       },
     });
     pushTrace(this.state, {
@@ -929,6 +1042,7 @@ export class LabV2ToolHost {
       data: {
         url: args.url,
         excerpt: existing.extractedBody?.slice(0, 600),
+        extractCacheHit: false,
       },
     };
   }
@@ -1044,6 +1158,9 @@ export class LabV2ToolHost {
         ).length,
       },
     });
+    // Director considered the candidate pool (intake or empty selection).
+    this.state.candidateReviewSatisfied = true;
+
     pushTrace(this.state, {
       tool: "rank_and_intake",
       ok: result.ok,
@@ -1323,6 +1440,48 @@ export class LabV2ToolHost {
 
   private stop(rawArgs: unknown) {
     const args = StopArgs.parse(rawArgs);
+    const decision = args.decision ?? "complete";
+    const unresolvedQuestionIds = args.unresolvedQuestionIds ?? [];
+
+    // Explicit HOLD is independent of investigative completion.
+    if (decision === "hold") {
+      const openIds = this.state.ledger.questions
+        .filter((q) => q.status === "open" || q.status === "partial")
+        .map((q) => q.id);
+      const unresolved =
+        unresolvedQuestionIds.length > 0 ? unresolvedQuestionIds : openIds;
+      this.state.stopped = true;
+      this.state.stopReason = args.rationale;
+      this.state.holdReason = `director_hold:${args.rationale.slice(0, 160)}`;
+      this.state.directorHold = {
+        rationale: args.rationale,
+        unresolvedQuestionIds: unresolved,
+      };
+      // HOLD acknowledges pending candidates without admitting them.
+      this.state.candidateReviewSatisfied = true;
+      const result = ToolResultBaseSchema.parse({
+        ok: true,
+        warnings: ["director_hold"],
+        costUsd: 0,
+        billed: false,
+        diagnostics: {
+          decision: "hold",
+          rationale: args.rationale,
+          unresolvedQuestionIds: unresolved,
+        },
+      });
+      pushTrace(this.state, {
+        tool: "stop",
+        ok: true,
+        costUsd: 0,
+        billed: false,
+        costKind: "none",
+        summary: `hold:${args.rationale.slice(0, 72)}`,
+        diagnostics: result.diagnostics,
+      });
+      return result;
+    }
+
     const primaryQ = this.state.ledger.questions.filter(
       (q) => q.intent === "primary_document",
     );
@@ -1352,6 +1511,8 @@ export class LabV2ToolHost {
         diagnostics: {
           primaryOk,
           corrOk,
+          decision: "complete",
+          hint: "use decision=hold for an explicit HOLD with unresolved intents",
         },
       });
       pushTrace(this.state, {
@@ -1372,7 +1533,7 @@ export class LabV2ToolHost {
       warnings: [],
       costUsd: 0,
       billed: false,
-      diagnostics: { rationale: args.rationale },
+      diagnostics: { decision: "complete", rationale: args.rationale },
     });
     pushTrace(this.state, {
       tool: "stop",
@@ -1381,7 +1542,7 @@ export class LabV2ToolHost {
       billed: false,
       costKind: "none",
       summary: args.rationale.slice(0, 80),
-      diagnostics: {},
+      diagnostics: result.diagnostics,
     });
     return result;
   }
@@ -1435,6 +1596,11 @@ export type LabV2HostStateSnapshot = {
   holdReason?: string;
   verified: boolean;
   lastTool?: AgentToolName;
+  phase?: LabV2LifecyclePhase;
+  extractedUrlKeys?: string[];
+  extractedContentHashes?: string[];
+  candidateReviewSatisfied?: boolean;
+  directorHold?: LabV2HostState["directorHold"];
 };
 
 export function serializeHostState(state: LabV2HostState): LabV2HostStateSnapshot {
@@ -1465,6 +1631,16 @@ export function serializeHostState(state: LabV2HostState): LabV2HostStateSnapsho
     holdReason: state.holdReason,
     verified: state.verified,
     lastTool: state.lastTool,
+    phase: state.phase,
+    extractedUrlKeys: [...state.extractedUrlKeys],
+    extractedContentHashes: [...state.extractedContentHashes],
+    candidateReviewSatisfied: state.candidateReviewSatisfied,
+    directorHold: state.directorHold
+      ? {
+          rationale: state.directorHold.rationale,
+          unresolvedQuestionIds: [...state.directorHold.unresolvedQuestionIds],
+        }
+      : undefined,
   };
 }
 
@@ -1501,5 +1677,17 @@ export function restoreHostState(
     holdReason: snapshot.holdReason,
     verified: snapshot.verified,
     lastTool: snapshot.lastTool,
+    phase: snapshot.phase ?? "investigation",
+    extractedUrlKeys: [...(snapshot.extractedUrlKeys ?? [])],
+    extractedContentHashes: [...(snapshot.extractedContentHashes ?? [])],
+    candidateReviewSatisfied: snapshot.candidateReviewSatisfied ?? true,
+    directorHold: snapshot.directorHold
+      ? {
+          rationale: snapshot.directorHold.rationale,
+          unresolvedQuestionIds: [
+            ...snapshot.directorHold.unresolvedQuestionIds,
+          ],
+        }
+      : undefined,
   };
 }

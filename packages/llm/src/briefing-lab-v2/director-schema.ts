@@ -308,9 +308,11 @@ const writeNarrativeArgsFormat = {
 const stopArgsFormat = {
   type: "object",
   additionalProperties: false,
-  required: ["rationale"],
+  required: ["rationale", "decision", "unresolvedQuestionIds"],
   properties: {
     rationale: { type: "string", minLength: C.stopRationaleMinLength },
+    decision: { type: "string", enum: ["hold", "complete"] },
+    unresolvedQuestionIds: stringArray,
   },
 } as const;
 

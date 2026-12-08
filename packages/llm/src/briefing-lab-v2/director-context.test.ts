@@ -386,7 +386,7 @@ describe("director prompts — evidence reaches the provider-facing prompt", () 
     expect(prompts.user).toContain("cand:primary");
     expect(prompts.user).toContain("50 basis points");
     expect(prompts.user).toContain("<<<EVIDENCE");
-    expect(LAB_V2_AGENT_PROMPT_VERSION).toBe("signal-briefing-lab-v2-agent-2");
+    expect(LAB_V2_AGENT_PROMPT_VERSION).toBe("signal-briefing-lab-v2-agent-3");
   });
 
   it("changing retrieved evidence changes subsequent mock-director decisions", async () => {

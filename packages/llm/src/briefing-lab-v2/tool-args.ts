@@ -139,4 +139,11 @@ export const WriteNarrativeArgsSchema = z.object({
 
 export const StopArgsSchema = z.object({
   rationale: z.string().min(C.stopRationaleMinLength),
+  /**
+   * hold — explicit editorial HOLD; allowed with open/partial mandatory intents.
+   * complete — investigation finished; primary + corroboration intents must be terminal.
+   */
+  decision: z.enum(["hold", "complete"]).default("complete"),
+  /** Question ids left unresolved when decision=hold (preserved in diagnostics). */
+  unresolvedQuestionIds: z.array(z.string()).default([]),
 });
