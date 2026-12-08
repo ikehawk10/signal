@@ -2,8 +2,8 @@
  * LangSmith transport abstraction.
  *
  * Production uses the official `langsmith` Client (no LangChain).
- * Tests inject MockLangSmithTransport — never hits the network.
- * All I/O is fail-open with bounded timeouts.
+ * Tests inject MockLangSmithTransport or a recording SDK client —
+ * never hits the network. All I/O is fail-open with bounded timeouts.
  */
 
 import type { LangSmithRuntimeConfig } from "./config.js";
@@ -36,6 +36,12 @@ export interface LangSmithTransport {
   flush(): Promise<void>;
 }
 
+/** Minimal Client surface used by SdkLangSmithTransport (injectable for tests). */
+export type LangSmithSdkClient = {
+  createRun: (run: Record<string, unknown>) => Promise<unknown>;
+  updateRun: (id: string, run: Record<string, unknown>) => Promise<unknown>;
+};
+
 export class NoopLangSmithTransport implements LangSmithTransport {
   readonly kind = "noop" as const;
   async send(): Promise<{ ok: boolean }> {
@@ -50,9 +56,14 @@ export class MockLangSmithTransport implements LangSmithTransport {
   /** Simulate outages for fail-open tests. */
   failNext = 0;
   failAlways = false;
+  /** Artificial delay (ms) to prove callers do not await delivery. */
+  delayMs = 0;
   lastError?: string;
 
   async send(event: LangSmithRunEvent): Promise<{ ok: boolean; error?: string }> {
+    if (this.delayMs > 0) {
+      await new Promise((r) => setTimeout(r, this.delayMs));
+    }
     if (this.failAlways || this.failNext > 0) {
       if (this.failNext > 0) this.failNext -= 1;
       this.lastError = "mock_transport_forced_failure";
@@ -68,6 +79,7 @@ export class MockLangSmithTransport implements LangSmithTransport {
     this.events.length = 0;
     this.failNext = 0;
     this.failAlways = false;
+    this.delayMs = 0;
     this.lastError = undefined;
   }
 
@@ -97,23 +109,30 @@ export class MockLangSmithTransport implements LangSmithTransport {
 /**
  * Official SDK transport — wraps langsmith Client.createRun / updateRun.
  * Never throws to callers; errors are swallowed and returned.
+ *
+ * Inject `client` for offline SDK-level tests that assert createRun/updateRun
+ * payloads without network I/O.
  */
 export class SdkLangSmithTransport implements LangSmithTransport {
   readonly kind = "sdk" as const;
-  private client: {
-    createRun: (run: Record<string, unknown>) => Promise<unknown>;
-    updateRun: (id: string, run: Record<string, unknown>) => Promise<unknown>;
-  } | null = null;
+  private client: LangSmithSdkClient | null = null;
   private initError?: string;
   private readonly timeoutMs: number;
   private readonly projectName: string;
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(cfg: LangSmithRuntimeConfig & { apiKey: string }) {
+  constructor(
+    cfg: LangSmithRuntimeConfig & { apiKey: string },
+    options?: { client?: LangSmithSdkClient },
+  ) {
     this.timeoutMs = cfg.timeoutMs;
     this.projectName = cfg.projectName;
-    // Lazy dynamic import so offline tests that never construct this stay light.
-    void this.init(cfg);
+    if (options?.client) {
+      this.client = options.client;
+    } else {
+      // Lazy dynamic import so offline tests that never construct this stay light.
+      void this.init(cfg);
+    }
   }
 
   private async init(
@@ -127,7 +146,7 @@ export class SdkLangSmithTransport implements LangSmithTransport {
         apiUrl: cfg.endpoint,
         timeout_ms: cfg.timeoutMs,
         autoBatchTracing: false,
-      }) as unknown as SdkLangSmithTransport["client"];
+      }) as unknown as LangSmithSdkClient;
     } catch (err) {
       this.initError = err instanceof Error ? err.message : String(err);
       this.client = null;
@@ -152,6 +171,40 @@ export class SdkLangSmithTransport implements LangSmithTransport {
     });
   }
 
+  /** Map a Signal event to the createRun / updateRun payload shape. */
+  static toCreateRunPayload(
+    event: LangSmithRunEvent,
+    projectName: string,
+  ): Record<string, unknown> {
+    const payload: Record<string, unknown> = {
+      id: event.id,
+      name: event.name,
+      run_type: event.run_type,
+      start_time: event.start_time,
+      inputs: event.inputs ?? {},
+      session_name: event.session_name ?? projectName,
+      extra: event.extra,
+      tags: event.tags,
+      trace_id: event.trace_id,
+      dotted_order: event.dotted_order,
+    };
+    if (event.parent_run_id) payload.parent_run_id = event.parent_run_id;
+    if (event.end_time) payload.end_time = event.end_time;
+    if (event.outputs) payload.outputs = event.outputs;
+    if (event.error) payload.error = event.error;
+    return payload;
+  }
+
+  static toUpdateRunPayload(event: LangSmithRunEvent): Record<string, unknown> {
+    const patch: Record<string, unknown> = {};
+    if (event.end_time) patch.end_time = event.end_time;
+    if (event.outputs) patch.outputs = event.outputs;
+    if (event.error) patch.error = event.error;
+    if (event.extra) patch.extra = event.extra;
+    if (event.tags) patch.tags = event.tags;
+    return patch;
+  }
+
   async send(event: LangSmithRunEvent): Promise<{ ok: boolean; error?: string }> {
     // Serialize sends so create completes before patch for the same run.
     const result = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
@@ -169,32 +222,14 @@ export class SdkLangSmithTransport implements LangSmithTransport {
               });
               return;
             }
-            const payload: Record<string, unknown> = {
-              id: event.id,
-              name: event.name,
-              run_type: event.run_type,
-              start_time: event.start_time,
-              inputs: event.inputs ?? {},
-              session_name: event.session_name ?? this.projectName,
-              extra: event.extra,
-              tags: event.tags,
-              trace_id: event.trace_id,
-              dotted_order: event.dotted_order,
-            };
-            if (event.parent_run_id) payload.parent_run_id = event.parent_run_id;
-            if (event.end_time) payload.end_time = event.end_time;
-            if (event.outputs) payload.outputs = event.outputs;
-            if (event.error) payload.error = event.error;
-
             if (event.op === "post") {
+              const payload = SdkLangSmithTransport.toCreateRunPayload(
+                event,
+                this.projectName,
+              );
               await this.withTimeout(this.client.createRun(payload));
             } else {
-              const patch: Record<string, unknown> = {};
-              if (event.end_time) patch.end_time = event.end_time;
-              if (event.outputs) patch.outputs = event.outputs;
-              if (event.error) patch.error = event.error;
-              if (event.extra) patch.extra = event.extra;
-              if (event.tags) patch.tags = event.tags;
+              const patch = SdkLangSmithTransport.toUpdateRunPayload(event);
               await this.withTimeout(this.client.updateRun(event.id, patch));
             }
             resolve({ ok: true });

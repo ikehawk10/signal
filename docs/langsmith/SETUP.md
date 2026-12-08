@@ -63,6 +63,22 @@ pnpm typecheck
 
 These suites use a **mocked transport** and must never call LangSmith’s API.
 
+### Synthetic LangSmith smoke (no OpenAI / Tavily / live export)
+
+Exact command from the repo root:
+
+```bash
+pnpm --filter @signal/llm langsmith:smoke
+```
+
+Equivalent:
+
+```bash
+pnpm exec tsx packages/llm/src/cli-langsmith-smoke.ts
+```
+
+This builds a hierarchical `edition > story > agent > tool` trace against an in-process mock transport. It does **not** call OpenAI, Tavily, or the LangSmith API. Exit `0` + `Synthetic LangSmith smoke OK` means the offline path is healthy.
+
 ## 5. Founder-authorized live smoke (optional)
 
 Only after explicit authorization:

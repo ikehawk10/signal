@@ -8,6 +8,7 @@ export {
 } from "./config.js";
 export {
   redactForLangSmith,
+  redactErrorMessage,
   summarizeRejectedValue,
   zodIssuesSafe,
   type RedactOptions,
@@ -24,6 +25,7 @@ export {
   NoopLangSmithTransport,
   SdkLangSmithTransport,
   type LangSmithTransport,
+  type LangSmithSdkClient,
   type LangSmithRunEvent,
   type LangSmithRunType,
 } from "./transport.js";
@@ -53,3 +55,8 @@ export {
   type DirectorValidationTraceEvent,
   type ToolSpanName,
 } from "./instrumentation.js";
+export {
+  runSyntheticLangSmithSmoke,
+  SYNTHETIC_SMOKE_COMMAND,
+  type SyntheticSmokeResult,
+} from "./synthetic-smoke.js";

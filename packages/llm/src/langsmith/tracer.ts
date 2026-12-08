@@ -1,8 +1,10 @@
 /**
  * Hierarchical Signal tracer (edition > story > investigative agent run).
  *
- * Fail-open: transport errors are swallowed; execution never awaits on
- * LangSmith health. Disabled tracers send nothing.
+ * Fail-open: transport errors are swallowed. Delivery is bounded and
+ * asynchronous — startSpan/end return without waiting on LangSmith I/O.
+ * Callers that need delivery confirmation (tests, process exit) use flush()
+ * with a hard timeout so outages cannot consume the agent execution budget.
  */
 
 import { randomUUID } from "node:crypto";
@@ -11,7 +13,7 @@ import {
   getLangSmithConfig,
   type LangSmithRuntimeConfig,
 } from "./config.js";
-import { redactForLangSmith } from "./redact.js";
+import { redactErrorMessage, redactForLangSmith } from "./redact.js";
 import { buildTraceMetadata, type SignalTraceMetadata } from "./metadata.js";
 import {
   createLangSmithTransport,
@@ -21,6 +23,9 @@ import {
   MockLangSmithTransport,
   NoopLangSmithTransport,
 } from "./transport.js";
+
+/** Soft cap on in-flight/queued emits — overflow drops (fail-open). */
+const DEFAULT_MAX_QUEUED = 64;
 
 export type SpanStatus = "ok" | "error" | "hold";
 
@@ -55,9 +60,15 @@ export type SignalTracer = {
   readonly config: LangSmithRuntimeConfig;
   readonly transport: LangSmithTransport;
   startSpan(input: StartSpanInput): Promise<SignalSpan>;
-  flush(): Promise<void>;
+  /**
+   * Wait for queued delivery up to timeoutMs (default: config.timeoutMs).
+   * Never throws; returns when drained or deadline hits.
+   */
+  flush(timeoutMs?: number): Promise<void>;
   /** Transport send failures observed (for tests / diagnostics). */
   readonly transportErrors: string[];
+  /** Queued emits not yet completed (tests / diagnostics). */
+  readonly pendingEmits: number;
 };
 
 class LiveSpan implements SignalSpan {
@@ -121,7 +132,8 @@ class LiveSpan implements SignalSpan {
       };
     }
     const outputs = this.tracer.safePayload(input?.outputs ?? {});
-    await this.tracer.emit({
+    // Schedule only — do not await LangSmith delivery on the agent path.
+    this.tracer.scheduleEmit({
       id: this.id,
       name: this.name,
       run_type: this.runType,
@@ -148,15 +160,24 @@ class LiveTracer implements SignalTracer {
   readonly transport: LangSmithTransport;
   readonly transportErrors: string[] = [];
   private seq = 0;
+  private sendQueue: Promise<void> = Promise.resolve();
+  private queued = 0;
+  private readonly maxQueued: number;
 
   constructor(input: {
     config: LangSmithRuntimeConfig;
     transport: LangSmithTransport;
     enabled: boolean;
+    maxQueued?: number;
   }) {
     this.config = input.config;
     this.transport = input.transport;
     this.enabled = input.enabled;
+    this.maxQueued = input.maxQueued ?? DEFAULT_MAX_QUEUED;
+  }
+
+  get pendingEmits(): number {
+    return this.queued;
   }
 
   safePayload(value: unknown): unknown {
@@ -167,19 +188,57 @@ class LiveTracer implements SignalTracer {
     });
   }
 
-  async emit(event: LangSmithRunEvent): Promise<void> {
+  /** Prepare every exported field (inputs/outputs/error/extra/metadata). */
+  prepareEvent(event: LangSmithRunEvent): LangSmithRunEvent {
+    const redactedExtra = event.extra
+      ? (this.safePayload(event.extra) as Record<string, unknown>)
+      : undefined;
+    return {
+      ...event,
+      inputs: event.inputs
+        ? (this.safePayload(event.inputs) as Record<string, unknown>)
+        : event.inputs,
+      outputs: event.outputs
+        ? (this.safePayload(event.outputs) as Record<string, unknown>)
+        : event.outputs,
+      error: redactErrorMessage(event.error),
+      extra: redactedExtra,
+    };
+  }
+
+  /**
+   * Enqueue a send without awaiting it. Ordering is preserved per tracer.
+   * Overflow drops the event (fail-open) so a stuck backend cannot grow memory.
+   */
+  scheduleEmit(event: LangSmithRunEvent): void {
     if (!this.enabled) return;
-    try {
-      const result = await this.transport.send(event);
-      if (!result.ok && result.error) {
-        this.transportErrors.push(result.error);
-      }
-    } catch (err) {
-      // Absolute fail-open — never rethrow.
-      this.transportErrors.push(
-        err instanceof Error ? err.message : String(err),
-      );
+    if (this.queued >= this.maxQueued) {
+      this.transportErrors.push("langsmith_queue_overflow_dropped");
+      return;
     }
+    const prepared = this.prepareEvent(event);
+    this.queued += 1;
+    this.sendQueue = this.sendQueue
+      .then(async () => {
+        try {
+          const result = await this.transport.send(prepared);
+          if (!result.ok && result.error) {
+            this.transportErrors.push(result.error);
+          }
+        } catch (err) {
+          this.transportErrors.push(
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      })
+      .catch((err) => {
+        this.transportErrors.push(
+          err instanceof Error ? err.message : String(err),
+        );
+      })
+      .finally(() => {
+        this.queued = Math.max(0, this.queued - 1);
+      });
   }
 
   async startSpan(input: StartSpanInput): Promise<SignalSpan> {
@@ -213,7 +272,7 @@ class LiveTracer implements SignalTracer {
     });
 
     if (this.enabled) {
-      await this.emit({
+      this.scheduleEmit({
         id,
         name: input.name,
         run_type: input.runType ?? "chain",
@@ -221,7 +280,7 @@ class LiveTracer implements SignalTracer {
         parent_run_id: parent?.id,
         dotted_order: dotted,
         start_time: startTime,
-        inputs: this.safePayload(input.inputs ?? {}) as Record<string, unknown>,
+        inputs: (input.inputs ?? {}) as Record<string, unknown>,
         extra: { metadata },
         tags,
         session_name: this.config.projectName,
@@ -231,12 +290,27 @@ class LiveTracer implements SignalTracer {
     return span;
   }
 
-  async flush(): Promise<void> {
-    try {
-      await this.transport.flush();
-    } catch {
-      // fail-open
-    }
+  async flush(timeoutMs?: number): Promise<void> {
+    const budget = Math.max(
+      1,
+      timeoutMs ?? this.config.timeoutMs ?? 2_500,
+    );
+    const drained = this.sendQueue
+      .then(async () => {
+        try {
+          await this.transport.flush();
+        } catch {
+          // fail-open
+        }
+      })
+      .catch(() => undefined);
+
+    await Promise.race([
+      drained,
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, budget);
+      }),
+    ]);
   }
 }
 
@@ -261,6 +335,7 @@ class NoopSpan implements SignalSpan {
 class NoopTracer implements SignalTracer {
   readonly enabled = false;
   readonly transportErrors: string[] = [];
+  readonly pendingEmits = 0;
   constructor(
     readonly config: LangSmithRuntimeConfig,
     readonly transport: LangSmithTransport = new NoopLangSmithTransport(),
@@ -281,6 +356,8 @@ export type CreateSignalTracerOptions = {
    */
   forceEnableForTest?: boolean;
   apiKey?: string;
+  /** Override queue depth (tests). */
+  maxQueued?: number;
 };
 
 /**
@@ -297,6 +374,7 @@ export function createSignalTracer(
       config: { ...config, tracingEnabled: true },
       transport: opts.transport,
       enabled: true,
+      maxQueued: opts.maxQueued,
     });
   }
   if (!config.tracingEnabled && !opts?.forceEnableForTest) {
@@ -310,7 +388,12 @@ export function createSignalTracer(
   if (transport.kind === "noop") {
     return new NoopTracer(config, transport);
   }
-  return new LiveTracer({ config, transport, enabled: true });
+  return new LiveTracer({
+    config,
+    transport,
+    enabled: true,
+    maxQueued: opts?.maxQueued,
+  });
 }
 
 /** Resolve tracer from options or env; never throws. */
@@ -330,6 +413,7 @@ export function tracerStatus(tracer: SignalTracer): Record<string, unknown> {
     ...describeLangSmithConfig(tracer.config),
     transportKind: tracer.transport.kind,
     transportErrorCount: tracer.transportErrors.length,
+    pendingEmits: tracer.pendingEmits,
   };
 }
 

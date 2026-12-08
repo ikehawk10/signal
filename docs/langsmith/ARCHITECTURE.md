@@ -45,7 +45,12 @@ Parent/child linkage is preserved via `trace_id` + `parent_run_id` on every post
 1. LangSmith outages, timeouts, or SDK errors are **swallowed**
 2. Tracing **cannot** bypass spending, execution, or publication guardrails
 3. Disabled tracing (`LANGSMITH_TRACING` unset/false) sends **nothing** externally
-4. Tests use `MockLangSmithTransport` only — no live export in CI
+4. Tests use `MockLangSmithTransport` / injected recording SDK clients only — no live export in CI
+5. Delivery is **async and bounded**: `startSpan` / `end` enqueue sends and return immediately; `flush(timeoutMs)` waits at most a hard deadline so telemetry outages cannot burn agent execution budget. Queue overflow drops events rather than blocking.
+
+## Redaction contract
+
+Every exported field is redacted before send — including `inputs`, `outputs`, `error`, and `extra.metadata`. Source-content keys (`body`, `excerpt`, `content`, …) are omitted even when `LANGSMITH_ALLOW_MODEL_IO=true`; model I/O never bypasses source restrictions.
 
 ## Cost authority
 

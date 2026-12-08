@@ -1,6 +1,10 @@
 /**
  * Redaction + payload capping before any LangSmith export.
  * Never send API keys/secrets; respect source-content permissions.
+ *
+ * Source-content restrictions apply even when model I/O export is enabled —
+ * nested excerpts/bodies inside prompts are still omitted unless explicitly
+ * allowed via LANGSMITH_ALLOW_SOURCE_CONTENT.
  */
 
 const SECRET_KEY_RE =
@@ -10,6 +14,7 @@ const SECRET_VALUE_RE =
   /\b((?:sk|rk|pk|lsv|tvly|exa)-[A-Za-z0-9_\-]{8,}|Bearer\s+[A-Za-z0-9\-._~+/]+=*)\b/gi;
 
 const DEFAULT_MAX_STRING = 4_000;
+const DEFAULT_MAX_ERROR = 1_000;
 const DEFAULT_MAX_DEPTH = 8;
 const DEFAULT_MAX_ARRAY = 40;
 const DEFAULT_MAX_OBJECT_KEYS = 80;
@@ -20,9 +25,9 @@ export type RedactOptions = {
   maxDepth?: number;
   maxArrayLength?: number;
   maxObjectKeys?: number;
-  /** When false, strip source body / excerpt fields. */
+  /** When false, strip source body / excerpt fields (default false). */
   allowSourceContent?: boolean;
-  /** When false, strip model prompt/completion fields. */
+  /** When false, omit/summarize model prompt/completion fields (default false). */
   allowModelIo?: boolean;
 };
 
@@ -37,8 +42,12 @@ const SOURCE_CONTENT_KEYS = new Set([
   "text",
   "fulltext",
   "documentbody",
+  "sourcebody",
+  "retrievedbody",
+  "pagecontent",
 ]);
 
+/** Prompt / completion shaped keys — not span envelope keys like inputs/outputs. */
 const MODEL_IO_KEYS = new Set([
   "system",
   "user",
@@ -48,35 +57,47 @@ const MODEL_IO_KEYS = new Set([
   "rawcontent",
   "modelinput",
   "modeloutput",
-  "inputs",
-  "outputs",
+  "assistant",
+  "chatmessages",
 ]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function redactString(value: string, maxChars: number): string {
+function normalizeKey(key: string): string {
+  return key.toLowerCase().replace(/[^a-z]/g, "");
+}
+
+export function redactString(value: string, maxChars: number): string {
   const scrubbed = value.replace(SECRET_VALUE_RE, "[REDACTED_SECRET]");
   if (scrubbed.length <= maxChars) return scrubbed;
   return `${scrubbed.slice(0, maxChars)}…[truncated:${scrubbed.length}]`;
 }
 
-function shouldStripContent(
-  key: string,
-  opts: Required<
-    Pick<RedactOptions, "allowSourceContent" | "allowModelIo">
-  >,
-): "source" | "model" | null {
-  const lower = key.toLowerCase().replace(/[^a-z]/g, "");
-  if (!opts.allowSourceContent && SOURCE_CONTENT_KEYS.has(lower)) return "source";
-  if (!opts.allowModelIo && MODEL_IO_KEYS.has(lower)) return "model";
-  return null;
+/** Always scrub + cap error strings before export. */
+export function redactErrorMessage(
+  error: string | undefined,
+  maxChars: number = DEFAULT_MAX_ERROR,
+): string | undefined {
+  if (error === undefined) return undefined;
+  return redactString(String(error), maxChars);
+}
+
+function isSourceContentKey(key: string): boolean {
+  return SOURCE_CONTENT_KEYS.has(normalizeKey(key));
+}
+
+function isModelIoKey(key: string): boolean {
+  return MODEL_IO_KEYS.has(normalizeKey(key));
 }
 
 /**
- * Deep-redact a value for LangSmith export. Always strips secret-shaped keys
- * and values; optionally strips source bodies / model I/O.
+ * Deep-redact a value for LangSmith export.
+ * - Secrets always stripped
+ * - Source bodies omitted unless allowSourceContent (even inside model prompts)
+ * - Model I/O omitted/summarized unless allowModelIo
+ * - Entire payload capped by maxPayloadChars
  */
 export function redactForLangSmith(
   value: unknown,
@@ -90,7 +111,7 @@ export function redactForLangSmith(
   const allowSourceContent = opts?.allowSourceContent ?? false;
   const allowModelIo = opts?.allowModelIo ?? false;
 
-  const walk = (node: unknown, depth: number, keyHint?: string): unknown => {
+  const walk = (node: unknown, depth: number): unknown => {
     if (node === null || node === undefined) return node;
     if (typeof node === "string") {
       return redactString(node, maxStringChars);
@@ -125,41 +146,44 @@ export function redactForLangSmith(
         out[key] = "[REDACTED]";
         continue;
       }
-      const strip = shouldStripContent(key, {
-        allowSourceContent,
-        allowModelIo,
-      });
-      if (strip === "source") {
+
+      // Source content always wins over model-I/O allow — never nest bodies into prompts.
+      if (!allowSourceContent && isSourceContentKey(key)) {
         out[key] = "[source_content_omitted]";
         continue;
       }
-      if (strip === "model") {
-        // Keep structural shape for diagnosis without full prompt dump.
-        const child = node[key];
-        if (typeof child === "string") {
-          out[key] = {
-            omitted: true,
-            reason: "model_io_export_disabled",
-            chars: child.length,
-            preview: redactString(child.slice(0, 240), 240),
-          };
-        } else {
-          out[key] = { omitted: true, reason: "model_io_export_disabled" };
+
+      if (isModelIoKey(key)) {
+        if (!allowModelIo) {
+          const child = node[key];
+          if (typeof child === "string") {
+            out[key] = {
+              omitted: true,
+              reason: "model_io_export_disabled",
+              chars: child.length,
+              preview: redactString(child.slice(0, 240), 240),
+            };
+          } else {
+            out[key] = { omitted: true, reason: "model_io_export_disabled" };
+          }
+          continue;
         }
+        // Model I/O allowed — still walk so nested source keys are stripped.
+        out[key] = walk(node[key], depth + 1);
         continue;
       }
-      out[key] = walk(node[key], depth + 1, key);
+
+      out[key] = walk(node[key], depth + 1);
     }
     if (Object.keys(node).length > maxObjectKeys) {
       out.__truncated_keys = Object.keys(node).length - maxObjectKeys;
     }
-    void keyHint;
     return out;
   };
 
   let redacted = walk(value, 0);
   try {
-    let json = JSON.stringify(redacted);
+    const json = JSON.stringify(redacted);
     if (json.length > maxPayloadChars) {
       redacted = {
         truncated: true,

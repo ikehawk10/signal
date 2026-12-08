@@ -14,7 +14,8 @@
     "smoke": "tsx src/cli-smoke.ts",
     "benchmark": "tsx src/cli-benchmark.ts",
     "compare": "tsx src/cli-compare.ts",
-    "briefing:lab": "tsx src/cli-briefing-lab.ts"
+    "briefing:lab": "tsx src/cli-briefing-lab.ts",
+    "langsmith:smoke": "tsx src/cli-langsmith-smoke.ts"
   },
   "dependencies": {
     "@signal/db": "workspace:*",

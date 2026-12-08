@@ -3,6 +3,7 @@ import {
   deriveLangSmithProjectName,
   getLangSmithConfig,
   redactForLangSmith,
+  redactErrorMessage,
   summarizeRejectedValue,
   zodIssuesSafe,
   createSignalTracer,
@@ -75,6 +76,63 @@ describe("langsmith redaction", () => {
     expect(redacted.system).toMatchObject({ omitted: true });
   });
 
+  it("strips nested source content even when model I/O is enabled", () => {
+    const redacted = redactForLangSmith(
+      {
+        system: {
+          role: "system",
+          excerpt: "CLASSIFIED SOURCE EXCERPT",
+          body: "full retrieved document body",
+          instruction: "summarize",
+        },
+        messages: [
+          {
+            role: "user",
+            content: "paste of source page",
+            snippet: "news snippet",
+          },
+        ],
+        completion: "model answer with sk-live-abcdefg12345678 leaked",
+      },
+      {
+        allowSourceContent: false,
+        allowModelIo: true,
+        maxPayloadChars: 20_000,
+      },
+    ) as Record<string, unknown>;
+
+    const system = redacted.system as Record<string, unknown>;
+    expect(system.excerpt).toBe("[source_content_omitted]");
+    expect(system.body).toBe("[source_content_omitted]");
+    expect(system.instruction).toBe("summarize");
+
+    const messages = redacted.messages as Array<Record<string, unknown>>;
+    expect(messages[0]?.content).toBe("[source_content_omitted]");
+    expect(messages[0]?.snippet).toBe("[source_content_omitted]");
+    expect(String(redacted.completion)).toContain("[REDACTED_SECRET]");
+  });
+
+  it("redacts error strings and metadata fields", () => {
+    expect(
+      redactErrorMessage("boom Bearer sk-abcdefg12345678 detail"),
+    ).toContain("[REDACTED_SECRET]");
+    const meta = redactForLangSmith(
+      {
+        metadata: {
+          api_key: "secret",
+          holdReason: "schema_invalid",
+          body: "should omit",
+        },
+        status: "error",
+      },
+      { allowSourceContent: false, allowModelIo: false },
+    ) as Record<string, unknown>;
+    const nested = meta.metadata as Record<string, unknown>;
+    expect(nested.api_key).toBe("[REDACTED]");
+    expect(nested.body).toBe("[source_content_omitted]");
+    expect(nested.holdReason).toBe("schema_invalid");
+  });
+
   it("summarizes rejected values and zod paths safely", () => {
     const summary = summarizeRejectedValue({
       tool: "search_web",
@@ -92,7 +150,7 @@ describe("langsmith redaction", () => {
   });
 });
 
-describe("langsmith tracer fail-open", () => {
+describe("langsmith tracer fail-open + async delivery", () => {
   it("sends nothing when tracing is disabled", async () => {
     const mock = new MockLangSmithTransport();
     const tracer = createSignalTracer({
@@ -102,6 +160,7 @@ describe("langsmith tracer fail-open", () => {
     expect(tracer.enabled).toBe(false);
     const span = await tracer.startSpan({ name: "edition" });
     await span.end({ outputs: { ok: true } });
+    await tracer.flush();
     expect(mock.events).toHaveLength(0);
   });
 
@@ -118,7 +177,61 @@ describe("langsmith tracer fail-open", () => {
     });
     const span = await tracer.startSpan({ name: "edition" });
     await expect(span.end({ outputs: { ok: true } })).resolves.toBeUndefined();
+    await tracer.flush();
     expect(tracer.transportErrors.length).toBeGreaterThan(0);
+  });
+
+  it("does not await slow transport on startSpan/end", async () => {
+    const mock = new MockLangSmithTransport();
+    mock.delayMs = 250;
+    const tracer = createSignalTracer({
+      transport: mock,
+      forceEnableForTest: true,
+      config: getLangSmithConfig({
+        tracingEnabled: true,
+        apiKey: "lsv-test",
+        timeoutMs: 2_000,
+      }),
+    });
+    const t0 = Date.now();
+    const span = await tracer.startSpan({ name: "edition" });
+    await span.end({
+      outputs: { ok: true },
+      error: "failed with Bearer sk-abcdefg12345678",
+      metadata: { holdReason: "test", body: "secret-source" },
+    });
+    const elapsed = Date.now() - t0;
+    expect(elapsed).toBeLessThan(100);
+    expect(mock.events.length).toBe(0);
+
+    await tracer.flush(2_000);
+    expect(mock.events.length).toBeGreaterThanOrEqual(2);
+
+    const patch = mock.events.find((e) => e.op === "patch");
+    expect(patch?.error).toContain("[REDACTED_SECRET]");
+    const meta = (patch?.extra as { metadata?: Record<string, unknown> })
+      ?.metadata;
+    expect(meta?.body).toBe("[source_content_omitted]");
+    expect(meta?.holdReason).toBe("test");
+  });
+
+  it("flush respects a hard timeout during outages", async () => {
+    const mock = new MockLangSmithTransport();
+    mock.delayMs = 5_000;
+    const tracer = createSignalTracer({
+      transport: mock,
+      forceEnableForTest: true,
+      config: getLangSmithConfig({
+        tracingEnabled: true,
+        apiKey: "lsv-test",
+        timeoutMs: 2_500,
+      }),
+    });
+    await tracer.startSpan({ name: "edition" });
+    const t0 = Date.now();
+    await tracer.flush(80);
+    const elapsed = Date.now() - t0;
+    expect(elapsed).toBeLessThan(400);
   });
 
   it("records hierarchical edition > story > agent spans", async () => {
@@ -162,6 +275,7 @@ describe("langsmith tracer fail-open", () => {
     await agent.end({ status: "hold", error: "schema_invalid" });
     await story.end({ status: "hold" });
     await edition.end({ status: "ok" });
+    await tracer.flush();
 
     const posts = mock.events.filter((e) => e.op === "post");
     const names = posts.map((e) => e.name);

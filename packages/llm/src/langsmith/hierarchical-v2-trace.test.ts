@@ -77,6 +77,7 @@ describe("hierarchical V2 langsmith traces", () => {
       status: result.held ? "hold" : "ok",
     });
     await edition.end({ outputs: { ok: true } });
+    await tracer.flush();
 
     const posts = mock.events.filter((e) => e.op === "post");
     const names = posts.map((e) => e.name);
@@ -143,6 +144,7 @@ describe("hierarchical V2 langsmith traces", () => {
       status: result.held ? "hold" : "ok",
       error: result.story.holdReason,
     });
+    await tracer.flush();
 
     expect(result.held).toBe(true);
     expect(result.story.holdReason).toMatch(/llm_director_unavailable|schema/i);
@@ -229,6 +231,7 @@ describe("hierarchical V2 langsmith traces", () => {
     });
 
     await parent.end({ outputs: { held: result.held } });
+    await tracer.flush();
 
     const validationPatches = mock.events.filter(
       (e) =>
@@ -268,6 +271,7 @@ describe("hierarchical V2 langsmith traces", () => {
       parentSpan: story,
     });
 
+    await tracer.flush();
     expect(result.held).toBe(false);
     expect(result.story.evidenceStatus).toBeTruthy();
     expect(tracer.transportErrors.length).toBeGreaterThan(0);
