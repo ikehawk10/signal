@@ -150,6 +150,29 @@ describe("openai commercial provider (mocked — no paid calls)", () => {
     ]);
   });
 
+  it("toOpenAiStrictSchema strictifies nested anyOf object branches", () => {
+    const schema = toOpenAiStrictSchema({
+      type: "object",
+      properties: {
+        args: {
+          anyOf: [
+            {
+              type: "object",
+              properties: { query: { type: "string" } },
+            },
+          ],
+        },
+      },
+    });
+    const branch = (
+      schema.properties as {
+        args: { anyOf: Array<{ additionalProperties: boolean; required: string[] }> };
+      }
+    ).args.anyOf[0]!;
+    expect(branch.additionalProperties).toBe(false);
+    expect(branch.required).toEqual(["query"]);
+  });
+
   it("reserves budget before dispatch and blocks when insufficient", () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "signal-openai-"));
     process.env.SIGNAL_DATA_DIR = tmp;
