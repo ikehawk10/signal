@@ -56,6 +56,10 @@ const SOURCE_CONTENT_KEYS = new Set([
   "rawcontentpreview",
   "redactedcontent",
   "redactedcontentpreview",
+  // Lab V2 evidence-aware director context / host state text fields.
+  "rawsnippet",
+  "extractedbody",
+  "supportingevidence",
 ]);
 
 /** Prompt / completion shaped keys — not span envelope keys like inputs/outputs. */
