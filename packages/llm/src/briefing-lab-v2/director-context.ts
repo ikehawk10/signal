@@ -24,6 +24,10 @@ export const LAB_V2_DIRECTOR_CONTEXT_BUDGETS = {
   maxEvidenceGaps: 6,
   maxGapChars: 240,
   maxQuestionRationaleChars: 280,
+  maxQuestionTextChars: 360,
+  maxDomainHintsPerQuestion: 4,
+  maxDomainHintChars: 80,
+  maxSupportingDocIdsPerQuestion: 6,
   maxVerificationNotes: 4,
   maxVerificationNoteChars: 200,
 } as const;
@@ -427,6 +431,16 @@ function serializeContext(
   return JSON.stringify(ctx);
 }
 
+function buildFailClosedError(details: {
+  maxContextChars: number;
+  actualChars: number;
+  essentialChars: number;
+}): Error {
+  return new Error(
+    `director_context_hard_limit_exceeded:max=${details.maxContextChars}:actual=${details.actualChars}:essential=${details.essentialChars}`,
+  );
+}
+
 /**
  * Build bounded investigative context from live host state.
  * Relevance-ranked; never dumps the entire candidate/extract map.
@@ -456,9 +470,14 @@ export function buildLabV2DirectorContext(
         id: q.id,
         intent: q.intent,
         status: q.status,
-        text: q.text,
-        domainHints: [...q.domainHints],
-        supportingDocIds: [...q.supportingDocIds],
+        text: q.text.slice(0, budgets.maxQuestionTextChars),
+        domainHints: q.domainHints
+          .slice(0, budgets.maxDomainHintsPerQuestion)
+          .map((d) => d.slice(0, budgets.maxDomainHintChars)),
+        supportingDocIds: q.supportingDocIds.slice(
+          0,
+          budgets.maxSupportingDocIdsPerQuestion,
+        ),
         ...(q.rationale
           ? {
               rationale: q.rationale.slice(
@@ -609,6 +628,7 @@ export function buildLabV2DirectorContext(
   let shrink = 1;
   let ctx = build(candidatesIncluded, documentsIncluded, shrink);
   let serialized = serializeContext(ctx);
+  let usedEssentialFallback = false;
   // Fit to budget: drop lowest-ranked rows, then shrink excerpts.
   while (
     serialized.length > budgets.maxContextChars &&
@@ -626,8 +646,60 @@ export function buildLabV2DirectorContext(
     serialized = serializeContext(ctx);
   }
 
+  if (serialized.length > budgets.maxContextChars) {
+    // Try an essential minimum context before failing closed.
+    const essentialQuestions = questions.slice(0, 1).map((q) => ({
+      id: q.id.slice(0, 48),
+      intent: q.intent,
+      status: q.status,
+      text: q.text.slice(0, 96),
+      domainHints: q.domainHints.slice(0, 1).map((d) => d.slice(0, 48)),
+      supportingDocIds: q.supportingDocIds.slice(0, 2),
+    }));
+    const essential: LabV2DirectorInvestigativeContext = {
+      candidateSources: [],
+      evidenceDocuments: [],
+      questions: essentialQuestions,
+      evidenceGaps: evidenceGaps.slice(0, 1).map((g) => g.slice(0, 96)),
+      recentToolOutcomes: [],
+      verificationFeedback: {
+        verified: state.verified,
+        ...(state.holdReason ? { holdReason: state.holdReason.slice(0, 120) } : {}),
+        notes: [],
+      },
+      selection: {
+        candidateTotal: candidateRows.length,
+        candidatesIncluded: 0,
+        documentTotal: evidenceRows.length,
+        documentsIncluded: 0,
+        toolOutcomeTotal,
+        toolOutcomesIncluded: 0,
+        truncated: true,
+        budgets: {
+          maxContextChars: budgets.maxContextChars,
+          maxCandidates: budgets.maxCandidates,
+          maxDocuments: budgets.maxDocuments,
+          excerptChars: 0,
+        },
+        estimatedTokens: 0,
+      },
+    };
+    const essentialSerialized = serializeContext(essential);
+    if (essentialSerialized.length > budgets.maxContextChars) {
+      throw buildFailClosedError({
+        maxContextChars: budgets.maxContextChars,
+        actualChars: serialized.length,
+        essentialChars: essentialSerialized.length,
+      });
+    }
+    usedEssentialFallback = true;
+    ctx = essential;
+    serialized = essentialSerialized;
+  }
+
   ctx.selection.estimatedTokens = estimateTokens(serialized);
-  ctx.selection.truncated = truncated || serialized.length > budgets.maxContextChars;
+  ctx.selection.truncated =
+    truncated || usedEssentialFallback || serialized.length > budgets.maxContextChars;
   return ctx;
 }
 

@@ -19,7 +19,7 @@ import {
   tokenizeForRelevance,
 } from "./director-context.js";
 import { LAB_V2_AGENT_PROMPT_VERSION } from "./constants.js";
-import { runInvestigativeAgent, type LabV2AgentDirector } from "./agent.js";
+import { runInvestigativeAgent } from "./agent.js";
 import { fixtureWorld } from "./fixtures.js";
 import {
   LabV2ToolHost,
@@ -251,6 +251,67 @@ describe("director context — relevance + budgets", () => {
     void LAB_V2_DIRECTOR_CONTEXT_BUDGETS;
   });
 
+  it("fails closed when maxContextChars cannot fit essential context", () => {
+    const state = createInitialHostState({
+      storyId: "tiny-budget",
+      title: "t",
+      summary: "s",
+      topics: ["fed"],
+      slateObjectives: ["primary_source"],
+    });
+    state.ledger.questions = [
+      {
+        id: "q_primary",
+        text: "x".repeat(20_000),
+        intent: "primary_document",
+        successCriteria: "y".repeat(2000),
+        domainHints: ["federalreserve.gov", "reuters.com"],
+        weight: 1,
+        status: "open",
+        supportingDocIds: [],
+      },
+    ];
+    state.holdReason = "z".repeat(10_000);
+    expect(() =>
+      buildLabV2DirectorContext(state, {
+        budgets: { maxContextChars: 120 },
+      }),
+    ).toThrow(/director_context_hard_limit_exceeded/);
+  });
+
+  it("keeps minimum essential context under tight but feasible limits", () => {
+    const state = createInitialHostState({
+      storyId: "min-fit",
+      title: "Fed rates",
+      summary: "Summary",
+      topics: ["fed"],
+      slateObjectives: ["primary_source"],
+    });
+    state.ledger.questions = [
+      {
+        id: "q_primary",
+        text: "What did the FOMC do in March 2026?",
+        intent: "primary_document",
+        successCriteria: "Find primary statement and date.",
+        domainHints: ["federalreserve.gov"],
+        weight: 1,
+        status: "open",
+        supportingDocIds: [],
+      },
+    ];
+    const maxChars = 700;
+    const ctx = buildLabV2DirectorContext(state, {
+      budgets: {
+        maxContextChars: maxChars,
+        maxCandidates: 1,
+        maxDocuments: 1,
+      },
+    });
+    expect(JSON.stringify(ctx).length).toBeLessThanOrEqual(maxChars);
+    expect(ctx.questions.length).toBeGreaterThan(0);
+    expect(typeof ctx.selection.truncated).toBe("boolean");
+  });
+
   it("sanitizes prompt-injection patterns inside evidence delimiters", () => {
     const delimited = delimitUntrustedEvidence({
       id: "cand:x",
@@ -445,6 +506,9 @@ describe("director context — full mocked investigation via real prompt path", 
   it("completes an investigation using only evidence present in director prompts", async () => {
     const world = fixtureWorld("corroborated_primary");
     const capturedUsers: string[] = [];
+    let emittedEvaluateIds: string[] = [];
+    let emittedNarrativeIds: string[] = [];
+    let emittedVerifyIds: string[] = [];
 
     /**
      * Policy-only mock: tool sequence from investigation policy, but every
@@ -598,12 +662,13 @@ describe("director context — full mocked investigation via real prompt path", 
         );
         const open = qs.find((q) => q.status === "open" || q.status === "partial");
         if (open) {
+          emittedEvaluateIds = docs.map((d) => d.id).slice(0, 2);
           return mockOk(
             JSON.stringify(
               decision("evaluate_evidence", {
                 questionId: open.id,
                 status: "answered",
-                supportingDocIds: docs.map((d) => d.id).slice(0, 2),
+                supportingDocIds: emittedEvaluateIds,
                 rationale: "Supported by evidenceDocuments excerpts in prompt.",
                 nextHint: null,
               }),
@@ -624,6 +689,7 @@ describe("director context — full mocked investigation via real prompt path", 
           ? "The Federal Open Market Committee decided to lower the target range for the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026."
           : "The Federal Reserve announced a policy decision in March 2026.";
         expect(has50 || hasRange).toBe(true);
+        emittedNarrativeIds = docs.map((d) => d.id).slice(0, 2);
         return mockOk(
           JSON.stringify(
             decision("write_narrative", {
@@ -635,7 +701,7 @@ describe("director context — full mocked investigation via real prompt path", 
                   text: claimText,
                   epistemic: "fact",
                   consequential: true,
-                  sourceIds: docs.map((d) => d.id).slice(0, 2),
+                  sourceIds: emittedNarrativeIds,
                   corroborationMode: "authoritative_primary",
                 },
               ],
@@ -648,6 +714,7 @@ describe("director context — full mocked investigation via real prompt path", 
       if (phase === "verify") {
         phase = "stop";
         const docs = ctx?.evidenceDocuments ?? [];
+        emittedVerifyIds = docs.map((d) => d.id).slice(0, 2);
         return mockOk(
           JSON.stringify(
             decision("verify_claims", {
@@ -657,7 +724,7 @@ describe("director context — full mocked investigation via real prompt path", 
                   text: "The Federal Open Market Committee decided to lower the target range for the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026.",
                   kind: "fact",
                   consequential: true,
-                  sourceIds: docs.map((d) => d.id).slice(0, 2),
+                  sourceIds: emittedVerifyIds,
                   allowAuthoritativePrimary: true,
                 },
               ],
@@ -676,36 +743,6 @@ describe("director context — full mocked investigation via real prompt path", 
       storySummary: world.story.snippet,
       completeJsonImpl,
     });
-
-    // Thin wrapper only fills sourceIds from prompt-exposed availableDocuments —
-    // still no fixture URL/id hardcoding.
-    const wrapped: LabV2AgentDirector = async (input) => {
-      const d = await director(input);
-      if (!d) return null;
-      const ids = input.availableDocuments.map((x) => x.id);
-      const evidenceIds =
-        input.investigativeContext?.evidenceDocuments.map((e) => e.id) ?? ids;
-      const sourceIds = (evidenceIds.length ? evidenceIds : ids).slice(0, 3);
-      if (d.tool === "evaluate_evidence" && sourceIds.length) {
-        return {
-          ...d,
-          args: { ...d.args, supportingDocIds: sourceIds },
-        };
-      }
-      if (d.tool === "write_narrative" && sourceIds.length) {
-        const ledger = (
-          d.args as { claimLedger: Array<{ sourceIds: string[] }> }
-        ).claimLedger.map((c) => ({ ...c, sourceIds }));
-        return { ...d, args: { ...d.args, claimLedger: ledger } };
-      }
-      if (d.tool === "verify_claims" && sourceIds.length) {
-        const claims = (
-          d.args as { claims: Array<{ sourceIds: string[] }> }
-        ).claims.map((c) => ({ ...c, sourceIds }));
-        return { ...d, args: { ...d.args, claims } };
-      }
-      return d;
-    };
 
     const card = {
       id: world.story.id,
@@ -741,7 +778,7 @@ describe("director context — full mocked investigation via real prompt path", 
         url: d.url,
         body: `${d.title}. ${d.snippet} Full extract: The Federal Open Market Committee decided to lower the target range for the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026, citing easing inflation.`,
       })),
-      director: wrapped,
+      director,
       directorMode: "llm",
       allowPaidSearch: false,
       semanticAssessor: new MockSemanticClaimAssessor(() => "supported"),
@@ -766,9 +803,29 @@ describe("director context — full mocked investigation via real prompt path", 
         /50 basis points/i.test(u),
     );
     expect(narrativeTurn).toBeTruthy();
+
+    // IDs chosen by the mocked provider must survive untouched into host state.
+    const evalIds = emittedEvaluateIds;
+    const writeIds = emittedNarrativeIds;
+    const verifyIds = emittedVerifyIds;
+    expect(evalIds.length).toBeGreaterThan(0);
+    expect(writeIds.length).toBeGreaterThan(0);
+    expect(verifyIds.length).toBeGreaterThan(0);
+    // The IDs must be valid prompt-surfaced candidate/document IDs.
+    for (const id of [...evalIds, ...writeIds, ...verifyIds]) {
+      expect(id).toMatch(/^cand:/);
+    }
+
     expect(result.held).toBe(false);
     expect(result.story.body).toMatch(/50 basis points/i);
     expect(result.story.evidenceStatus).not.toBe("held");
+    const storyClaimIds = result.story.factualClaims[0]?.sourceIds ?? [];
+    expect(storyClaimIds).toEqual(writeIds);
+    expect(verifyIds).toEqual(writeIds);
+    const qPrimary = result.diagnostics.questionLedger?.questions.find(
+      (q) => q.id === "q_primary",
+    );
+    expect(qPrimary?.supportingDocIds ?? []).toEqual(evalIds);
   });
 
   it("reserves combined budget against the real larger evidence-bearing prompt", () => {

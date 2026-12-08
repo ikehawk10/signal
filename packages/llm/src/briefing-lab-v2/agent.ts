@@ -808,7 +808,25 @@ export async function runInvestigativeAgent(
       text: q.text,
       domainHints: q.domainHints,
     }));
-    const investigativeContext = buildLabV2DirectorContext(host.state);
+    let investigativeContext;
+    try {
+      investigativeContext = buildLabV2DirectorContext(host.state);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      await recordRecoveryAttempt(agentSpan, {
+        reason: "director_context_hard_limit_exceeded",
+        attempt: turn,
+        outcome: "held",
+        details: { error: reason },
+      });
+      return await finishHeld(
+        input,
+        budgetPlan,
+        `director_context_hard_limit_exceeded:${reason}`,
+        host,
+        agentSpan,
+      );
+    }
     const packetDocuments = (host.state.packet?.documents ?? []).map((d) => ({
       id: d.id,
       sourceClass: d.sourceClass,
