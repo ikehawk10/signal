@@ -96,5 +96,18 @@ export {
 } from "./cost-estimates.js";
 export {
   LAB_V2_DIRECTOR_SCHEMA_VERSION,
+  LAB_V2_DIRECTOR_CONTEXT_VERSION,
   LAB_V2_SEMANTIC_SCHEMA_VERSION,
 } from "./constants.js";
+export {
+  LAB_V2_DIRECTOR_CONTEXT_BUDGETS,
+  buildLabV2DirectorContext,
+  delimitUntrustedEvidence,
+  labV2DirectorContextFingerprint,
+  scoreTextRelevance,
+  stripStoredUntrustedPreamble,
+  tokenizeForRelevance,
+  type LabV2DirectorInvestigativeContext,
+  type LabV2DirectorCandidateView,
+  type LabV2DirectorEvidenceDoc,
+} from "./director-context.js";

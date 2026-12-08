@@ -43,8 +43,14 @@ import {
 } from "./fixtures.js";
 import {
   LAB_V2_AGENT_PROMPT_VERSION,
+  LAB_V2_DIRECTOR_CONTEXT_VERSION,
   LAB_V2_DIRECTOR_SCHEMA_VERSION,
 } from "./constants.js";
+import {
+  buildLabV2DirectorContext,
+  labV2DirectorContextFingerprint,
+  type LabV2DirectorInvestigativeContext,
+} from "./director-context.js";
 import {
   buildLabV2DirectorPrompts,
   createLlmDirector,
@@ -97,10 +103,13 @@ export type LabV2AgentDirectorInput = {
     sourceClass: string;
     publisher: string;
     url: string;
+    title?: string;
   }>;
   lastTool?: string;
   storyTitle?: string;
   storySummary?: string;
+  /** Bounded evidence-aware host context for grounded tool selection / narrative. */
+  investigativeContext?: LabV2DirectorInvestigativeContext;
 };
 
 export type LabV2AgentDirector = (
@@ -799,13 +808,27 @@ export async function runInvestigativeAgent(
       text: q.text,
       domainHints: q.domainHints,
     }));
-    const availableDocuments = (host.state.packet?.documents ?? []).map((d) => ({
+    const investigativeContext = buildLabV2DirectorContext(host.state);
+    const packetDocuments = (host.state.packet?.documents ?? []).map((d) => ({
       id: d.id,
       sourceClass: d.sourceClass,
       publisher: d.publisher,
       url: d.url,
+      title: d.title || host.state.candidates.get(d.id)?.title,
     }));
+    // Prefer packet docs; pre-intake expose ranked candidates so selection is not id-blind.
+    const availableDocumentsForDirector =
+      packetDocuments.length > 0
+        ? packetDocuments
+        : investigativeContext.candidateSources.map((c) => ({
+            id: c.id,
+            sourceClass: c.sourceClass,
+            publisher: c.publisher,
+            url: c.url,
+            title: c.title,
+          }));
     const stateSummary = compactStateSummary(host);
+    const contextFp = labV2DirectorContextFingerprint(investigativeContext);
     const packetFp = host.state.packet
       ? labEvidencePacketFingerprint(host.state.packet)
       : "";
@@ -813,7 +836,7 @@ export async function runInvestigativeAgent(
       storyId: input.card.id,
       turn,
       packetFingerprint: packetFp,
-      stateSummary,
+      stateSummary: `${stateSummary}|ctx:${contextFp}|${LAB_V2_DIRECTOR_CONTEXT_VERSION}`,
       model: modelId,
       promptVersion: LAB_V2_AGENT_PROMPT_VERSION,
       inputFingerprint: inputFp,
@@ -862,10 +885,11 @@ export async function runInvestigativeAgent(
           turn,
           stateSummary,
           openQuestions,
-          availableDocuments,
+          availableDocuments: availableDocumentsForDirector,
           lastTool: host.state.lastTool,
           storyTitle: input.card.title,
           storySummary: input.card.snippet,
+          investigativeContext,
         });
         try {
           const est = input.combinedBudget.estimateInferenceReserve({
@@ -904,12 +928,17 @@ export async function runInvestigativeAgent(
               turn,
               openQuestionCount: openQuestions.length,
               lastTool: host.state.lastTool,
+              candidateCount: investigativeContext.selection.candidatesIncluded,
+              evidenceDocCount:
+                investigativeContext.selection.documentsIncluded,
+              contextTruncated: investigativeContext.selection.truncated,
             },
             metadata: {
               storyId: input.card.id,
               model: modelId,
               promptVersion: LAB_V2_AGENT_PROMPT_VERSION,
               schemaVersion: LAB_V2_DIRECTOR_SCHEMA_VERSION,
+              contextVersion: LAB_V2_DIRECTOR_CONTEXT_VERSION,
             },
             tags: ["director"],
           },
@@ -918,10 +947,11 @@ export async function runInvestigativeAgent(
               turn,
               stateSummary,
               openQuestions,
-              availableDocuments,
+              availableDocuments: availableDocumentsForDirector,
               lastTool: host.state.lastTool,
               storyTitle: input.card.title,
               storySummary: input.card.snippet,
+              investigativeContext,
             }),
         );
       } finally {
