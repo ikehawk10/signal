@@ -22,12 +22,15 @@ import {
 import {
   createLlmDirector,
   type DirectorUnavailableDetails,
+  type DirectorValidationEvent,
   type LlmDirectorCompleteJson,
 } from "./llm-director.js";
 import { runInvestigativeAgent } from "./agent.js";
 import { MockSemanticClaimAssessor } from "./semantic.js";
 import { fixtureWorld } from "./fixtures.js";
 import { FixtureResearchProvider } from "../research/providers/fixture.js";
+import { LabCombinedBudget } from "../briefing-lab-budget.js";
+import { BriefingLabStageError } from "../briefing-lab-errors.js";
 import type { LabCandidateCard, LabSlateItem } from "@signal/domain";
 
 const mockOk = (content: string): LlmCallResult => ({
@@ -270,11 +273,13 @@ describe("Lab V2 director contract — nine tools", () => {
 });
 
 describe("Lab V2 director bounded recovery", () => {
-  it("repairs correctable Zod failure then returns valid turn", async () => {
+  it("repairs correctable Zod failure then returns valid turn with diagnostics", async () => {
     let calls = 0;
     const unavailable: DirectorUnavailableDetails[] = [];
+    const validations: DirectorValidationEvent[] = [];
     const director = createLlmDirector({
       maxSchemaRepairs: 1,
+      onValidationEvent: (event) => validations.push(event),
       onUnavailable: (_reason, details) => {
         if (details) unavailable.push(details);
       },
@@ -314,6 +319,12 @@ describe("Lab V2 director bounded recovery", () => {
     expect(turn?.tool).toBe("search_web");
     expect((turn?.args as { query?: string }).query).toMatch(/FOMC/);
     expect(unavailable).toHaveLength(0);
+    expect(validations).toHaveLength(1);
+    expect(validations[0]?.recovered).toBe(true);
+    expect(validations[0]?.repairAttempted).toBe(true);
+    expect(validations[0]?.tool).toBe("search_web");
+    expect(validations[0]?.zodIssues?.length).toBeGreaterThan(0);
+    expect(validations[0]?.redactedContent).toContain("search_web");
   });
 
   it("never returns invalid args when repair also fails; captures diagnostics", async () => {
@@ -406,6 +417,359 @@ describe("Lab V2 director bounded recovery", () => {
     });
     expect(turn?.tool).toBe("stop");
     expect(calls).toBe(1);
+  });
+
+  it("denies repair dispatch when combined-budget reserve fails", async () => {
+    let calls = 0;
+    let reserveLabels: string[] = [];
+    const unavailable: DirectorUnavailableDetails[] = [];
+    const director = createLlmDirector({
+      onUnavailable: (_r, d) => {
+        if (d) unavailable.push(d);
+      },
+      reserveInference: ({ label, formatSchema, user, system }) => {
+        reserveLabels.push(label);
+        expect(formatSchema).toBe(LAB_V2_DIRECTOR_FORMAT);
+        expect(system.length).toBeGreaterThan(0);
+        expect(user.length).toBeGreaterThan(0);
+        if (label.includes("repair")) {
+          throw new BriefingLabStageError(
+            "budget",
+            "Combined Lab ceiling exhausted before repair",
+          );
+        }
+        return 0.01;
+      },
+      releaseInference: () => undefined,
+      completeJsonImpl: async ({ operation }) => {
+        calls += 1;
+        expect(operation).toBe("lab_v2_agent_director");
+        return mockOk(
+          JSON.stringify(decision("search_web", VALID_ARGS.propose_questions)),
+        );
+      },
+    });
+
+    const turn = await director({
+      turn: 3,
+      stateSummary: "budget-tight",
+      openQuestions: [],
+      availableDocuments: [],
+      storyTitle: "t",
+      storySummary: "s",
+    });
+
+    expect(turn).toBeNull();
+    expect(calls).toBe(1);
+    expect(reserveLabels.some((l) => l.includes("repair"))).toBe(true);
+    expect(unavailable).toHaveLength(1);
+    expect(unavailable[0]?.repairAttempted).toBe(false);
+    expect(unavailable[0]?.repairDeniedReason).toMatch(
+      /insufficient_combined_budget/,
+    );
+    expect(unavailable[0]?.zodIssues?.length).toBeGreaterThan(0);
+    expect(unavailable[0]?.redactedContent).toBeTruthy();
+  });
+
+  it("preserves diagnostics for malformed JSON and unknown tool names", async () => {
+    const unavailable: DirectorUnavailableDetails[] = [];
+    const director = createLlmDirector({
+      maxSchemaRepairs: 0,
+      onUnavailable: (_r, d) => {
+        if (d) unavailable.push(d);
+      },
+      completeJsonImpl: async () => mockOk("{not-json"),
+    });
+    const malformed = await director({
+      turn: 4,
+      stateSummary: "x",
+      openQuestions: [],
+      availableDocuments: [],
+      storyTitle: "t",
+      storySummary: "s",
+    });
+    expect(malformed).toBeNull();
+    expect(unavailable[0]?.reason).toBe("llm_director_parse_error");
+    expect(unavailable[0]?.redactedContent).toContain("{not-json");
+    expect(unavailable[0]?.tool).toBeUndefined();
+
+    unavailable.length = 0;
+    const unknownToolDirector = createLlmDirector({
+      maxSchemaRepairs: 0,
+      onUnavailable: (_r, d) => {
+        if (d) unavailable.push(d);
+      },
+      completeJsonImpl: async () =>
+        mockOk(
+          JSON.stringify({
+            decision: {
+              tool: "not_a_real_tool",
+              args: { rationale: "x" },
+              rationale: "x",
+            },
+          }),
+        ),
+    });
+    const unknown = await unknownToolDirector({
+      turn: 5,
+      stateSummary: "x",
+      openQuestions: [],
+      availableDocuments: [],
+      storyTitle: "t",
+      storySummary: "s",
+    });
+    expect(unknown).toBeNull();
+    expect(unavailable[0]?.reason).toBe("llm_director_schema_invalid");
+    expect(unavailable[0]?.tool).toBeUndefined();
+    expect(unavailable[0]?.attemptedTool).toBe("not_a_real_tool");
+    expect(unavailable[0]?.redactedContent).toContain("not_a_real_tool");
+  });
+
+  it("agent toolTrace retains recovery diagnostics after successful repair", async () => {
+    const world = fixtureWorld("corroborated_primary");
+    const card: LabCandidateCard = {
+      id: "story-director-diag-recover",
+      title: world.story.title,
+      topics: world.story.topics,
+      publishers: [],
+      sourceCount: 1,
+      globalImportance: 0.8,
+      discoveryScore: 0.5,
+      snippet: world.story.snippet,
+      previouslyReported: false,
+      materialUpdate: false,
+      inProductionBriefing: false,
+      stratum: "importance",
+    };
+    const slateItem: LabSlateItem = {
+      id: card.id,
+      rank: 1,
+      whySelected: "diag",
+      personalVsGlobal: "global",
+      researchObjectives: ["primary_source"],
+    };
+
+    let directorCalls = 0;
+    const result = await runInvestigativeAgent({
+      card,
+      slateItem,
+      provider: new FixtureResearchProvider({ documents: world.documents }),
+      worldId: "corroborated_primary",
+      directorMode: "llm",
+      allowPaidSearch: false,
+      maxQueries: 2,
+      totalCeilingUsd: 0.75,
+      storyCountForBudget: 1,
+      llmDirectorOptions: {
+        completeJsonImpl: async ({ operation, formatSchema }) => {
+          expect(formatSchema).toBe(LAB_V2_DIRECTOR_FORMAT);
+          directorCalls += 1;
+          if (operation === "lab_v2_agent_director") {
+            return mockOk(
+              JSON.stringify(
+                decision("search_web", VALID_ARGS.propose_questions),
+              ),
+            );
+          }
+          expect(operation).toBe("lab_v2_agent_director_schema_repair");
+          return mockOk(
+            JSON.stringify(decision("stop", { rationale: "repaired stop" })),
+          );
+        },
+      },
+    });
+
+    expect(directorCalls).toBe(2);
+    expect(result.held).toBe(true);
+    const recovered = result.diagnostics.toolTrace.find(
+      (t) => t.diagnostics.kind === "llm_director_schema_recovered",
+    );
+    expect(recovered).toBeTruthy();
+    expect(recovered?.ok).toBe(true);
+    expect(recovered?.tool).toBe("search_web");
+    expect(recovered?.diagnostics.recovered).toBe(true);
+    expect(recovered?.diagnostics.repairAttempted).toBe(true);
+    expect(
+      Array.isArray(recovered?.diagnostics.zodIssues) &&
+        (recovered?.diagnostics.zodIssues as string[]).length > 0,
+    ).toBe(true);
+    expect(String(recovered?.diagnostics.redactedContent ?? "")).toContain(
+      "search_web",
+    );
+  });
+
+  it("agent toolTrace preserves malformed / unknown-tool diagnostics", async () => {
+    const world = fixtureWorld("corroborated_primary");
+    const card: LabCandidateCard = {
+      id: "story-director-diag-malformed",
+      title: world.story.title,
+      topics: world.story.topics,
+      publishers: [],
+      sourceCount: 1,
+      globalImportance: 0.8,
+      discoveryScore: 0.5,
+      snippet: world.story.snippet,
+      previouslyReported: false,
+      materialUpdate: false,
+      inProductionBriefing: false,
+      stratum: "importance",
+    };
+    const slateItem: LabSlateItem = {
+      id: card.id,
+      rank: 1,
+      whySelected: "diag",
+      personalVsGlobal: "global",
+      researchObjectives: ["primary_source"],
+    };
+
+    const malformed = await runInvestigativeAgent({
+      card: { ...card, id: "story-director-diag-parse" },
+      slateItem: { ...slateItem, id: "story-director-diag-parse" },
+      provider: new FixtureResearchProvider({ documents: world.documents }),
+      worldId: "corroborated_primary",
+      directorMode: "llm",
+      allowPaidSearch: false,
+      maxQueries: 1,
+      totalCeilingUsd: 0.75,
+      storyCountForBudget: 1,
+      llmDirectorOptions: {
+        maxSchemaRepairs: 0,
+        completeJsonImpl: async () => mockOk("{{bad"),
+      },
+    });
+    expect(malformed.held).toBe(true);
+    const parseEntry = malformed.diagnostics.toolTrace.find(
+      (t) => t.diagnostics.kind === "llm_director_parse_error",
+    );
+    expect(parseEntry).toBeTruthy();
+    expect(parseEntry?.tool).toBeUndefined();
+    expect(String(parseEntry?.diagnostics.redactedContent ?? "")).toContain(
+      "{{bad",
+    );
+
+    const unknown = await runInvestigativeAgent({
+      card,
+      slateItem,
+      provider: new FixtureResearchProvider({ documents: world.documents }),
+      worldId: "corroborated_primary",
+      directorMode: "llm",
+      allowPaidSearch: false,
+      maxQueries: 1,
+      totalCeilingUsd: 0.75,
+      storyCountForBudget: 1,
+      llmDirectorOptions: {
+        maxSchemaRepairs: 0,
+        completeJsonImpl: async () =>
+          mockOk(
+            JSON.stringify({
+              decision: {
+                tool: "not_a_real_tool",
+                args: {},
+                rationale: "",
+              },
+            }),
+          ),
+      },
+    });
+    expect(unknown.held).toBe(true);
+    const unknownEntry = unknown.diagnostics.toolTrace.find(
+      (t) => t.diagnostics.kind === "llm_director_schema_invalid",
+    );
+    expect(unknownEntry).toBeTruthy();
+    expect(unknownEntry?.tool).toBeUndefined();
+    expect(unknownEntry?.diagnostics.attemptedTool).toBe("not_a_real_tool");
+  });
+
+  it("combined budget exhaustion blocks repair and records denial", async () => {
+    const world = fixtureWorld("corroborated_primary");
+    const card: LabCandidateCard = {
+      id: "story-director-budget-deny",
+      title: world.story.title,
+      topics: world.story.topics,
+      publishers: [],
+      sourceCount: 1,
+      globalImportance: 0.8,
+      discoveryScore: 0.5,
+      snippet: world.story.snippet,
+      previouslyReported: false,
+      materialUpdate: false,
+      inProductionBriefing: false,
+      stratum: "importance",
+    };
+    const slateItem: LabSlateItem = {
+      id: card.id,
+      rank: 1,
+      whySelected: "budget",
+      personalVsGlobal: "global",
+      researchObjectives: ["primary_source"],
+    };
+
+    // Mock completeJson does not debit combined inference actuals, so release
+    // would refill headroom — stub reserve to deny only the repair stage while
+    // asserting estimates use the real provider schema + prompts.
+    const combinedBudget = new LabCombinedBudget(1);
+    const estimateSchemas: Array<Record<string, unknown> | undefined> = [];
+    const estimateUsers: string[] = [];
+    const origEstimate =
+      combinedBudget.estimateInferenceReserve.bind(combinedBudget);
+    combinedBudget.estimateInferenceReserve = (opts) => {
+      estimateSchemas.push(opts.formatSchema);
+      estimateUsers.push(opts.user);
+      return origEstimate(opts);
+    };
+    const origReserve = combinedBudget.reserve.bind(combinedBudget);
+    combinedBudget.reserve = (amountUsd, stage) => {
+      if (String(stage).includes("repair")) {
+        throw new BriefingLabStageError(
+          "budget",
+          `Combined Lab ceiling exhausted before ${stage}`,
+        );
+      }
+      return origReserve(amountUsd, stage);
+    };
+
+    let operations: string[] = [];
+    const result = await runInvestigativeAgent({
+      card,
+      slateItem,
+      provider: new FixtureResearchProvider({ documents: world.documents }),
+      worldId: "corroborated_primary",
+      directorMode: "llm",
+      combinedBudget,
+      allowPaidSearch: false,
+      maxQueries: 1,
+      totalCeilingUsd: 0.75,
+      storyCountForBudget: 1,
+      llmDirectorOptions: {
+        completeJsonImpl: async ({ operation }) => {
+          operations.push(operation);
+          return mockOk(
+            JSON.stringify(decision("search_web", VALID_ARGS.propose_questions)),
+          );
+        },
+      },
+    });
+
+    expect(result.held).toBe(true);
+    expect(operations).toEqual(["lab_v2_agent_director"]);
+    expect(operations).not.toContain("lab_v2_agent_director_schema_repair");
+    expect(estimateSchemas.length).toBeGreaterThanOrEqual(2);
+    expect(estimateSchemas.every((s) => s === LAB_V2_DIRECTOR_FORMAT)).toBe(
+      true,
+    );
+    expect(estimateUsers.some((u) => u.includes("Validation errors"))).toBe(
+      true,
+    );
+    const denied = result.diagnostics.toolTrace.find(
+      (t) =>
+        typeof t.diagnostics.repairDeniedReason === "string" &&
+        String(t.diagnostics.repairDeniedReason).includes(
+          "insufficient_combined_budget",
+        ),
+    );
+    expect(denied).toBeTruthy();
+    expect(denied?.diagnostics.repairAttempted).toBe(false);
+    expect(result.story.holdReason).toMatch(/llm_director_schema_invalid/);
   });
 });
 

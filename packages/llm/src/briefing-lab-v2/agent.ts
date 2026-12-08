@@ -45,8 +45,11 @@ import { LAB_V2_AGENT_PROMPT_VERSION } from "./constants.js";
 import {
   buildLabV2DirectorPrompts,
   createLlmDirector,
+  LAB_V2_DIRECTOR_FORMAT,
   labV2DirectorModelId,
+  type CreateLlmDirectorOptions,
   type DirectorUnavailableDetails,
+  type DirectorValidationEvent,
 } from "./llm-director.js";
 import {
   MockContentExtractAdapter,
@@ -504,6 +507,14 @@ export type RunInvestigativeAgentInput = {
    * Lab entrypoint injects explicit overrides. Production never sets this.
    */
   allowMockAdaptersOnLiveTestPath?: boolean;
+  /**
+   * Test-only: inject completeJson / repair knobs into the builtin LLM director
+   * so offline suites can exercise validation diagnostics without paid calls.
+   */
+  llmDirectorOptions?: Pick<
+    CreateLlmDirectorOptions,
+    "completeJsonImpl" | "maxSchemaRepairs"
+  >;
 };
 
 export async function runInvestigativeAgent(
@@ -608,37 +619,48 @@ export async function runInvestigativeAgent(
   const host = new LabV2ToolHost(state, hostOpts);
 
   const directorMode = input.directorMode ?? "llm";
+  const usingBuiltinLlmDirector = !input.director && directorMode === "llm";
   let directorUnavailableReason: string | undefined;
   let directorUnavailableDetails: DirectorUnavailableDetails | undefined;
+  const pushDirectorDiagnostics = (event: DirectorValidationEvent) => {
+    const toolParse = AgentToolNameSchema.safeParse(
+      event.tool ?? event.attemptedTool,
+    );
+    host.state.toolTrace.push({
+      turn: host.state.toolTrace.length,
+      ...(toolParse.success ? { tool: toolParse.data } : {}),
+      ok: event.recovered === true,
+      costUsd: 0,
+      billed: false,
+      costKind: "inference",
+      summary: event.recovered
+        ? `llm_director_schema_recovered:${event.reason}`
+        : event.reason,
+      diagnostics: {
+        kind: event.recovered
+          ? "llm_director_schema_recovered"
+          : event.reason,
+        directorTurn: event.turn,
+        tool: event.tool,
+        attemptedTool: event.attemptedTool,
+        zodIssues: event.zodIssues ?? [],
+        redactedContent: event.redactedContent ?? "",
+        repairAttempted: event.repairAttempted === true,
+        recovered: event.recovered === true,
+        repairDeniedReason: event.repairDeniedReason,
+      },
+    });
+  };
   const recordDirectorUnavailable = (
     reason: string,
     details?: DirectorUnavailableDetails,
   ) => {
+    // Trace persistence is via onValidationEvent (including malformed / empty).
     directorUnavailableReason = reason;
     directorUnavailableDetails = details ?? {
       reason,
       turn: -1,
     };
-    if (!details) return;
-    const toolParse = AgentToolNameSchema.safeParse(details.tool);
-    if (!toolParse.success) return;
-    host.state.toolTrace.push({
-      turn: host.state.toolTrace.length,
-      tool: toolParse.data,
-      ok: false,
-      costUsd: 0,
-      billed: false,
-      costKind: "inference",
-      summary: reason,
-      diagnostics: {
-        kind: reason,
-        directorTurn: details.turn,
-        tool: details.tool,
-        zodIssues: details.zodIssues ?? [],
-        redactedContent: details.redactedContent ?? "",
-        repairAttempted: details.repairAttempted === true,
-      },
-    });
   };
   const director: LabV2AgentDirector =
     input.director ??
@@ -652,7 +674,27 @@ export async function runInvestigativeAgent(
           storyTitle: input.card.title,
           storySummary: input.card.snippet,
           cacheOnly: input.cacheOnly,
+          completeJsonImpl: input.llmDirectorOptions?.completeJsonImpl,
+          maxSchemaRepairs: input.llmDirectorOptions?.maxSchemaRepairs,
+          onValidationEvent: pushDirectorDiagnostics,
           onUnavailable: recordDirectorUnavailable,
+          reserveInference: input.combinedBudget
+            ? (reserveInput) => {
+                const est = input.combinedBudget!.estimateInferenceReserve({
+                  system: reserveInput.system,
+                  user: reserveInput.user,
+                  formatSchema: reserveInput.formatSchema,
+                  numPredict: reserveInput.numPredict,
+                });
+                return input.combinedBudget!.reserve(
+                  est,
+                  `${reserveInput.label}:${input.card.id}`,
+                );
+              }
+            : undefined,
+          releaseInference: input.combinedBudget
+            ? (amount) => input.combinedBudget!.release(amount)
+            : undefined,
         }));
 
   const modelId = labV2DirectorModelId();
@@ -730,9 +772,14 @@ export async function runInvestigativeAgent(
         args: cached.value.decision.args,
       } as LabV2AgentTurn;
     } else {
-      // Reserve combined-ceiling headroom for director inference (LLM mode).
+      // Builtin LLM director reserves per inference call (initial + repair)
+      // using LAB_V2_DIRECTOR_FORMAT. Custom directors still get one reserve here.
       let reserved = 0;
-      if (input.combinedBudget && directorMode === "llm") {
+      if (
+        input.combinedBudget &&
+        directorMode === "llm" &&
+        !usingBuiltinLlmDirector
+      ) {
         const prompts = buildLabV2DirectorPrompts({
           turn,
           stateSummary,
@@ -746,10 +793,7 @@ export async function runInvestigativeAgent(
           const est = input.combinedBudget.estimateInferenceReserve({
             system: prompts.system,
             user: prompts.user,
-            formatSchema: {
-              type: "object",
-              properties: { tool: { type: "string" }, args: { type: "object" } },
-            },
+            formatSchema: LAB_V2_DIRECTOR_FORMAT,
             numPredict: 900,
           });
           reserved = input.combinedBudget.reserve(

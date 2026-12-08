@@ -2,6 +2,7 @@
  * Model-directed Lab V2 investigative director.
  * Uses structured completeJson each turn; scripted directors are tests-only.
  * Bounded schema repair on Zod failure — never returns invalid tool args.
+ * Every inference call (including repair) reserves combined-budget headroom when wired.
  */
 import { AgentToolNameSchema, type AgentToolName } from "@signal/domain";
 import type { ZodIssue } from "zod";
@@ -19,6 +20,7 @@ import {
   LAB_V2_DIRECTOR_FORMAT,
   LabV2DirectorResponseSchema,
   peekDirectorToolName,
+  peekDirectorToolRaw,
   redactDirectorPayload,
   type LabV2DirectorDecision,
 } from "./director-schema.js";
@@ -41,13 +43,30 @@ export type LlmDirectorCompleteJson = (input: {
   cacheOnly?: boolean;
 }) => Promise<LlmCallResult>;
 
-export type DirectorUnavailableDetails = {
+/** Validation / recovery diagnostic event (persisted even when repair succeeds). */
+export type DirectorValidationEvent = {
   reason: string;
   turn: number;
   tool?: AgentToolName;
+  /** Raw tool string when not a known AgentToolName. */
+  attemptedTool?: string;
   zodIssues?: string[];
   redactedContent?: string;
   repairAttempted?: boolean;
+  /** True when a later repair produced a valid decision. */
+  recovered?: boolean;
+  /** Set when repair was skipped because combined budget could not reserve. */
+  repairDeniedReason?: string;
+};
+
+export type DirectorUnavailableDetails = DirectorValidationEvent;
+
+export type DirectorInferenceReserveInput = {
+  system: string;
+  user: string;
+  formatSchema: Record<string, unknown>;
+  numPredict: number;
+  label: string;
 };
 
 export type CreateLlmDirectorOptions = {
@@ -61,14 +80,29 @@ export type CreateLlmDirectorOptions = {
     result: LlmCallResult;
     repaired?: boolean;
   }) => void;
+  /**
+   * Persist validation / recovery diagnostics (including successful repair).
+   * Does not by itself HOLD the story.
+   */
+  onValidationEvent?: (event: DirectorValidationEvent) => void;
   /** Called when structured parse fails or model returns null — fail closed. */
   onUnavailable?: (
     reason: string,
     details?: DirectorUnavailableDetails,
   ) => void;
+  /**
+   * Reserve combined-budget headroom before each director inference call
+   * (initial + repair). Must estimate from the provided system/user/schema.
+   * Throw to deny the call (repair is skipped; initial call HOLDs).
+   */
+  reserveInference?: (input: DirectorInferenceReserveInput) => number;
+  /** Release a prior reserveInference amount after the call settles. */
+  releaseInference?: (amountUsd: number) => void;
   /** Max corrective calls after Zod failure (default 1). Never executes invalid args. */
   maxSchemaRepairs?: number;
 };
+
+const DIRECTOR_NUM_PREDICT = 900;
 
 export function buildLabV2DirectorPrompts(input: {
   turn: number;
@@ -175,6 +209,7 @@ function parseDirectorContent(content: string): {
   zodIssues?: string[];
   rawIssues?: ZodIssue[];
   tool?: AgentToolName;
+  attemptedTool?: string;
   parsed?: unknown;
 } {
   let parsed: unknown;
@@ -184,6 +219,7 @@ function parseDirectorContent(content: string): {
     return { ok: false, kind: "json_parse" };
   }
 
+  const attemptedTool = peekDirectorToolRaw(parsed);
   const tool = peekDirectorToolName(parsed);
   const envelope = LabV2DirectorResponseSchema.safeParse(parsed);
   if (envelope.success) {
@@ -210,6 +246,7 @@ function parseDirectorContent(content: string): {
     zodIssues: formatZodIssues(issues),
     rawIssues: issues,
     tool,
+    attemptedTool,
     parsed,
   };
 }
@@ -242,6 +279,10 @@ export function createLlmDirector(
       storySummary: opts?.storySummary ?? input.storySummary ?? "",
     });
 
+    const emitValidation = (event: DirectorValidationEvent) => {
+      opts?.onValidationEvent?.(event);
+    };
+
     const emitUnavailable = (
       reason: string,
       extra?: Partial<DirectorUnavailableDetails>,
@@ -251,6 +292,7 @@ export function createLlmDirector(
         turn: input.turn,
         ...extra,
       };
+      emitValidation(details);
       opts?.onUnavailable?.(reason, details);
     };
 
@@ -259,23 +301,48 @@ export function createLlmDirector(
       operation: string;
       schemaName: string;
       promptSuffix?: string;
-    }): Promise<LlmCallResult> =>
-      invoke({
-        system: prompts.system,
-        user: args.user,
-        operation: args.operation,
-        promptVersion: `${LAB_V2_AGENT_PROMPT_VERSION}:${LAB_V2_DIRECTOR_SCHEMA_VERSION}${args.promptSuffix ?? ""}`,
-        formatSchema: LAB_V2_DIRECTOR_FORMAT,
-        numPredict: 900,
-        schemaName: args.schemaName,
-        cacheOnly: opts?.cacheOnly,
-      });
+      label: string;
+    }): Promise<LlmCallResult> => {
+      let reserved = 0;
+      if (opts?.reserveInference) {
+        reserved = opts.reserveInference({
+          system: prompts.system,
+          user: args.user,
+          formatSchema: LAB_V2_DIRECTOR_FORMAT,
+          numPredict: DIRECTOR_NUM_PREDICT,
+          label: args.label,
+        });
+      }
+      try {
+        return await invoke({
+          system: prompts.system,
+          user: args.user,
+          operation: args.operation,
+          promptVersion: `${LAB_V2_AGENT_PROMPT_VERSION}:${LAB_V2_DIRECTOR_SCHEMA_VERSION}${args.promptSuffix ?? ""}`,
+          formatSchema: LAB_V2_DIRECTOR_FORMAT,
+          numPredict: DIRECTOR_NUM_PREDICT,
+          schemaName: args.schemaName,
+          cacheOnly: opts?.cacheOnly,
+        });
+      } finally {
+        if (reserved > 0) opts?.releaseInference?.(reserved);
+      }
+    };
 
-    let result = await runOnce({
-      user: prompts.user,
-      operation: "lab_v2_agent_director",
-      schemaName: "lab_v2_agent_director",
-    });
+    let result: LlmCallResult;
+    try {
+      result = await runOnce({
+        user: prompts.user,
+        operation: "lab_v2_agent_director",
+        schemaName: "lab_v2_agent_director",
+        label: `lab_v2_director:turn:${input.turn}`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      emitUnavailable(`inference_reserve_exhausted_director:${msg}`);
+      return null;
+    }
+
     opts?.onCall?.({
       turn: input.turn,
       system: prompts.system,
@@ -285,26 +352,43 @@ export function createLlmDirector(
 
     if (!result.content) {
       const reason = result.error ?? "llm_director_empty";
-      emitUnavailable(reason);
+      emitUnavailable(reason, {
+        redactedContent: undefined,
+      });
       return null;
     }
 
-    let parsed = parseDirectorContent(result.content);
-    let repairAttempted = false;
+    const parsed = parseDirectorContent(result.content);
 
     if (!parsed.ok && parsed.kind === "zod_validation" && maxRepairs > 0) {
-      repairAttempted = true;
       const repairUser = buildDirectorRepairUser({
         previousJson: result.content,
         zodIssues: parsed.zodIssues ?? ["(unknown validation error)"],
         turn: input.turn,
       });
-      const repair = await runOnce({
-        user: repairUser,
-        operation: "lab_v2_agent_director_schema_repair",
-        schemaName: "lab_v2_agent_director_repair",
-        promptSuffix: ":repair",
-      });
+
+      let repair: LlmCallResult;
+      try {
+        repair = await runOnce({
+          user: repairUser,
+          operation: "lab_v2_agent_director_schema_repair",
+          schemaName: "lab_v2_agent_director_repair",
+          promptSuffix: ":repair",
+          label: `lab_v2_director_repair:turn:${input.turn}`,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        emitUnavailable("llm_director_schema_invalid", {
+          tool: parsed.tool,
+          attemptedTool: parsed.attemptedTool,
+          zodIssues: parsed.zodIssues,
+          redactedContent: redactDirectorPayload(result.content),
+          repairAttempted: false,
+          repairDeniedReason: `insufficient_combined_budget:${msg}`,
+        });
+        return null;
+      }
+
       opts?.onCall?.({
         turn: input.turn,
         system: prompts.system,
@@ -316,6 +400,7 @@ export function createLlmDirector(
       if (!repair.content) {
         emitUnavailable("llm_director_schema_invalid", {
           tool: parsed.tool,
+          attemptedTool: parsed.attemptedTool,
           zodIssues: parsed.zodIssues,
           redactedContent: redactDirectorPayload(result.content),
           repairAttempted: true,
@@ -325,6 +410,17 @@ export function createLlmDirector(
 
       const repairedParsed = parseDirectorContent(repair.content);
       if (repairedParsed.ok) {
+        // Persist the original validation failure even though recovery succeeded.
+        emitValidation({
+          reason: "llm_director_schema_invalid",
+          turn: input.turn,
+          tool: parsed.tool,
+          attemptedTool: parsed.attemptedTool,
+          zodIssues: parsed.zodIssues,
+          redactedContent: redactDirectorPayload(result.content),
+          repairAttempted: true,
+          recovered: true,
+        });
         return toAgentTurn(repairedParsed.decision);
       }
 
@@ -334,10 +430,10 @@ export function createLlmDirector(
           : "llm_director_schema_invalid",
         {
           tool: repairedParsed.tool ?? parsed.tool,
+          attemptedTool:
+            repairedParsed.attemptedTool ?? parsed.attemptedTool,
           zodIssues:
-            repairedParsed.zodIssues ??
-            parsed.zodIssues ??
-            undefined,
+            repairedParsed.zodIssues ?? parsed.zodIssues ?? undefined,
           redactedContent: redactDirectorPayload(repair.content),
           repairAttempted: true,
         },
@@ -349,15 +445,16 @@ export function createLlmDirector(
       if (parsed.kind === "json_parse") {
         emitUnavailable("llm_director_parse_error", {
           redactedContent: redactDirectorPayload(result.content),
-          repairAttempted,
+          repairAttempted: false,
         });
         return null;
       }
       emitUnavailable("llm_director_schema_invalid", {
         tool: parsed.tool,
+        attemptedTool: parsed.attemptedTool,
         zodIssues: parsed.zodIssues,
         redactedContent: redactDirectorPayload(result.content),
-        repairAttempted,
+        repairAttempted: false,
       });
       return null;
     }

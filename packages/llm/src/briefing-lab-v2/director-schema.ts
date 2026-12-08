@@ -487,14 +487,19 @@ export function redactDirectorPayload(
   return `${collapsed.slice(0, maxChars)}…[truncated]`;
 }
 
-export function peekDirectorToolName(parsed: unknown): AgentToolName | undefined {
+/** Raw tool field from envelope or flat payload (may be invalid). */
+export function peekDirectorToolRaw(parsed: unknown): string | undefined {
   if (!parsed || typeof parsed !== "object") return undefined;
   const root = parsed as Record<string, unknown>;
   const decision =
     root.decision && typeof root.decision === "object"
       ? (root.decision as Record<string, unknown>)
       : root;
-  const tool = decision.tool;
-  const checked = AgentToolNameSchema.safeParse(tool);
+  return typeof decision.tool === "string" ? decision.tool : undefined;
+}
+
+export function peekDirectorToolName(parsed: unknown): AgentToolName | undefined {
+  const raw = peekDirectorToolRaw(parsed);
+  const checked = AgentToolNameSchema.safeParse(raw);
   return checked.success ? checked.data : undefined;
 }
