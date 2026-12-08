@@ -47,10 +47,11 @@ Parent/child linkage is preserved via `trace_id` + `parent_run_id` on every post
 3. Disabled tracing (`LANGSMITH_TRACING` unset/false) sends **nothing** externally
 4. Tests use `MockLangSmithTransport` / injected recording SDK clients only — no live export in CI
 5. Delivery is **async and bounded**: `startSpan` / `end` enqueue sends and return immediately; `flush(timeoutMs)` waits at most a hard deadline so telemetry outages cannot burn agent execution budget. Queue overflow drops events rather than blocking.
+6. `dotted_order` is produced via the official SDK `convertToDottedOrderFormat` (RunTree semantics) — never a hand-rolled `uuid.NNNNNN` format.
 
 ## Redaction contract
 
-Every exported field is redacted before send — including `inputs`, `outputs`, `error`, and `extra.metadata`. Source-content keys (`body`, `excerpt`, `content`, …) are omitted even when `LANGSMITH_ALLOW_MODEL_IO=true`; model I/O never bypasses source restrictions.
+Every exported field is redacted before send — including `inputs`, `outputs`, `error`, and `extra.metadata`. Source-content keys (`body`, `excerpt`, `content`, …) are omitted even when `LANGSMITH_ALLOW_MODEL_IO=true`; model I/O never bypasses source restrictions. When model I/O export is **disabled**, omitted prompt fields carry **no raw preview**. Zod rejected-value summaries never include string previews. Error strings scrub secrets and long quoted/fenced blocks that commonly embed source.
 
 ## Cost authority
 

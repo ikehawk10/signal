@@ -13,6 +13,7 @@ import {
   getLangSmithConfig,
   type LangSmithRuntimeConfig,
 } from "./config.js";
+import { buildSdkDottedOrder } from "./dotted-order.js";
 import { redactErrorMessage, redactForLangSmith } from "./redact.js";
 import { buildTraceMetadata, type SignalTraceMetadata } from "./metadata.js";
 import {
@@ -50,6 +51,8 @@ export type SignalSpan = {
   readonly name: string;
   readonly traceId: string;
   readonly parentId?: string;
+  /** LangSmith SDK dotted_order (undefined on noop spans). */
+  readonly dottedOrder?: string;
   end(input?: EndSpanInput): Promise<void>;
   child(input: StartSpanInput): Promise<SignalSpan>;
   event(name: string, payload?: Record<string, unknown>): Promise<void>;
@@ -76,8 +79,12 @@ class LiveSpan implements SignalSpan {
   readonly name: string;
   readonly traceId: string;
   readonly parentId?: string;
+  readonly dottedOrder: string;
+  /** Mirrors RunTree.child_execution_order for sibling ordering. */
+  childExecutionOrder = 1;
   private ended = false;
   private readonly startTime: string;
+  private readonly startTimeMs: number;
   private readonly runType: LangSmithRunType;
   private readonly tags: string[];
   private metadata: Record<string, unknown>;
@@ -89,20 +96,24 @@ class LiveSpan implements SignalSpan {
       name: string;
       traceId: string;
       parentId?: string;
+      dottedOrder: string;
       runType: LangSmithRunType;
       tags: string[];
       metadata: Record<string, unknown>;
       startTime: string;
+      startTimeMs: number;
     },
   ) {
     this.id = init.id;
     this.name = init.name;
     this.traceId = init.traceId;
     this.parentId = init.parentId;
+    this.dottedOrder = init.dottedOrder;
     this.runType = init.runType;
     this.tags = init.tags;
     this.metadata = init.metadata;
     this.startTime = init.startTime;
+    this.startTimeMs = init.startTimeMs;
   }
 
   async child(input: StartSpanInput): Promise<SignalSpan> {
@@ -139,6 +150,7 @@ class LiveSpan implements SignalSpan {
       run_type: this.runType,
       trace_id: this.traceId,
       parent_run_id: this.parentId,
+      dotted_order: this.dottedOrder,
       start_time: this.startTime,
       end_time: new Date().toISOString(),
       outputs: outputs as Record<string, unknown>,
@@ -159,7 +171,6 @@ class LiveTracer implements SignalTracer {
   readonly config: LangSmithRuntimeConfig;
   readonly transport: LangSmithTransport;
   readonly transportErrors: string[] = [];
-  private seq = 0;
   private sendQueue: Promise<void> = Promise.resolve();
   private queued = 0;
   private readonly maxQueued: number;
@@ -201,7 +212,9 @@ class LiveTracer implements SignalTracer {
       outputs: event.outputs
         ? (this.safePayload(event.outputs) as Record<string, unknown>)
         : event.outputs,
-      error: redactErrorMessage(event.error),
+      error: redactErrorMessage(event.error, undefined, {
+        allowSourceContent: this.config.allowSourceContentExport,
+      }),
       extra: redactedExtra,
     };
   }
@@ -244,12 +257,23 @@ class LiveTracer implements SignalTracer {
   async startSpan(input: StartSpanInput): Promise<SignalSpan> {
     const id = randomUUID();
     const parent = input.parent ?? null;
+    const parentLive = parent instanceof LiveSpan ? parent : null;
     const traceId = parent?.traceId ?? id;
-    const startTime = new Date().toISOString();
-    this.seq += 1;
-    const dotted = parent
-      ? `${parent.id}.${String(this.seq).padStart(6, "0")}`
-      : `${String(this.seq).padStart(6, "0")}`;
+    const startTimeMs = Date.now();
+    const startTime = new Date(startTimeMs).toISOString();
+    // Match RunTree.createChild: bump parent's child_execution_order, use as
+    // this span's execution_order for convertToDottedOrderFormat.
+    let executionOrder = 1;
+    if (parentLive) {
+      parentLive.childExecutionOrder += 1;
+      executionOrder = parentLive.childExecutionOrder;
+    }
+    const dotted = buildSdkDottedOrder({
+      startTime: startTimeMs,
+      runId: id,
+      executionOrder,
+      parentDottedOrder: parentLive?.dottedOrder ?? parent?.dottedOrder,
+    });
     const metadata = buildTraceMetadata({
       gitCommit: this.config.gitCommit,
       deploymentEnv: this.config.deploymentEnv,
@@ -265,10 +289,12 @@ class LiveTracer implements SignalTracer {
       name: input.name,
       traceId,
       parentId: parent?.id,
+      dottedOrder: dotted,
       runType: input.runType ?? "chain",
       tags,
       metadata,
       startTime,
+      startTimeMs,
     });
 
     if (this.enabled) {

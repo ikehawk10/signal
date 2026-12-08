@@ -12,3 +12,11 @@ Offline synthetic smoke (no OpenAI / Tavily / live LangSmith):
 ```bash
 pnpm --filter @signal/llm langsmith:smoke
 ```
+
+Founder-authorized **live** synthetic smoke (fabricated data only; requires `LANGSMITH_SMOKE_AUTHORIZED=true`):
+
+```bash
+pnpm --filter @signal/llm langsmith:smoke:live
+```
+
+See [SETUP.md](./SETUP.md). Do not run the live smoke from CI or cloud agents.

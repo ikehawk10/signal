@@ -74,6 +74,38 @@ describe("langsmith redaction", () => {
     expect(redacted.body).toBe("[source_content_omitted]");
     expect(redacted.note).toBe("safe");
     expect(redacted.system).toMatchObject({ omitted: true });
+    // No raw prompt preview when model I/O export is disabled.
+    expect(redacted.system).not.toHaveProperty("preview");
+    expect(JSON.stringify(redacted.system)).not.toContain("secret prompt");
+  });
+
+  it("does not leak source via rejected payloads or error strings", () => {
+    const summary = summarizeRejectedValue({
+      tool: "search_web",
+      body: "FULL RETRIEVED ARTICLE TEXT",
+      prompt: "system prompt with source pasted in",
+      args: { query: "x", excerpt: "news" },
+    }) as Record<string, unknown>;
+    expect(summary).toMatchObject({ type: "object" });
+    const shape = summary.shape as Record<string, string>;
+    expect(shape.body).toBe("source_content_omitted");
+    expect(shape.prompt).toBe("model_io_omitted");
+    expect(JSON.stringify(summary)).not.toContain("FULL RETRIEVED");
+    expect(JSON.stringify(summary)).not.toContain("system prompt");
+
+    const stringSummary = summarizeRejectedValue(
+      'prompt with body: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"',
+    ) as Record<string, unknown>;
+    expect(stringSummary.content).toBe("omitted");
+    expect(stringSummary).not.toHaveProperty("preview");
+
+    const err = redactErrorMessage(
+      'schema failed near ```\nFULL SOURCE BODY EXCERPT HERE\n``` and "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" Bearer sk-abcdefg12345678',
+    )!;
+    expect(err).toContain("[source_content_omitted]");
+    expect(err).toContain("[REDACTED_SECRET]");
+    expect(err).not.toContain("FULL SOURCE BODY");
+    expect(err).not.toContain("sk-abcdefg");
   });
 
   it("strips nested source content even when model I/O is enabled", () => {

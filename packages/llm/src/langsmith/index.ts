@@ -60,3 +60,13 @@ export {
   SYNTHETIC_SMOKE_COMMAND,
   type SyntheticSmokeResult,
 } from "./synthetic-smoke.js";
+export {
+  evaluateLiveSmokeAuthorization,
+  runLiveSyntheticLangSmithSmoke,
+  emitFabricatedSmokeHierarchy,
+  LIVE_SYNTHETIC_SMOKE_COMMAND,
+  LIVE_SMOKE_PROJECT_BASE,
+  type LiveSmokeGate,
+  type LiveSyntheticSmokeResult,
+} from "./live-smoke.js";
+export { buildSdkDottedOrder } from "./dotted-order.js";

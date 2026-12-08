@@ -151,6 +151,7 @@ describe("SdkLangSmithTransport createRun/updateRun payloads", () => {
       name: "signal.story",
       run_type: "chain",
       trace_id: "trace-1",
+      dotted_order: "parent.child",
       start_time: "2026-01-01T00:00:00.000Z",
       end_time: "2026-01-01T00:00:01.000Z",
       outputs: { ok: true },
@@ -165,6 +166,8 @@ describe("SdkLangSmithTransport createRun/updateRun payloads", () => {
       error: "boom",
       extra: { status: "error" },
       tags: ["signal"],
+      trace_id: "trace-1",
+      dotted_order: "parent.child",
     });
   });
 

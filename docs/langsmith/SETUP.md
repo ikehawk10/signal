@@ -79,19 +79,27 @@ pnpm exec tsx packages/llm/src/cli-langsmith-smoke.ts
 
 This builds a hierarchical `edition > story > agent > tool` trace against an in-process mock transport. It does **not** call OpenAI, Tavily, or the LangSmith API. Exit `0` + `Synthetic LangSmith smoke OK` means the offline path is healthy.
 
-## 5. Founder-authorized live smoke (optional)
+## 5. Founder-authorized synthetic LIVE smoke (fabricated data only)
 
-Only after explicit authorization:
+Exports **only fabricated** hierarchy data to LangSmith. **No OpenAI. No Tavily.** Cloud agents / CI must not run this with authorization enabled.
+
+Exact command:
 
 ```bash
-export LANGSMITH_TRACING=true
-export LANGSMITH_API_KEY=...   # local only
-export SIGNAL_ENV=lab
-export LANGSMITH_ALLOW_MODEL_IO=true   # optional
-# Run an unpaid Lab fixture path or a founder-authorized Lab run
+pnpm --filter @signal/llm langsmith:smoke:live
 ```
 
-Confirm runs appear under project **`signal-lab`** in the LangSmith UI.
+Required env (all three — otherwise the command **refuses** with exit `2`):
+
+```bash
+export LANGSMITH_SMOKE_AUTHORIZED=true
+export LANGSMITH_TRACING=true
+export LANGSMITH_API_KEY=lsv-...   # local only — never commit
+```
+
+Project: **`signal-langsmith-smoke-lab`** (base `signal-langsmith-smoke` + env suffix). Confirm fabricated runs appear there in the LangSmith UI — not under production projects.
+
+Refusal without `LANGSMITH_SMOKE_AUTHORIZED=true` is covered by offline unit tests; do not rely on CI to perform a live export.
 
 ## 6. LLM-as-judge evals (separate switch)
 

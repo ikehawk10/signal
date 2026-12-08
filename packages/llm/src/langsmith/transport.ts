@@ -202,6 +202,9 @@ export class SdkLangSmithTransport implements LangSmithTransport {
     if (event.error) patch.error = event.error;
     if (event.extra) patch.extra = event.extra;
     if (event.tags) patch.tags = event.tags;
+    // Multipart ingest requires trace_id + dotted_order on updates as well.
+    if (event.trace_id) patch.trace_id = event.trace_id;
+    if (event.dotted_order) patch.dotted_order = event.dotted_order;
     return patch;
   }
 

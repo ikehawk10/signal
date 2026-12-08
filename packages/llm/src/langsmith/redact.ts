@@ -5,6 +5,9 @@
  * Source-content restrictions apply even when model I/O export is enabled —
  * nested excerpts/bodies inside prompts are still omitted unless explicitly
  * allowed via LANGSMITH_ALLOW_SOURCE_CONTENT.
+ *
+ * When model I/O export is disabled, no raw prompt/completion previews are
+ * included — only an omit marker + char count.
  */
 
 const SECRET_KEY_RE =
@@ -12,6 +15,10 @@ const SECRET_KEY_RE =
 
 const SECRET_VALUE_RE =
   /\b((?:sk|rk|pk|lsv|tvly|exa)-[A-Za-z0-9_\-]{8,}|Bearer\s+[A-Za-z0-9\-._~+/]+=*)\b/gi;
+
+/** Long quoted / fenced blocks in error strings often carry pasted source. */
+const ERROR_SOURCE_BLOCK_RE =
+  /```[\s\S]*?```|"(?:[^"\\]|\\.){120,}"|'(?:[^'\\]|\\.){120,}'/g;
 
 const DEFAULT_MAX_STRING = 4_000;
 const DEFAULT_MAX_ERROR = 1_000;
@@ -27,7 +34,7 @@ export type RedactOptions = {
   maxObjectKeys?: number;
   /** When false, strip source body / excerpt fields (default false). */
   allowSourceContent?: boolean;
-  /** When false, omit/summarize model prompt/completion fields (default false). */
+  /** When false, omit model prompt/completion fields with no preview (default false). */
   allowModelIo?: boolean;
 };
 
@@ -45,6 +52,10 @@ const SOURCE_CONTENT_KEYS = new Set([
   "sourcebody",
   "retrievedbody",
   "pagecontent",
+  "rawcontent",
+  "rawcontentpreview",
+  "redactedcontent",
+  "redactedcontentpreview",
 ]);
 
 /** Prompt / completion shaped keys — not span envelope keys like inputs/outputs. */
@@ -55,6 +66,9 @@ const MODEL_IO_KEYS = new Set([
   "messages",
   "completion",
   "rawcontent",
+  "rawcontentpreview",
+  "redactedcontent",
+  "redactedcontentpreview",
   "modelinput",
   "modeloutput",
   "assistant",
@@ -75,13 +89,22 @@ export function redactString(value: string, maxChars: number): string {
   return `${scrubbed.slice(0, maxChars)}…[truncated:${scrubbed.length}]`;
 }
 
-/** Always scrub + cap error strings before export. */
+/**
+ * Always scrub + cap error strings before export.
+ * When source content is not allowed, strip long quoted/fenced blocks that
+ * commonly embed retrieved bodies inside failure messages.
+ */
 export function redactErrorMessage(
   error: string | undefined,
   maxChars: number = DEFAULT_MAX_ERROR,
+  opts?: { allowSourceContent?: boolean },
 ): string | undefined {
   if (error === undefined) return undefined;
-  return redactString(String(error), maxChars);
+  let s = String(error).replace(SECRET_VALUE_RE, "[REDACTED_SECRET]");
+  if (!(opts?.allowSourceContent ?? false)) {
+    s = s.replace(ERROR_SOURCE_BLOCK_RE, "[source_content_omitted]");
+  }
+  return redactString(s, maxChars);
 }
 
 function isSourceContentKey(key: string): boolean {
@@ -92,12 +115,31 @@ function isModelIoKey(key: string): boolean {
   return MODEL_IO_KEYS.has(normalizeKey(key));
 }
 
+function omittedModelIo(child: unknown): Record<string, unknown> {
+  if (typeof child === "string") {
+    return {
+      omitted: true,
+      reason: "model_io_export_disabled",
+      chars: child.length,
+    };
+  }
+  if (Array.isArray(child)) {
+    return {
+      omitted: true,
+      reason: "model_io_export_disabled",
+      items: child.length,
+    };
+  }
+  return { omitted: true, reason: "model_io_export_disabled" };
+}
+
 /**
  * Deep-redact a value for LangSmith export.
  * - Secrets always stripped
  * - Source bodies omitted unless allowSourceContent (even inside model prompts)
- * - Model I/O omitted/summarized unless allowModelIo
- * - Entire payload capped by maxPayloadChars
+ * - Model I/O omitted with NO raw preview unless allowModelIo
+ * - Entire payload capped by maxPayloadChars (no content preview on truncate
+ *   when source export is disabled)
  */
 export function redactForLangSmith(
   value: unknown,
@@ -122,7 +164,9 @@ export function redactForLangSmith(
     if (node instanceof Error) {
       return {
         name: node.name,
-        message: redactString(node.message, maxStringChars),
+        message: redactErrorMessage(node.message, maxStringChars, {
+          allowSourceContent,
+        }),
       };
     }
     if (depth >= maxDepth) return "[max_depth]";
@@ -155,17 +199,7 @@ export function redactForLangSmith(
 
       if (isModelIoKey(key)) {
         if (!allowModelIo) {
-          const child = node[key];
-          if (typeof child === "string") {
-            out[key] = {
-              omitted: true,
-              reason: "model_io_export_disabled",
-              chars: child.length,
-              preview: redactString(child.slice(0, 240), 240),
-            };
-          } else {
-            out[key] = { omitted: true, reason: "model_io_export_disabled" };
-          }
+          out[key] = omittedModelIo(node[key]);
           continue;
         }
         // Model I/O allowed — still walk so nested source keys are stripped.
@@ -185,11 +219,19 @@ export function redactForLangSmith(
   try {
     const json = JSON.stringify(redacted);
     if (json.length > maxPayloadChars) {
-      redacted = {
-        truncated: true,
-        originalChars: json.length,
-        preview: redactString(json.slice(0, maxPayloadChars), maxPayloadChars),
-      };
+      // Never attach a content preview of the truncated blob when source is gated —
+      // the preview itself could reintroduce omitted bodies / prompts.
+      redacted = allowSourceContent
+        ? {
+            truncated: true,
+            originalChars: json.length,
+            preview: redactString(json.slice(0, maxPayloadChars), maxPayloadChars),
+          }
+        : {
+            truncated: true,
+            originalChars: json.length,
+            reason: "payload_capped_content_omitted",
+          };
     }
   } catch {
     redacted = { error: "redact_serialize_failed" };
@@ -198,20 +240,22 @@ export function redactForLangSmith(
 }
 
 /**
- * Safe summary of a Zod-rejected value for diagnosis without dumping secrets.
- * Keeps issue paths + shallow type info of the rejected payload.
+ * Safe summary of a Zod-rejected value for diagnosis without dumping secrets
+ * or source/prompt bodies. Never includes raw string previews.
  */
 export function summarizeRejectedValue(
   value: unknown,
-  opts?: { maxChars?: number },
+  opts?: { maxChars?: number; allowSourceContent?: boolean },
 ): unknown {
-  const maxChars = opts?.maxChars ?? 1_500;
+  void opts?.maxChars;
+  const allowSourceContent = opts?.allowSourceContent ?? false;
   if (value === null || value === undefined) return value;
   if (typeof value === "string") {
     return {
       type: "string",
       chars: value.length,
-      preview: redactString(value.slice(0, maxChars), maxChars),
+      // No preview — rejected payloads often embed prompts / source excerpts.
+      content: "omitted",
     };
   }
   if (typeof value !== "object") {
@@ -232,6 +276,14 @@ export function summarizeRejectedValue(
   for (const key of keys.slice(0, 40)) {
     if (SECRET_KEY_RE.test(key)) {
       shape[key] = "redacted";
+      continue;
+    }
+    if (!allowSourceContent && isSourceContentKey(key)) {
+      shape[key] = "source_content_omitted";
+      continue;
+    }
+    if (isModelIoKey(key)) {
+      shape[key] = "model_io_omitted";
       continue;
     }
     const child = obj[key];
@@ -260,6 +312,6 @@ export function zodIssuesSafe(
   return issues.map((issue) => ({
     path: issue.path.map(String).join(".") || "(root)",
     code: issue.code,
-    message: redactString(issue.message, 400),
+    message: redactErrorMessage(issue.message, 400) ?? "",
   }));
 }

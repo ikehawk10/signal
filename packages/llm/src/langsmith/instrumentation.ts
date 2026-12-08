@@ -168,7 +168,11 @@ export async function recordDirectorValidationFailure(
           ? zodIssuesSafe(failure.zodIssues)
           : undefined,
         rejectedValue: summarizeRejectedValue(failure.rejectedValue),
-        rawContentPreview: failure.rawContentPreview?.slice(0, 500),
+        // Never attach raw prompt/source previews here — redact layer also
+        // omits these keys when model I/O / source export is disabled.
+        rawContentPreview: failure.rawContentPreview
+          ? { omitted: true, reason: "use_model_io_export_flag", chars: failure.rawContentPreview.length }
+          : undefined,
       },
       metadata: {
         ...modelPerfFields({
