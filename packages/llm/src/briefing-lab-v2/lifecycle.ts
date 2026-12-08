@@ -15,11 +15,11 @@
  *     │     • host forced after rejected non-HOLD stop (see agent)
  *     │
  *   convergence
- *     │  tools (allowlist):
- *     │     • if candidateReviewRequired: rank_and_intake | evaluate_evidence | stop(hold)
- *     │     • else if usable evidence & no narrative yet:
- *     │         rank_and_intake | evaluate_evidence | write_narrative | verify_claims | stop
- *     │     • else: evaluate_evidence | verify_claims | stop
+ *     │  optional tools (extract / intake / evaluate) only while
+ *     │     remainingToolCalls > TERMINAL_TOOL_RESERVE
+ *     │  when remainingToolCalls ≤ TERMINAL_TOOL_RESERVE and usable evidence:
+ *     │     allowlist FORCED to write_narrative | verify_claims | stop
+ *     │     (optional tools host-rejected; cannot starve synthesis/HOLD)
  *     │
  *     ├─► stop(decision=hold) → HOLD (unresolved questions + rationale preserved)
  *     └─► write_narrative → verify_claims → stop(decision=complete)
@@ -27,6 +27,11 @@
  *
  * Dollar reserves alone are insufficient: tool-call and wall-clock headroom are
  * reserved so final intake / synthesis / verify / HOLD can run.
+ *
+ * Investigative remaining USD = headroom − (search + extract + director inference).
+ * Combined remaining comes from LabCombinedBudget (ledger inference + retrieval +
+ * open reserves). Director inference is NOT also recorded via recordSearchSpend —
+ * that would double-count against the combined tracker.
  */
 import type { AgentToolName } from "@signal/domain";
 import { LAB_V2_BOUNDS } from "./constants.js";
@@ -34,12 +39,26 @@ import type { LabV2HostState } from "./tool-host.js";
 
 export type LabV2LifecyclePhase = "investigation" | "convergence";
 
-/** Protected capacity for terminal intake / synthesis / verify / HOLD. */
+/** Protected capacity for entering convergence (investigation must leave headroom). */
 export const LAB_V2_CONVERGENCE_RESERVE = {
   toolCalls: 3,
   durationMs: 20_000,
   investigativeUsd: 0.02,
 } as const;
+
+/**
+ * Inside convergence: tool calls that must remain available for
+ * write_narrative + verify_claims, or an explicit stop(HOLD).
+ * Optional extract/intake/evaluate are host-banned once remaining ≤ this.
+ */
+export const LAB_V2_TERMINAL_TOOL_RESERVE = 2 as const;
+
+/** Optional convergence tools that must not consume terminal capacity. */
+export const LAB_V2_OPTIONAL_CONVERGENCE_TOOLS: readonly AgentToolName[] = [
+  "extract_content",
+  "rank_and_intake",
+  "evaluate_evidence",
+] as const;
 
 export type LabV2BudgetRemaining = {
   toolCalls: number;
@@ -64,17 +83,22 @@ export type LabV2DirectorBudgetPolicy = {
     durationMs: number;
     searchUsd: number;
     extractUsd: number;
+    /** Director + repair inference attributed to the investigative loop. */
+    agentInferenceUsd: number;
   };
   remaining: LabV2BudgetRemaining;
   reserved: {
     convergenceToolCalls: number;
     convergenceDurationMs: number;
+    terminalToolCalls: number;
     narrativeUsd: number;
     verifyUsd: number;
     reviewUsd: number;
   };
   pendingCandidateIds: string[];
   candidateReviewRequired: boolean;
+  /** True when optional tools are banned so synthesis/HOLD cannot be starved. */
+  terminalBand: boolean;
   synthesisOpportunity: boolean;
   usableEvidence: boolean;
   allowedTools: AgentToolName[];
@@ -102,7 +126,6 @@ export function normalizeRetrievalUrl(url: string): string {
     const u = new URL(url);
     u.hash = "";
     u.hostname = u.hostname.toLowerCase().replace(/^www\./, "");
-    // Drop common tracking params; keep substantive query keys.
     const drop = new Set([
       "utm_source",
       "utm_medium",
@@ -136,14 +159,24 @@ export function hasUsableEvidence(state: LabV2HostState): boolean {
   return (state.packet?.documents.length ?? 0) > 0;
 }
 
+/** Search + extract + director/repair inference (not narrative/verify stage costs). */
+export function investigativeSpentUsd(state: LabV2HostState): number {
+  return Number(
+    (
+      state.costs.searchCostUsd +
+      state.costs.extractCostUsd +
+      state.costs.agentInferenceUsd
+    ).toFixed(6),
+  );
+}
+
 export function computeRemainingBudgets(
   state: LabV2HostState,
   bounds: LifecycleBounds,
 ): LabV2BudgetRemaining {
   const now = bounds.nowMs ?? Date.now();
   const elapsed = Math.max(0, now - state.startedAtMs);
-  const investigativeSpent =
-    state.costs.searchCostUsd + state.costs.extractCostUsd;
+  const spent = investigativeSpentUsd(state);
   return {
     toolCalls: Math.max(0, bounds.maxToolCalls - state.toolCalls),
     queries: Math.max(0, bounds.maxQueries - state.queriesExecuted),
@@ -151,8 +184,9 @@ export function computeRemainingBudgets(
     durationMs: Math.max(0, bounds.maxDurationMs - elapsed),
     investigativeUsd: Math.max(
       0,
-      Number((bounds.investigativeHeadroomUsd - investigativeSpent).toFixed(6)),
+      Number((bounds.investigativeHeadroomUsd - spent).toFixed(6)),
     ),
+    // Authoritative combined ceiling (already includes ledger inference + retrieval).
     combinedUsd: bounds.combinedRemainingUsd,
   };
 }
@@ -185,11 +219,26 @@ export function resolveLifecyclePhase(
   return "investigation";
 }
 
+export function isTerminalBand(input: {
+  phase: LabV2LifecyclePhase;
+  remainingToolCalls: number;
+  usableEvidence: boolean;
+  hasNarrative: boolean;
+}): boolean {
+  return (
+    input.phase === "convergence" &&
+    input.usableEvidence &&
+    !input.hasNarrative &&
+    input.remainingToolCalls <= LAB_V2_TERMINAL_TOOL_RESERVE
+  );
+}
+
 export function allowedToolsForPhase(input: {
   phase: LabV2LifecyclePhase;
   candidateReviewRequired: boolean;
   usableEvidence: boolean;
   hasNarrative: boolean;
+  remainingToolCalls: number;
 }): AgentToolName[] {
   if (input.phase === "investigation") {
     return [
@@ -204,9 +253,24 @@ export function allowedToolsForPhase(input: {
       "stop",
     ];
   }
-  // Convergence allowlist — no new search/discover. Extract remains allowed for
-  // already-discovered URLs (dedupe prevents re-billing) so synthesis can deepen
-  // thin snippets before write_narrative / HOLD.
+
+  // Enforceable terminal band: optional tools banned so synthesis/HOLD cannot starve.
+  if (
+    isTerminalBand({
+      phase: input.phase,
+      remainingToolCalls: input.remainingToolCalls,
+      usableEvidence: input.usableEvidence,
+      hasNarrative: input.hasNarrative,
+    })
+  ) {
+    if (input.remainingToolCalls <= 1) {
+      // Last slot: synthesis or explicit HOLD only (host may auto-verify after narrative).
+      return ["write_narrative", "stop"];
+    }
+    return ["write_narrative", "verify_claims", "stop"];
+  }
+
+  // Convergence with optional headroom — no new search/discover.
   if (input.candidateReviewRequired) {
     return ["rank_and_intake", "evaluate_evidence", "extract_content", "stop"];
   }
@@ -234,20 +298,27 @@ export function buildDirectorBudgetPolicy(
   const remaining = computeRemainingBudgets(state, bounds);
   const pending = pendingCandidateIds(state);
   const usable = hasUsableEvidence(state);
+  const hasNarrative = Boolean(state.narrative.body);
+  const terminalBand = isTerminalBand({
+    phase,
+    remainingToolCalls: remaining.toolCalls,
+    usableEvidence: usable,
+    hasNarrative,
+  });
+  // Terminal band skips further candidate review — cannot block synthesis/HOLD.
   const candidateReviewRequired =
     phase === "convergence" &&
+    !terminalBand &&
     pending.length > 0 &&
     state.candidateReviewSatisfied !== true;
   const synthesisOpportunity =
-    phase === "convergence" &&
-    usable &&
-    !state.narrative.body &&
-    !candidateReviewRequired;
+    phase === "convergence" && usable && !hasNarrative && !candidateReviewRequired;
   const allowedTools = allowedToolsForPhase({
     phase,
     candidateReviewRequired,
     usableEvidence: usable,
-    hasNarrative: Boolean(state.narrative.body),
+    hasNarrative,
+    remainingToolCalls: remaining.toolCalls,
   });
   return {
     phase,
@@ -262,17 +333,20 @@ export function buildDirectorBudgetPolicy(
       durationMs: Math.max(0, (bounds.nowMs ?? Date.now()) - state.startedAtMs),
       searchUsd: state.costs.searchCostUsd,
       extractUsd: state.costs.extractCostUsd,
+      agentInferenceUsd: state.costs.agentInferenceUsd,
     },
     remaining,
     reserved: {
       convergenceToolCalls: LAB_V2_CONVERGENCE_RESERVE.toolCalls,
       convergenceDurationMs: LAB_V2_CONVERGENCE_RESERVE.durationMs,
+      terminalToolCalls: LAB_V2_TERMINAL_TOOL_RESERVE,
       narrativeUsd: bounds.reservedNarrativeUsd,
       verifyUsd: bounds.reservedVerifyUsd,
       reviewUsd: bounds.reservedReviewUsd,
     },
     pendingCandidateIds: pending,
     candidateReviewRequired,
+    terminalBand,
     synthesisOpportunity,
     usableEvidence: usable,
     allowedTools,
@@ -295,4 +369,8 @@ export function defaultLifecycleBounds(partial?: Partial<LifecycleBounds>): Life
     reservedReviewUsd: partial?.reservedReviewUsd ?? 0.05,
     nowMs: partial?.nowMs,
   };
+}
+
+export function isOptionalConvergenceTool(tool: string): boolean {
+  return (LAB_V2_OPTIONAL_CONVERGENCE_TOOLS as readonly string[]).includes(tool);
 }

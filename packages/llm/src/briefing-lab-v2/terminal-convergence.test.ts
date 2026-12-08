@@ -906,6 +906,317 @@ describe("combined retrieval cost accounting", () => {
   });
 });
 
+describe("adversarial: terminal reserve enforcement", () => {
+  it("rejects repeated optional tools in the terminal band and HOLDs instead of starving synthesis", async () => {
+    const senate =
+      "https://www.banking.senate.gov/newsroom/minority/warren-questioning-of-nvidia-ceo-jensen-huang";
+    const provider = new FixtureResearchProvider({
+      documents: [
+        {
+          url: senate,
+          title: "Warren Questioning",
+          snippet: "Huang smuggling hearing",
+          publisher: "Senate",
+          sourceClass: "primary",
+          matchTerms: ["huang", "warren", "smuggling", "senate", "nvidia"],
+          independenceGroup: "banking.senate.gov",
+        },
+      ],
+      costPerQueryUsd: 0.01,
+    });
+    // Burn queries to enter convergence with a packet, then spam extract/evaluate.
+    const director = scriptedSequence([
+      {
+        tool: "propose_questions",
+        args: {
+          questions: [
+            {
+              id: "hearing_record",
+              text: "What did Huang say about smuggling at the Senate hearing?",
+              intent: "primary_document",
+              successCriteria: "Cite Senate primary materials with Huang wording.",
+              domainHints: ["senate.gov"],
+              weight: 1,
+            },
+          ],
+        },
+      },
+      {
+        tool: "search_web",
+        args: {
+          query: "Huang Warren Senate smuggling",
+          questionIds: ["hearing_record"],
+          includeDomains: ["senate.gov"],
+          excludeDomains: [],
+          maxResults: 5,
+        },
+      },
+      {
+        tool: "search_web",
+        args: {
+          query: "Huang Nvidia chips smuggling hearing",
+          questionIds: ["hearing_record"],
+          includeDomains: ["senate.gov"],
+          excludeDomains: [],
+          maxResults: 5,
+        },
+      },
+      {
+        tool: "search_web",
+        args: {
+          query: "Senate Banking Huang testimony",
+          questionIds: ["hearing_record"],
+          includeDomains: ["senate.gov"],
+          excludeDomains: [],
+          maxResults: 5,
+        },
+      },
+      {
+        tool: "search_web",
+        args: {
+          query: "Nvidia export controls hearing transcript",
+          questionIds: ["hearing_record"],
+          includeDomains: ["senate.gov"],
+          excludeDomains: [],
+          maxResults: 5,
+        },
+      },
+      {
+        tool: "rank_and_intake",
+        args: {
+          candidateIds: ["__ALL__"],
+          slotPolicy: { reservePrimary: 1, reserveIndependent: 0, maxTotal: 4 },
+        },
+      },
+      // Spend optional headroom until terminal band (remaining ≤ 2).
+      {
+        tool: "evaluate_evidence",
+        args: {
+          questionId: "hearing_record",
+          status: "partial",
+          supportingDocIds: [],
+          rationale: "partial",
+        },
+      },
+      {
+        tool: "extract_content",
+        args: { url: senate, questionIds: ["hearing_record"], maxChars: 8000 },
+      },
+      // Now in terminal band — keep requesting optional tools adversarially.
+      {
+        tool: "extract_content",
+        args: { url: senate, questionIds: ["hearing_record"], maxChars: 8000 },
+      },
+      {
+        tool: "evaluate_evidence",
+        args: {
+          questionId: "hearing_record",
+          status: "partial",
+          supportingDocIds: [],
+          rationale: "still partial",
+        },
+      },
+      {
+        tool: "rank_and_intake",
+        args: {
+          candidateIds: ["__ALL__"],
+          slotPolicy: { reservePrimary: 1, reserveIndependent: 0, maxTotal: 4 },
+        },
+      },
+    ]);
+
+    const { card, slateItem } = nvidiaCard();
+    const result = await runInvestigativeAgent({
+      card,
+      slateItem,
+      provider,
+      extractAdapter: new MockContentExtractAdapter([
+        { url: senate, body: SENATE_BODY, costUsd: 0.01 },
+      ]),
+      semanticAssessor: new MockSemanticClaimAssessor(),
+      director,
+      allowPaidSearch: true,
+      allowPaidExtract: true,
+      allowMockAdaptersOnLiveTestPath: true,
+      maxQueries: 4,
+      totalCeilingUsd: 0.5,
+      storyCountForBudget: 1,
+    });
+
+    expect(result.held).toBe(true);
+    expect(result.story.holdReason).toMatch(/convergence_terminal_reserve_hold/);
+    expect(
+      result.diagnostics.toolTrace.some(
+        (t) =>
+          typeof t.summary === "string" &&
+          t.summary.startsWith("terminal_reserve_rejected:"),
+      ),
+    ).toBe(true);
+    // Must not invent a narrative body.
+    expect(result.story.body).toMatch(/held and not published/i);
+    // Terminal reserve must leave unused tool capacity vs total max (not all burned on optional).
+    const optionalOk = result.diagnostics.toolTrace.filter(
+      (t) =>
+        (t.tool === "extract_content" ||
+          t.tool === "evaluate_evidence" ||
+          t.tool === "rank_and_intake") &&
+        t.ok,
+    );
+    // After intake + at most a couple optional successes, further optional must fail closed.
+    expect(
+      result.diagnostics.toolTrace.filter((t) =>
+        String(t.summary ?? "").startsWith("terminal_reserve_rejected:"),
+      ).length,
+    ).toBeGreaterThanOrEqual(2);
+    void optionalOk;
+  });
+});
+
+describe("adversarial: director inference reduces investigative headroom", () => {
+  it("counts director estimatedCostUsd toward investigative remaining without recordSearchSpend double-count", async () => {
+    const state = createInitialHostState({
+      storyId: "inf",
+      title: "t",
+      summary: "s",
+      topics: [],
+      slateObjectives: ["primary_source"],
+    });
+    state.costs.searchCostUsd = 0.02;
+    state.costs.extractCostUsd = 0.01;
+    state.costs.agentInferenceUsd = 0.05; // director + repair
+    const policy = buildDirectorBudgetPolicy(
+      state,
+      defaultLifecycleBounds({
+        investigativeHeadroomUsd: 0.42,
+        combinedRemainingUsd: 0.3,
+      }),
+    );
+    // 0.42 - (0.02+0.01+0.05) = 0.34
+    expect(policy.remaining.investigativeUsd).toBeCloseTo(0.34, 5);
+    expect(policy.used.agentInferenceUsd).toBe(0.05);
+    // Combined remaining is independent (already ledger-aware) — not search+extract+inference again.
+    expect(policy.remaining.combinedUsd).toBe(0.3);
+
+    // Enter convergence when inference alone pushes investigative remaining to the floor.
+    state.costs.agentInferenceUsd = 0.41;
+    expect(
+      resolveLifecyclePhase(
+        state,
+        defaultLifecycleBounds({ investigativeHeadroomUsd: 0.42 }),
+      ),
+    ).toBe("convergence");
+  });
+
+  it("builtin director onCall attributes estimatedCostUsd onto host agentInferenceUsd", async () => {
+    let call = 0;
+    const provider = new FixtureResearchProvider({
+      documents: [
+        {
+          url: "https://example.com/a",
+          title: "A",
+          snippet: "thin",
+          publisher: "Ex",
+          sourceClass: "secondary",
+          matchTerms: ["thin"],
+          independenceGroup: "example.com",
+        },
+      ],
+      costPerQueryUsd: 0.01,
+    });
+    const result = await runInvestigativeAgent({
+      card: {
+        id: "inf-live",
+        title: "Thin story",
+        topics: ["x"],
+        publishers: [],
+        sourceCount: 1,
+        globalImportance: 0.4,
+        discoveryScore: 0.3,
+        snippet: "thin",
+        previouslyReported: false,
+        materialUpdate: false,
+        inProductionBriefing: false,
+        stratum: "importance",
+      },
+      slateItem: {
+        id: "inf-live",
+        rank: 1,
+        whySelected: "test",
+        personalVsGlobal: "global",
+        researchObjectives: ["primary_source"],
+        theme: "t",
+      },
+      provider,
+      extractAdapter: new MockContentExtractAdapter([]),
+      semanticAssessor: new MockSemanticClaimAssessor(),
+      directorMode: "llm",
+      allowPaidSearch: true,
+      allowPaidExtract: true,
+      allowMockAdaptersOnLiveTestPath: true,
+      maxQueries: 2,
+      totalCeilingUsd: 0.5,
+      storyCountForBudget: 1,
+      llmDirectorOptions: {
+        completeJsonImpl: async () => {
+          call += 1;
+          if (call === 1) {
+            return {
+              content: JSON.stringify({
+                decision: {
+                  tool: "propose_questions",
+                  rationale: "start",
+                  args: {
+                    questions: [
+                      {
+                        id: "q_primary",
+                        text: "Where is the primary document for this claim?",
+                        intent: "primary_document",
+                        successCriteria: "Cite a primary government source.",
+                        domainHints: ["gov"],
+                        weight: 1,
+                      },
+                    ],
+                  },
+                },
+              }),
+              provider: "heuristic",
+              model: "mock",
+              latencyMs: 0,
+              inputTokensEst: 100,
+              outputTokensEst: 20,
+              estimatedCostUsd: 0.04,
+              degraded: false,
+            };
+          }
+          return {
+            content: JSON.stringify({
+              decision: {
+                tool: "stop",
+                rationale: "hold",
+                args: {
+                  rationale: "Insufficient evidence after director spend.",
+                  decision: "hold",
+                  unresolvedQuestionIds: ["q_primary"],
+                },
+              },
+            }),
+            provider: "heuristic",
+            model: "mock",
+            latencyMs: 0,
+            inputTokensEst: 100,
+            outputTokensEst: 20,
+            estimatedCostUsd: 0.03,
+            degraded: false,
+          };
+        },
+      },
+    });
+
+    expect(result.diagnostics.costs.agentInferenceUsd).toBeCloseTo(0.07, 5);
+    expect(result.held).toBe(true);
+  });
+});
+
 describe("createLlmDirector stop hold args", () => {
   it("forwards decision=hold through structured output", async () => {
     const director = createLlmDirector({

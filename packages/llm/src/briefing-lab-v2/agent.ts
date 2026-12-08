@@ -38,6 +38,8 @@ import {
 } from "./tool-host.js";
 import {
   buildDirectorBudgetPolicy,
+  investigativeSpentUsd,
+  isOptionalConvergenceTool,
   resolveLifecyclePhase,
   type LabV2DirectorBudgetPolicy,
   type LifecycleBounds,
@@ -783,6 +785,17 @@ export async function runInvestigativeAgent(
           maxSchemaRepairs: input.llmDirectorOptions?.maxSchemaRepairs,
           onValidationEvent: pushDirectorDiagnostics,
           onUnavailable: recordDirectorUnavailable,
+          onCall: ({ result }) => {
+            // Attribute director (+ repair) spend to investigative remaining.
+            // Combined ceiling already sees this via the usage ledger — do NOT
+            // also recordSearchSpend (would double-count).
+            const usd = Number(result.estimatedCostUsd ?? 0);
+            if (usd > 0) {
+              host.state.costs.agentInferenceUsd = Number(
+                (host.state.costs.agentInferenceUsd + usd).toFixed(6),
+              );
+            }
+          },
           reserveInference: input.combinedBudget
             ? (reserveInput) => {
                 const est = input.combinedBudget!.estimateInferenceReserve({
@@ -805,6 +818,7 @@ export async function runInvestigativeAgent(
   const modelId = labV2DirectorModelId();
   const inputFp = storyInputFingerprint(input.card, input.slateItem);
   let consecutiveNullDecisions = 0;
+  let consecutiveTerminalOptionalRejects = 0;
   const lifecycleBounds = (): LifecycleBounds => ({
     maxToolCalls: LAB_V2_BOUNDS.maxToolCalls,
     maxQueries: hostOpts.maxQueries ?? LAB_V2_BOUNDS.maxQueries,
@@ -825,9 +839,7 @@ export async function runInvestigativeAgent(
       maxToolCalls: LAB_V2_BOUNDS.maxToolCalls,
       maxQueries: hostOpts.maxQueries,
       investigativeRemainingUsd:
-        budgetPlan.investigativeHeadroomUsd -
-        host.state.costs.searchCostUsd -
-        host.state.costs.extractCostUsd,
+        budgetPlan.investigativeHeadroomUsd - investigativeSpentUsd(host.state),
       nextReserveUsd: 0.01,
     }) &&
     turn < LAB_V2_BOUNDS.maxToolCalls + 2
@@ -843,7 +855,12 @@ export async function runInvestigativeAgent(
         tool: "lifecycle",
       });
     }
-    const budgetPolicy = buildDirectorBudgetPolicy(host.state, bounds);
+    let budgetPolicy = buildDirectorBudgetPolicy(host.state, bounds);
+    // Terminal band: drop pending-candidate gate so intake cannot starve synthesis.
+    if (budgetPolicy.terminalBand && !host.state.candidateReviewSatisfied) {
+      host.state.candidateReviewSatisfied = true;
+      budgetPolicy = buildDirectorBudgetPolicy(host.state, bounds);
+    }
 
     const openQuestions = host.state.ledger.questions.map((q) => ({
       id: q.id,
@@ -1076,6 +1093,8 @@ export async function runInvestigativeAgent(
       decision.tool !== "stop" &&
       !budgetPolicy.allowedTools.includes(decision.tool as AgentToolName)
     ) {
+      const rejectedOptional =
+        budgetPolicy.terminalBand && isOptionalConvergenceTool(decision.tool);
       host.state.toolTrace.push({
         turn: host.state.toolTrace.length,
         tool: decision.tool as AgentToolName,
@@ -1083,22 +1102,45 @@ export async function runInvestigativeAgent(
         costUsd: 0,
         billed: false,
         costKind: "none",
-        summary: `phase_tool_rejected:${host.state.phase}`,
+        summary: rejectedOptional
+          ? `terminal_reserve_rejected:${decision.tool}`
+          : `phase_tool_rejected:${host.state.phase}`,
         diagnostics: {
           phase: host.state.phase,
+          terminalBand: budgetPolicy.terminalBand,
           allowedTools: budgetPolicy.allowedTools,
           rejectedTool: decision.tool,
         },
       });
-      // Nudge toward converge synthesis/HOLD rather than burning turns on search.
       if (host.state.phase === "investigation") {
         host.state.phase = resolveLifecyclePhase(host.state, lifecycleBounds(), {
           forceConvergence: true,
         });
       }
+      if (rejectedOptional) {
+        consecutiveTerminalOptionalRejects += 1;
+        // After repeated attempts to burn terminal capacity on optional tools,
+        // force an explicit HOLD — never heuristic prose, never silent starvation.
+        if (consecutiveTerminalOptionalRejects >= 2) {
+          host.state.holdReason =
+            "convergence_terminal_reserve_hold:optional_tools_rejected";
+          host.state.directorHold = {
+            rationale:
+              "Host protected terminal synthesis/verify capacity; director kept requesting optional tools after the terminal reserve engaged.",
+            unresolvedQuestionIds: host.state.ledger.questions
+              .filter((q) => q.status === "open" || q.status === "partial")
+              .map((q) => q.id),
+          };
+          host.state.stopped = true;
+          break;
+        }
+      } else {
+        consecutiveTerminalOptionalRejects = 0;
+      }
       turn += 1;
       continue;
     }
+    consecutiveTerminalOptionalRejects = 0;
 
     let args = decision.args;
     if (decision.tool === "rank_and_intake") {
