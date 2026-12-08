@@ -1820,10 +1820,16 @@ export async function runBriefingLab(
       if (agentResult.packet) usedPackets.set(card.id, agentResult.packet);
       v2DiagnosticsByStory[card.id] = agentResult.diagnostics;
       v2ExtractSpendUsd += agentResult.diagnostics.costs.extractCostUsd;
-      researchCtx.editionNewSpendUsd +=
-        agentResult.diagnostics.costs.searchCostUsd;
-      researchCtx.runSearchSpendUsd +=
-        agentResult.diagnostics.costs.searchCostUsd;
+      // Combined retrieval spend: search + extract (both settle on the search-stage ledger).
+      // extractUsd remains a separate observational breakdown; do not add it again to totals.
+      const storyRetrievalUsd = Number(
+        (
+          agentResult.diagnostics.costs.searchCostUsd +
+          agentResult.diagnostics.costs.extractCostUsd
+        ).toFixed(6),
+      );
+      researchCtx.editionNewSpendUsd += storyRetrievalUsd;
+      researchCtx.runSearchSpendUsd += storyRetrievalUsd;
       const outcome = outcomeFromPacket({
         storyId: card.id,
         packet: agentResult.packet,

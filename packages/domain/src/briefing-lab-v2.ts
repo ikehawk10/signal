@@ -243,6 +243,11 @@ export const LabV2StoryDiagnosticsSchema = z.object({
   costs: LabV2StoryCostBreakdownSchema.default({}),
   verificationLabels: LabV2VerificationLabelsSchema.default({}),
   holdReason: z.string().optional(),
+  /** investigation | convergence — final phase when the story ended. */
+  lifecyclePhase: z.enum(["investigation", "convergence"]).optional(),
+  /** Director HOLD rationale when decision=hold (may equal holdReason suffix). */
+  directorHoldRationale: z.string().optional(),
+  unresolvedQuestionIds: z.array(z.string()).default([]),
   primaryDocCount: z.number().int().nonnegative().default(0),
   independentGroupCount: z.number().int().nonnegative().default(0),
   aggregatorDemotedCount: z.number().int().nonnegative().default(0),

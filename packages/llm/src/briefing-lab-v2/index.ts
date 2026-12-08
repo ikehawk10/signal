@@ -111,3 +111,23 @@ export {
   type LabV2DirectorCandidateView,
   type LabV2DirectorEvidenceDoc,
 } from "./director-context.js";
+export {
+  LAB_V2_CONVERGENCE_RESERVE,
+  LAB_V2_OPTIONAL_CONVERGENCE_TOOLS,
+  LAB_V2_TERMINAL_TOOL_RESERVE,
+  allowedToolsForPhase,
+  buildDirectorBudgetPolicy,
+  computeRemainingBudgets,
+  defaultLifecycleBounds,
+  hasUsableEvidence,
+  investigativeSpentUsd,
+  isOptionalConvergenceTool,
+  isTerminalBand,
+  normalizeRetrievalUrl,
+  pendingCandidateIds,
+  resolveLifecyclePhase,
+  type LabV2BudgetRemaining,
+  type LabV2DirectorBudgetPolicy,
+  type LabV2LifecyclePhase,
+  type LifecycleBounds,
+} from "./lifecycle.js";

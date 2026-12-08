@@ -227,7 +227,7 @@ describe("Lab V2 director OpenAI strict schema", () => {
   });
 
   it("bumps director schema version for cache isolation", () => {
-    expect(LAB_V2_DIRECTOR_SCHEMA_VERSION).toBe("lab-v2-director-tool-3");
+    expect(LAB_V2_DIRECTOR_SCHEMA_VERSION).toBe("lab-v2-director-tool-4");
   });
 
   it("redacts secrets and bounds invalid payloads", () => {

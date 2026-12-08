@@ -130,6 +130,8 @@ const VALID_ARGS: Record<AgentToolName, Record<string, unknown>> = {
   },
   stop: {
     rationale: "investigation complete",
+    decision: "complete",
+    unresolvedQuestionIds: [],
   },
 };
 
@@ -775,7 +777,7 @@ describe("Lab V2 director bounded recovery", () => {
 
 describe("Lab V2 mocked investigative workflow (director contract)", () => {
   it("runs question → retrieve → narrate → verify via mocked director envelope", async () => {
-    expect(LAB_V2_DIRECTOR_SCHEMA_VERSION).toBe("lab-v2-director-tool-3");
+    expect(LAB_V2_DIRECTOR_SCHEMA_VERSION).toBe("lab-v2-director-tool-4");
     expect(LAB_V2_DIRECTOR_CONSTRAINTS.maxSchemaRepairs).toBe(1);
 
     const world = fixtureWorld("corroborated_primary");
