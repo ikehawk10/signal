@@ -286,13 +286,19 @@ describe("Lab V2 model-directed + live adapter integration (mocked)", () => {
         expect(() =>
           assertOpenAiStrictCompatible(formatSchema),
         ).not.toThrow();
-        const argsNode = (
+        const decisionNode = (
           formatSchema as {
-            properties?: { args?: { additionalProperties?: unknown; anyOf?: unknown } };
+            properties?: {
+              decision?: { anyOf?: unknown[] };
+              args?: { additionalProperties?: unknown; anyOf?: unknown };
+            };
           }
-        ).properties?.args;
-        expect(argsNode?.additionalProperties).not.toBe(true);
-        expect(Array.isArray(argsNode?.anyOf)).toBe(true);
+        ).properties?.decision;
+        // Correlated nested union (post tool-3) — not uncorrelated args.anyOf.
+        expect(Array.isArray(decisionNode?.anyOf)).toBe(true);
+        expect(
+          (formatSchema as { properties?: { args?: unknown } }).properties?.args,
+        ).toBeUndefined();
         const turn = scriptedTurns[directorCalls - 1];
         if (!turn) {
           return {
@@ -308,7 +314,9 @@ describe("Lab V2 model-directed + live adapter integration (mocked)", () => {
           };
         }
         return {
-          content: JSON.stringify(turn),
+          content: JSON.stringify({
+            decision: { ...turn, rationale: "integration" },
+          }),
           provider: "heuristic",
           model: "mock-director",
           latencyMs: 1,

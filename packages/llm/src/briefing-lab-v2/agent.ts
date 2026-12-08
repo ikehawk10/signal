@@ -4,6 +4,7 @@
  * HOLD when inference exhausted (no heuristic narrative).
  */
 import {
+  AgentToolNameSchema,
   LabStorySchema,
   LabV2StoryDiagnosticsSchema,
   computeLabV2VerificationLabels,
@@ -45,6 +46,7 @@ import {
   buildLabV2DirectorPrompts,
   createLlmDirector,
   labV2DirectorModelId,
+  type DirectorUnavailableDetails,
 } from "./llm-director.js";
 import {
   MockContentExtractAdapter,
@@ -607,6 +609,37 @@ export async function runInvestigativeAgent(
 
   const directorMode = input.directorMode ?? "llm";
   let directorUnavailableReason: string | undefined;
+  let directorUnavailableDetails: DirectorUnavailableDetails | undefined;
+  const recordDirectorUnavailable = (
+    reason: string,
+    details?: DirectorUnavailableDetails,
+  ) => {
+    directorUnavailableReason = reason;
+    directorUnavailableDetails = details ?? {
+      reason,
+      turn: -1,
+    };
+    if (!details) return;
+    const toolParse = AgentToolNameSchema.safeParse(details.tool);
+    if (!toolParse.success) return;
+    host.state.toolTrace.push({
+      turn: host.state.toolTrace.length,
+      tool: toolParse.data,
+      ok: false,
+      costUsd: 0,
+      billed: false,
+      costKind: "inference",
+      summary: reason,
+      diagnostics: {
+        kind: reason,
+        directorTurn: details.turn,
+        tool: details.tool,
+        zodIssues: details.zodIssues ?? [],
+        redactedContent: details.redactedContent ?? "",
+        repairAttempted: details.repairAttempted === true,
+      },
+    });
+  };
   const director: LabV2AgentDirector =
     input.director ??
     (directorMode === "scripted"
@@ -619,9 +652,7 @@ export async function runInvestigativeAgent(
           storyTitle: input.card.title,
           storySummary: input.card.snippet,
           cacheOnly: input.cacheOnly,
-          onUnavailable: (reason) => {
-            directorUnavailableReason = reason;
-          },
+          onUnavailable: recordDirectorUnavailable,
         }));
 
   const modelId = labV2DirectorModelId();
@@ -756,10 +787,14 @@ export async function runInvestigativeAgent(
     if (!decision) {
       consecutiveNullDecisions += 1;
       if (directorUnavailableReason || consecutiveNullDecisions >= 2) {
+        const issueHint =
+          directorUnavailableDetails?.zodIssues?.[0] != null
+            ? `:zod:${directorUnavailableDetails.zodIssues[0]}`
+            : "";
         return heldResult(
           input,
           budgetPlan,
-          `llm_director_unavailable:${directorUnavailableReason ?? "null_decision"}`,
+          `llm_director_unavailable:${directorUnavailableReason ?? "null_decision"}${issueHint}`,
           host,
         );
       }
