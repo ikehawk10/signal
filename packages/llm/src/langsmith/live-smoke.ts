@@ -33,6 +33,14 @@ export type LiveSmokeGate = {
   reason?: string;
 };
 
+/** Env bag for the live-smoke gate — accepts `process.env` under strict ProcessEnv typings. */
+export type LiveSmokeEnv = {
+  LANGSMITH_SMOKE_AUTHORIZED?: string;
+  LANGSMITH_TRACING?: string;
+  LANGSMITH_API_KEY?: string;
+  [key: string]: string | undefined;
+};
+
 function truthyEnv(raw: string | undefined): boolean {
   const v = (raw ?? "").trim().toLowerCase();
   return v === "1" || v === "true" || v === "yes" || v === "on";
@@ -41,11 +49,9 @@ function truthyEnv(raw: string | undefined): boolean {
 /**
  * Pure gate check — safe to call offline / in tests.
  */
-export function evaluateLiveSmokeAuthorization(env: {
-  LANGSMITH_SMOKE_AUTHORIZED?: string;
-  LANGSMITH_TRACING?: string;
-  LANGSMITH_API_KEY?: string;
-} = process.env): LiveSmokeGate {
+export function evaluateLiveSmokeAuthorization(
+  env: LiveSmokeEnv = process.env,
+): LiveSmokeGate {
   const authorized = truthyEnv(env.LANGSMITH_SMOKE_AUTHORIZED);
   const tracingEnabled = truthyEnv(env.LANGSMITH_TRACING);
   const apiKeyPresent = Boolean((env.LANGSMITH_API_KEY ?? "").trim());
@@ -166,11 +172,7 @@ export async function emitFabricatedSmokeHierarchy(
  * Pass `forceRefuseForTest` / injected tracer only from unit tests.
  */
 export async function runLiveSyntheticLangSmithSmoke(input?: {
-  env?: {
-    LANGSMITH_SMOKE_AUTHORIZED?: string;
-    LANGSMITH_TRACING?: string;
-    LANGSMITH_API_KEY?: string;
-  };
+  env?: LiveSmokeEnv;
   /** Tests only — skip creating a real SDK transport. */
   tracer?: SignalTracer;
   /** Tests only — force the refusal path without env. */
