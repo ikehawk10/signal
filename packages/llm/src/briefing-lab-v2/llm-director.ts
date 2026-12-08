@@ -84,6 +84,10 @@ export type CreateLlmDirectorOptions = {
    * Persist validation / recovery diagnostics (including successful repair).
    * Does not by itself HOLD the story.
    */
+  /**
+   * May return a Promise for async observers (LangSmith); callers that return
+   * sync values (e.g. Array#push) remain valid under the void callback rule.
+   */
   onValidationEvent?: (event: DirectorValidationEvent) => void;
   /** Called when structured parse fails or model returns null — fail closed. */
   onUnavailable?: (
@@ -279,11 +283,22 @@ export function createLlmDirector(
       storySummary: opts?.storySummary ?? input.storySummary ?? "",
     });
 
-    const emitValidation = (event: DirectorValidationEvent) => {
-      opts?.onValidationEvent?.(event);
+    const emitValidation = async (event: DirectorValidationEvent) => {
+      try {
+        const maybe = opts?.onValidationEvent?.(event) as unknown;
+        if (
+          maybe &&
+          typeof maybe === "object" &&
+          typeof (maybe as Promise<unknown>).then === "function"
+        ) {
+          await (maybe as Promise<unknown>);
+        }
+      } catch {
+        // Observability / host diagnostics must never interrupt director flow.
+      }
     };
 
-    const emitUnavailable = (
+    const emitUnavailable = async (
       reason: string,
       extra?: Partial<DirectorUnavailableDetails>,
     ) => {
@@ -292,7 +307,7 @@ export function createLlmDirector(
         turn: input.turn,
         ...extra,
       };
-      emitValidation(details);
+      await emitValidation(details);
       opts?.onUnavailable?.(reason, details);
     };
 
@@ -339,7 +354,7 @@ export function createLlmDirector(
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      emitUnavailable(`inference_reserve_exhausted_director:${msg}`);
+      await emitUnavailable(`inference_reserve_exhausted_director:${msg}`);
       return null;
     }
 
@@ -352,7 +367,7 @@ export function createLlmDirector(
 
     if (!result.content) {
       const reason = result.error ?? "llm_director_empty";
-      emitUnavailable(reason, {
+      await emitUnavailable(reason, {
         redactedContent: undefined,
       });
       return null;
@@ -378,7 +393,7 @@ export function createLlmDirector(
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        emitUnavailable("llm_director_schema_invalid", {
+        await emitUnavailable("llm_director_schema_invalid", {
           tool: parsed.tool,
           attemptedTool: parsed.attemptedTool,
           zodIssues: parsed.zodIssues,
@@ -398,7 +413,7 @@ export function createLlmDirector(
       });
 
       if (!repair.content) {
-        emitUnavailable("llm_director_schema_invalid", {
+        await emitUnavailable("llm_director_schema_invalid", {
           tool: parsed.tool,
           attemptedTool: parsed.attemptedTool,
           zodIssues: parsed.zodIssues,
@@ -411,7 +426,7 @@ export function createLlmDirector(
       const repairedParsed = parseDirectorContent(repair.content);
       if (repairedParsed.ok) {
         // Persist the original validation failure even though recovery succeeded.
-        emitValidation({
+        await emitValidation({
           reason: "llm_director_schema_invalid",
           turn: input.turn,
           tool: parsed.tool,
@@ -424,7 +439,7 @@ export function createLlmDirector(
         return toAgentTurn(repairedParsed.decision);
       }
 
-      emitUnavailable(
+      await emitUnavailable(
         repairedParsed.kind === "json_parse"
           ? "llm_director_parse_error"
           : "llm_director_schema_invalid",
@@ -443,13 +458,13 @@ export function createLlmDirector(
 
     if (!parsed.ok) {
       if (parsed.kind === "json_parse") {
-        emitUnavailable("llm_director_parse_error", {
+        await emitUnavailable("llm_director_parse_error", {
           redactedContent: redactDirectorPayload(result.content),
           repairAttempted: false,
         });
         return null;
       }
-      emitUnavailable("llm_director_schema_invalid", {
+      await emitUnavailable("llm_director_schema_invalid", {
         tool: parsed.tool,
         attemptedTool: parsed.attemptedTool,
         zodIssues: parsed.zodIssues,

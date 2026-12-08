@@ -41,7 +41,10 @@ import {
   type LabV2ExtractFixture,
   type LabV2FixtureWorldId,
 } from "./fixtures.js";
-import { LAB_V2_AGENT_PROMPT_VERSION } from "./constants.js";
+import {
+  LAB_V2_AGENT_PROMPT_VERSION,
+  LAB_V2_DIRECTOR_SCHEMA_VERSION,
+} from "./constants.js";
 import {
   buildLabV2DirectorPrompts,
   createLlmDirector,
@@ -60,6 +63,18 @@ import {
   assessNarrativeLedgerCoverage,
   type SemanticClaimAssessor,
 } from "./semantic.js";
+import type { SignalSpan, SignalTracer } from "../langsmith/tracer.js";
+import {
+  LANGSMITH_SPAN,
+  recordBudgetExhaustion,
+  recordDirectorValidationEvent,
+  recordPublishHoldDecision,
+  recordRecoveryAttempt,
+  recordStateTransition,
+  recordToolResult,
+  spanNameForTool,
+  withSpan,
+} from "../langsmith/instrumentation.js";
 
 export { LAB_V2_AGENT_PROMPT_VERSION };
 
@@ -515,6 +530,13 @@ export type RunInvestigativeAgentInput = {
     CreateLlmDirectorOptions,
     "completeJsonImpl" | "maxSchemaRepairs"
   >;
+  /**
+   * Optional LangSmith observability. Disabled tracers are no-ops.
+   * Tracing never gates execution, spend, or publication.
+   */
+  tracer?: SignalTracer;
+  /** Parent span (typically story span from Lab edition trace). */
+  parentSpan?: SignalSpan;
 };
 
 export async function runInvestigativeAgent(
@@ -618,11 +640,53 @@ export async function runInvestigativeAgent(
 
   const host = new LabV2ToolHost(state, hostOpts);
 
+  const parentSpan = input.parentSpan ?? null;
+  let agentSpan: SignalSpan | null = null;
+  try {
+    if (parentSpan) {
+      agentSpan = await parentSpan.child({
+        name: LANGSMITH_SPAN.investigativeAgent,
+        runType: "chain",
+        inputs: {
+          storyId: input.card.id,
+          title: input.card.title,
+          researchEngine: "v2",
+        },
+        metadata: {
+          storyId: input.card.id,
+          researchEngine: "v2",
+          promptVersion: LAB_V2_AGENT_PROMPT_VERSION,
+          schemaVersion: LAB_V2_DIRECTOR_SCHEMA_VERSION,
+        },
+        tags: ["investigative-agent", "v2"],
+      });
+    } else if (input.tracer?.enabled) {
+      agentSpan = await input.tracer.startSpan({
+        name: LANGSMITH_SPAN.investigativeAgent,
+        runType: "chain",
+        inputs: {
+          storyId: input.card.id,
+          title: input.card.title,
+          researchEngine: "v2",
+        },
+        metadata: {
+          storyId: input.card.id,
+          researchEngine: "v2",
+          promptVersion: LAB_V2_AGENT_PROMPT_VERSION,
+          schemaVersion: LAB_V2_DIRECTOR_SCHEMA_VERSION,
+        },
+        tags: ["investigative-agent", "v2"],
+      });
+    }
+  } catch {
+    agentSpan = null;
+  }
+
   const directorMode = input.directorMode ?? "llm";
   const usingBuiltinLlmDirector = !input.director && directorMode === "llm";
   let directorUnavailableReason: string | undefined;
   let directorUnavailableDetails: DirectorUnavailableDetails | undefined;
-  const pushDirectorDiagnostics = (event: DirectorValidationEvent) => {
+  const pushDirectorDiagnostics = async (event: DirectorValidationEvent) => {
     const toolParse = AgentToolNameSchema.safeParse(
       event.tool ?? event.attemptedTool,
     );
@@ -649,6 +713,20 @@ export async function runInvestigativeAgent(
         recovered: event.recovered === true,
         repairDeniedReason: event.repairDeniedReason,
       },
+    });
+    await recordDirectorValidationEvent(agentSpan, {
+      reason: event.reason,
+      turn: event.turn,
+      tool: event.tool,
+      attemptedTool: event.attemptedTool,
+      zodIssues: event.zodIssues,
+      redactedContent: event.redactedContent,
+      repairAttempted: event.repairAttempted,
+      recovered: event.recovered,
+      repairDeniedReason: event.repairDeniedReason,
+      schemaVersion: LAB_V2_DIRECTOR_SCHEMA_VERSION,
+      promptVersion: LAB_V2_AGENT_PROMPT_VERSION,
+      model: labV2DirectorModelId(),
     });
   };
   const recordDirectorUnavailable = (
@@ -802,25 +880,50 @@ export async function runInvestigativeAgent(
           );
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          return heldResult(
+          await recordBudgetExhaustion(agentSpan, {
+            kind: "inference",
+            reason: `inference_reserve_exhausted_director:${msg}`,
+          });
+          return await finishHeld(
             input,
             budgetPlan,
             `inference_reserve_exhausted_director:${msg}`,
             host,
+            agentSpan,
           );
         }
       }
 
       try {
-        decision = await director({
-          turn,
-          stateSummary,
-          openQuestions,
-          availableDocuments,
-          lastTool: host.state.lastTool,
-          storyTitle: input.card.title,
-          storySummary: input.card.snippet,
-        });
+        decision = await withSpan(
+          agentSpan,
+          {
+            name: LANGSMITH_SPAN.directorDecision,
+            runType: "llm",
+            inputs: {
+              turn,
+              openQuestionCount: openQuestions.length,
+              lastTool: host.state.lastTool,
+            },
+            metadata: {
+              storyId: input.card.id,
+              model: modelId,
+              promptVersion: LAB_V2_AGENT_PROMPT_VERSION,
+              schemaVersion: LAB_V2_DIRECTOR_SCHEMA_VERSION,
+            },
+            tags: ["director"],
+          },
+          async () =>
+            director({
+              turn,
+              stateSummary,
+              openQuestions,
+              availableDocuments,
+              lastTool: host.state.lastTool,
+              storyTitle: input.card.title,
+              storySummary: input.card.snippet,
+            }),
+        );
       } finally {
         if (reserved > 0 && input.combinedBudget) {
           input.combinedBudget.release(reserved);
@@ -835,13 +938,31 @@ export async function runInvestigativeAgent(
           directorUnavailableDetails?.zodIssues?.[0] != null
             ? `:zod:${directorUnavailableDetails.zodIssues[0]}`
             : "";
-        return heldResult(
+        await recordRecoveryAttempt(agentSpan, {
+          reason: directorUnavailableReason ?? "null_decision",
+          attempt: consecutiveNullDecisions,
+          outcome: "held",
+          details: {
+            zodIssues: directorUnavailableDetails?.zodIssues,
+            repairAttempted: directorUnavailableDetails?.repairAttempted,
+            attemptedTool: directorUnavailableDetails?.attemptedTool,
+            tool: directorUnavailableDetails?.tool,
+            repairDeniedReason: directorUnavailableDetails?.repairDeniedReason,
+          },
+        });
+        return await finishHeld(
           input,
           budgetPlan,
           `llm_director_unavailable:${directorUnavailableReason ?? "null_decision"}${issueHint}`,
           host,
+          agentSpan,
         );
       }
+      await recordRecoveryAttempt(agentSpan, {
+        reason: directorUnavailableReason ?? "null_decision",
+        attempt: consecutiveNullDecisions,
+        outcome: "retry",
+      });
       turn += 1;
       continue;
     }
@@ -896,18 +1017,80 @@ export async function runInvestigativeAgent(
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        return heldResult(
+        await recordBudgetExhaustion(agentSpan, {
+          kind: "inference",
+          reason: `inference_reserve_exhausted_${decision.tool}:${msg}`,
+        });
+        return await finishHeld(
           input,
           budgetPlan,
           `inference_reserve_exhausted_${decision.tool}:${msg}`,
           host,
+          agentSpan,
         );
       }
     }
 
+    await recordStateTransition(agentSpan, {
+      from: host.state.lastTool ?? "start",
+      to: decision.tool,
+      turn,
+      tool: decision.tool,
+    });
+
     let result;
     try {
-      result = await host.execute(decision.tool, args);
+      result = await withSpan(
+        agentSpan,
+        {
+          name: spanNameForTool(decision.tool),
+          runType:
+            decision.tool === "search_web" || decision.tool === "extract_content"
+              ? "retriever"
+              : decision.tool === "write_narrative" ||
+                  decision.tool === "verify_claims"
+                ? "llm"
+                : "tool",
+          inputs: {
+            tool: decision.tool,
+            args,
+            turn,
+          },
+          metadata: {
+            storyId: input.card.id,
+            researchEngine: "v2",
+          },
+          tags: ["tool", decision.tool],
+        },
+        async (toolSpan) => {
+          const executed = await host.execute(decision.tool, args);
+          await recordToolResult(toolSpan, {
+            tool: decision.tool,
+            ok: executed.ok,
+            costUsd: executed.costUsd,
+            billed: executed.billed,
+            costKind:
+              decision.tool === "search_web"
+                ? "search"
+                : decision.tool === "extract_content"
+                  ? "extract"
+                  : decision.tool === "verify_claims" ||
+                      decision.tool === "write_narrative"
+                    ? "inference"
+                    : "none",
+            diagnostics: executed.diagnostics as
+              | Record<string, unknown>
+              | undefined,
+            error: executed.ok
+              ? undefined
+              : String(
+                  (executed.diagnostics as { error?: string } | undefined)
+                    ?.error ?? "tool_failed",
+                ),
+          });
+          return executed;
+        },
+      );
     } finally {
       if (stageReserved > 0 && input.combinedBudget) {
         input.combinedBudget.release(stageReserved);
@@ -960,7 +1143,7 @@ export async function runInvestigativeAgent(
   }
 
   if (host.state.holdReason) {
-    return heldResult(input, budgetPlan, host.state.holdReason, host);
+    return await finishHeld(input, budgetPlan, host.state.holdReason, host, agentSpan);
   }
 
   // Publication gates validate the finished narrative's consequential claims —
@@ -993,33 +1176,45 @@ export async function runInvestigativeAgent(
   }
 
   if (!host.state.narrative.body) {
-    return heldResult(
+    return await finishHeld(
       input,
       budgetPlan,
       "narrative_missing_hold_no_heuristic",
       host,
+      agentSpan,
     );
   }
 
   // Independent semantic coverage: missing / contradicted / unsupported block publication.
   // Live path requires assessor `supported` per assertion — deterministic cannot upgrade.
-  const coverage = await assessNarrativeLedgerCoverage({
-    body: host.state.narrative.body,
-    claimLedger: host.state.claimLedger,
-    assessor: host.semanticAssessor,
-    requireAssessor: hostOpts.primaryMode === "live",
-  });
+  const coverage = await withSpan(
+    agentSpan,
+    {
+      name: LANGSMITH_SPAN.verifyClaims,
+      runType: "chain",
+      inputs: { phase: "narrative_coverage" },
+      tags: ["semantic-coverage"],
+    },
+    async () =>
+      assessNarrativeLedgerCoverage({
+        body: host.state.narrative.body ?? "",
+        claimLedger: host.state.claimLedger,
+        assessor: host.semanticAssessor,
+        requireAssessor: hostOpts.primaryMode === "live",
+      }),
+  );
   if (!coverage.covered) {
     const parts = [
       ...coverage.contradicted.map((m) => `contradicted:${m.slice(0, 48)}`),
       ...coverage.missing.map((m) => `missing:${m.slice(0, 48)}`),
       ...coverage.unsupported.map((m) => `unsupported:${m.slice(0, 48)}`),
     ];
-    return heldResult(
+    return await finishHeld(
       input,
       budgetPlan,
       `narrative_claim_coverage_failed:${parts.join("|")}`,
       host,
+      agentSpan,
     );
   }
 
@@ -1102,6 +1297,31 @@ export async function runInvestigativeAgent(
     ),
   });
 
+  await recordPublishHoldDecision(agentSpan, {
+    decision: "publish",
+    evidenceStatus: story.evidenceStatus,
+    verificationLabels: labels as unknown as Record<string, unknown>,
+  });
+  try {
+    await agentSpan?.end({
+      outputs: {
+        held: false,
+        evidenceStatus: story.evidenceStatus,
+        searchCostUsd: host.state.costs.searchCostUsd,
+        extractCostUsd: host.state.costs.extractCostUsd,
+      },
+      status: "ok",
+      metadata: {
+        storyId: input.card.id,
+        researchEngine: "v2",
+        tavilySearchCostUsd: host.state.costs.searchCostUsd,
+        tavilyExtractCostUsd: host.state.costs.extractCostUsd,
+      },
+    });
+  } catch {
+    /* fail-open */
+  }
+
   return {
     packet: host.state.packet,
     story,
@@ -1109,6 +1329,30 @@ export async function runInvestigativeAgent(
     budgetPlan,
     held: false,
   };
+}
+
+async function finishHeld(
+  input: RunInvestigativeAgentInput,
+  budgetPlan: LabV2BudgetPlan,
+  holdReason: string,
+  host: LabV2ToolHost | undefined,
+  agentSpan: SignalSpan | null,
+): Promise<InvestigativeAgentResult> {
+  await recordPublishHoldDecision(agentSpan, {
+    decision: "hold",
+    reason: holdReason,
+  });
+  try {
+    await agentSpan?.end({
+      outputs: { held: true, holdReason },
+      error: holdReason,
+      status: "hold",
+      metadata: { storyId: input.card.id, researchEngine: "v2" },
+    });
+  } catch {
+    /* fail-open */
+  }
+  return heldResult(input, budgetPlan, holdReason, host);
 }
 
 function heldResult(

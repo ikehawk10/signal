@@ -95,6 +95,16 @@ import {
   runInvestigativeAgent,
 } from "./briefing-lab-v2/index.js";
 import { FixtureResearchProvider } from "./research/providers/fixture.js";
+import {
+  resolveSignalTracer,
+  type SignalSpan,
+  type SignalTracer,
+} from "./langsmith/tracer.js";
+import {
+  LANGSMITH_SPAN,
+  startEditionTrace,
+  withSpan,
+} from "./langsmith/instrumentation.js";
 
 export const BRIEFING_LAB_PROMPT_VERSION = "signal-briefing-lab-v3";
 
@@ -351,6 +361,11 @@ export interface RunBriefingLabOptions {
     extractAdapter?: import("./briefing-lab-v2/extract.js").ContentExtractPort;
     semanticAssessor?: import("./briefing-lab-v2/semantic.js").SemanticClaimAssessor;
   };
+  /**
+   * Optional LangSmith tracer. When omitted, resolves from env (disabled by
+   * default). Tracing is observational only — never gates spend or publication.
+   */
+  tracer?: SignalTracer;
 }
 
 /**
@@ -1300,6 +1315,24 @@ export async function runBriefingLab(
   const structuralNotes: string[] = [];
   const llmNotes: string[] = [];
   const synthesisMethods: Record<string, LabStageMethod> = {};
+  const tracer = resolveSignalTracer(opts.tracer);
+  let editionSpan: SignalSpan | null = null;
+  try {
+    editionSpan = await startEditionTrace(tracer, {
+      editionId: dump.edition?.id,
+      experimentId: opts.experiment,
+      researchEngine,
+    });
+  } catch {
+    editionSpan = null;
+  }
+  if (tracer.config.disabledReason) {
+    structuralNotes.push(`langsmith:${tracer.config.disabledReason}`);
+  } else if (tracer.enabled) {
+    structuralNotes.push(
+      `langsmith:enabled:project=${tracer.config.projectName}:env=${tracer.config.deploymentEnv}`,
+    );
+  }
 
   const paidEditorialMode = allowPaidInference || cacheOnly;
   if (paidEditorialMode) {
@@ -1622,6 +1655,29 @@ export async function runBriefingLab(
   // edition-review are not restored from disk.
   structuralNotes.push("checkpoint_recovery_scope:per_story_only");
 
+  try {
+    await withSpan(
+      editionSpan,
+      {
+        name: LANGSMITH_SPAN.storySelection,
+        runType: "chain",
+        inputs: {
+          selectedCount: slate.selected.length,
+          deferredCount: slate.deferred?.length ?? 0,
+          method: slateMethod.method,
+        },
+        metadata: {
+          experimentId: opts.experiment,
+          researchEngine,
+        },
+        tags: ["slate", "prioritization"],
+      },
+      async () => undefined,
+    );
+  } catch {
+    /* fail-open */
+  }
+
   const draftStories: LabStory[] = [];
   const usedPackets = new Map<string, EvidencePacket>(cachedPackets);
   const v2DiagnosticsByStory: Record<string, unknown> = {};
@@ -1692,6 +1748,29 @@ export async function runBriefingLab(
         `v2_adapters:${v2Adapters.mode}:extract=${v2Adapters.extractAdapter.id}:semantic=${v2Adapters.semanticAssessor instanceof Object ? v2Adapters.semanticAssessor.constructor.name : "unknown"}`,
       );
 
+      let storySpan: SignalSpan | null = null;
+      try {
+        if (editionSpan) {
+          storySpan = await editionSpan.child({
+            name: LANGSMITH_SPAN.story,
+            runType: "chain",
+            inputs: {
+              storyId: card.id,
+              title: card.title,
+              rank: item.rank,
+            },
+            metadata: {
+              storyId: card.id,
+              experimentId: opts.experiment,
+              researchEngine: "v2",
+            },
+            tags: ["story", "v2"],
+          });
+        }
+      } catch {
+        storySpan = null;
+      }
+
       const agentResult = await runInvestigativeAgent({
         card,
         slateItem: item,
@@ -1716,7 +1795,28 @@ export async function runBriefingLab(
         directorMode: opts.v2AgentOverrides?.directorMode,
         worldId: opts.v2AgentOverrides?.worldIdByStoryId?.[card.id],
         cacheOnly: cacheOnly || undefined,
+        tracer,
+        parentSpan: storySpan ?? undefined,
       });
+      try {
+        await storySpan?.end({
+          outputs: {
+            held: agentResult.held,
+            holdReason: agentResult.story.holdReason,
+            evidenceStatus: agentResult.story.evidenceStatus,
+          },
+          status: agentResult.held ? "hold" : "ok",
+          error: agentResult.held ? agentResult.story.holdReason : undefined,
+          metadata: {
+            storyId: card.id,
+            researchEngine: "v2",
+            tavilySearchCostUsd: agentResult.diagnostics.costs.searchCostUsd,
+            tavilyExtractCostUsd: agentResult.diagnostics.costs.extractCostUsd,
+          },
+        });
+      } catch {
+        /* fail-open */
+      }
       if (agentResult.packet) usedPackets.set(card.id, agentResult.packet);
       v2DiagnosticsByStory[card.id] = agentResult.diagnostics;
       v2ExtractSpendUsd += agentResult.diagnostics.costs.extractCostUsd;
@@ -2126,6 +2226,20 @@ export async function runBriefingLab(
 
   let editionReview: LabEditionReview;
   let reviewMethod: LabStageMethod;
+  let reviewSpan: SignalSpan | null = null;
+  try {
+    if (editionSpan) {
+      reviewSpan = await editionSpan.child({
+        name: LANGSMITH_SPAN.editorialReview,
+        runType: "chain",
+        inputs: { draftCount: gated.length },
+        metadata: { experimentId: opts.experiment, researchEngine },
+        tags: ["editorial-review"],
+      });
+    }
+  } catch {
+    reviewSpan = null;
+  }
   if (useLlm) {
     const reviewReq = buildLabReviewRequest(gated);
     const reviewReserve =
@@ -2194,6 +2308,18 @@ export async function runBriefingLab(
     editionReview = heuristicEditionReview(gated, prefs);
     reviewMethod = stageMethod("heuristic");
     structuralNotes.push("review:heuristic");
+  }
+  try {
+    await reviewSpan?.end({
+      outputs: {
+        keptCount: editionReview.keptIds.length,
+        removedCount: editionReview.removed.length,
+        method: reviewMethod.method,
+      },
+      status: "ok",
+    });
+  } catch {
+    /* fail-open */
   }
 
   const keptSet = new Set(editionReview.keptIds);
@@ -2411,6 +2537,27 @@ export async function runBriefingLab(
   });
 
   persistLabArtifacts(opts.outDir, result);
+
+  try {
+    await editionSpan?.end({
+      outputs: {
+        publishedCount: publishedStories.length,
+        heldOrRemoved:
+          draftStories.length - publishedStories.length,
+        researchEngine,
+        completionStatus,
+      },
+      status: completionStatus.startsWith("failed") ? "error" : "ok",
+      metadata: {
+        experimentId: opts.experiment,
+        researchEngine,
+        editionId: dump.edition?.id,
+      },
+    });
+    await tracer.flush();
+  } catch {
+    /* fail-open */
+  }
 
   let experimentCompare: LabExperimentCompare | undefined;
   if (opts.compareWith) {
