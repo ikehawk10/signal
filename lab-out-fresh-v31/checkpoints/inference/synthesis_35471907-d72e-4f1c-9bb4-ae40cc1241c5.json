@@ -1,0 +1,77 @@
+{
+  "stage": "synthesis",
+  "storyId": "35471907-d72e-4f1c-9bb4-ae40cc1241c5",
+  "fingerprint": "5990160b23c4b6a8",
+  "packetFingerprint": "4b029b44c92a116e",
+  "promptVersion": "signal-briefing-lab-v3",
+  "model": "openai:gpt-6.2-sol",
+  "savedAt": "2026-12-08T17:01:29.650Z",
+  "story": {
+    "id": "35471907-d72e-4f1c-9bb4-ae40cc1241c5",
+    "rank": 7,
+    "headline": "U.S. exchanges prepare for 23-hour stock trading, with launch timing unverified",
+    "facts": "On Dec. 3, 2026, Bloomberg reported that U.S. stock exchanges were preparing to extend trading to 23 hours a day, citing demand from Asian investors and American day traders and the example of always-open crypto markets. InvestorsHub, writing on Yahoo Finance, described a five-day-a-week schedule intended to let investors respond sooner to news outside regular U.S. market hours. Bloomberg reported that critics warned thin overnight liquidity could amplify price swings, while InvestorsHub highlighted concerns about operating costs and risk management.",
+    "interpretation": "The trade-off is access versus execution. Longer hours could let investors in Asia trade at more convenient times and give investors elsewhere a chance to act on news before the regular session opens. But if few buyers and sellers show up overnight, investors could face wider bid-ask spreads and sharper price moves. Being able to trade sooner does not necessarily mean getting a better price.",
+    "uncertainty": "No exchange filing or regulatory decision was available in the material reviewed, so it is not possible to establish which exchanges have formally proposed changes, what regulators have approved, or when investors could use the expanded hours. A Dec. 6 DRM News video described a launch, but that account does not establish which venues went live or when.",
+    "implications": "Watch for exchange filings and regulatory decisions that distinguish proposed schedules from approved hours and firm launch dates. If overnight sessions go live, compare their bid-ask spreads and the volume available at quoted prices with the regular session to see whether the added access offers investors useful trading conditions.",
+    "uncertaintyNotes": [],
+    "theme": "Near-round-the-clock U.S. stock trading",
+    "groupId": "market-structure",
+    "whyIncluded": "A longer trading day could make U.S. stocks easier to access across time zones, but the value to investors depends on which venues actually launch and how much liquidity they attract overnight.",
+    "sourcesUsed": [
+      "doc_df994d70e3bd",
+      "doc_a59b2ee5cf37",
+      "doc_04eb911f3521"
+    ],
+    "factualClaims": [
+      {
+        "text": "On Dec. 3, 2026, Bloomberg reported that U.S. stock exchanges were preparing for 23-hour trading days, citing Asian investor demand, American day traders and always-open crypto markets.",
+        "sourceIds": [
+          "doc_df994d70e3bd"
+        ]
+      },
+      {
+        "text": "InvestorsHub described a 23-hour schedule five days a week intended to let investors respond faster to developments outside regular U.S. market hours.",
+        "sourceIds": [
+          "doc_a59b2ee5cf37"
+        ]
+      },
+      {
+        "text": "Bloomberg reported warnings that thin overnight liquidity could amplify volatility; InvestorsHub reported concerns about operating costs and risk management.",
+        "sourceIds": [
+          "doc_df994d70e3bd",
+          "doc_a59b2ee5cf37"
+        ]
+      },
+      {
+        "text": "A DRM News video posted Dec. 6, 2026, characterized the change as a launch without identifying in the available excerpt which exchanges went live or when.",
+        "sourceIds": [
+          "doc_04eb911f3521"
+        ]
+      }
+    ],
+    "citations": [
+      {
+        "label": "Bloomberg — Wall Street Is Preparing for a Stock Market That Never Sleeps",
+        "url": "https://www.bloomberg.com/news/features/2026-12-03/us-stock-exchanges-prepare-for-23-hour-trading-as-wall-street-warns-of-risks"
+      },
+      {
+        "label": "InvestorsHub via Yahoo Finance — 23-hour trading plans and operational risks",
+        "url": "https://finance.yahoo.com/markets/stocks/articles/us-stock-exchanges-prepare-23-105340992.html"
+      },
+      {
+        "label": "DRM News — Dec. 6 video describing a launch",
+        "url": "https://www.youtube.com/watch?v=YMewcqMh-DI"
+      }
+    ],
+    "packetId": "pkt_28f3dbef05f9b9b4",
+    "evidenceStatus": "insufficient_evidence",
+    "accuracyGate": "fail",
+    "accuracyGateReasons": [],
+    "plausibility": "fail",
+    "plausibilityReasons": [],
+    "removedByEditionReview": false,
+    "researchEngine": "v1"
+  },
+  "recoveryScope": "per_story_synthesis"
+}

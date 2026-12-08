@@ -1,0 +1,52 @@
+{
+  "readOnly": true,
+  "paidCallsExecuted": false,
+  "lockedSlate": true,
+  "storyCount": 3,
+  "ledgerSource": "unified:production_db+file:read_only",
+  "historicalSearchSpentUsd": 1.84,
+  "cumulativeSearchLimitUsd": 2.3,
+  "cumulativeSearchRemainingUsd": 0.46,
+  "combinedLimitUsd": 0.75,
+  "editionSearchCapUsd": 0.45,
+  "projected": {
+    "searchWorstCaseUsd": 0.09,
+    "inferenceWorstCaseUsd": 0.094324,
+    "totalWorstCaseUsd": 0.184324,
+    "perStorySearchReserveUsd": 0.03,
+    "stages": [
+      {
+        "stage": "synthesis:cd3d14db-9a24-4677-b0dd-962c917ee446",
+        "estimatedUsd": 0.022438
+      },
+      {
+        "stage": "synthesis:6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+        "estimatedUsd": 0.027274
+      },
+      {
+        "stage": "synthesis:89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+        "estimatedUsd": 0.02237
+      },
+      {
+        "stage": "edition_review",
+        "estimatedUsd": 0.022242
+      }
+    ]
+  },
+  "canDispatchPaidSearch": true,
+  "canAffordProjectedCombined": true,
+  "notes": [
+    "locked_slate:3_stories",
+    "slate_inference:skipped_locked_from_experiment_a",
+    "preflight:read_only:no_paid_calls"
+  ],
+  "reconcileNotes": [
+    "unified_ledger_inspect:primary_entries=184:secondary_entries=84:secondary_only=0:shared=84:union_search=$1.840000",
+    "unified_ledger:read_only:no_persist",
+    "unified_ledger:authoritative=production:drizzle_cost_stage_ledger:mode=read_only_in_memory_union",
+    "search_history:production:drizzle_cost_stage_ledger=1.840000",
+    "search_history:file:SIGNAL_DATA_DIR/cost-ledger/cost-stage-ledger.json=0.840000",
+    "search_ledger_sum_divergence:file=$0.8400:db=$1.8400:using_unified_union_by_id",
+    "search_history:unified_union=1.840000"
+  ]
+}

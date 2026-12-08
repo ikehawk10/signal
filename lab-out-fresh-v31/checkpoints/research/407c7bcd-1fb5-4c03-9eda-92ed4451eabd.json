@@ -1,0 +1,247 @@
+{
+  "storyId": "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+  "fingerprint": "b0c57140a77b9158",
+  "packetFingerprint": "e4cb84d53e6fdb69",
+  "savedAt": "2026-12-05T02:15:25.029Z",
+  "originalSearchCostUsd": 0.05,
+  "outcome": {
+    "storyId": "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+    "dispatchMode": "live",
+    "providerId": "tavily",
+    "cacheHit": false,
+    "searchCostUsd": 0.05,
+    "documentCount": 7,
+    "sufficiency": "partial",
+    "usableEvidence": true,
+    "warnings": [
+      "research_document_limit"
+    ],
+    "packetId": "pkt_bef70954f71a2607",
+    "synthesisSkipped": false
+  },
+  "packet": {
+    "packetId": "pkt_bef70954f71a2607",
+    "eventId": "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+    "durableEventKey": "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+    "researchObjectives": [
+      "Locate primary or authoritative reporting on the event",
+      "Retrieve independent reporting from distinct publishers",
+      "Identify relevant historical context",
+      "Search for conflicting evidence and dissenting interpretations",
+      "Establish the core development and dated timeline",
+      "Locate primary documents and original reporting",
+      "Investigate consequential evidence gaps and open questions"
+    ],
+    "queriesExecuted": [
+      {
+        "id": "q_d8f727a6fe69",
+        "text": "Russia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador's home official OR primary source",
+        "objective": "Locate primary or authoritative reporting on the event",
+        "resultCount": 5
+      },
+      {
+        "id": "q_a0655b9aaaa2",
+        "text": "Russia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador's home reporting analysis",
+        "objective": "Retrieve independent reporting from distinct publishers",
+        "resultCount": 5
+      },
+      {
+        "id": "q_a58ee1b4fae1",
+        "text": "Russia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador's home historical context previous",
+        "objective": "Identify relevant historical context",
+        "resultCount": 5
+      },
+      {
+        "id": "q_7e626ddadb8b",
+        "text": "Russia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador's home dispute OR deny OR contradict OR criticism OR skepticism",
+        "objective": "Search for conflicting evidence and dissenting interpretations",
+        "resultCount": 5
+      }
+    ],
+    "documents": [
+      {
+        "id": "doc_51d7c1526c57",
+        "url": "https://www.yahoo.com/news/world/articles/russia-warns-diplomats-flee-kyiv-212828750.html",
+        "title": "Russia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador's home",
+        "publisher": "yahoo.com",
+        "retrievedAt": "2026-12-05T02:15:13.087Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "yahoo.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "96a41fe71519e0ef",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_6f88e3d1688e",
+        "url": "https://www.wfiwradio.com/2026/12/01/russia-warns-diplomats-to-flee-kyiv-as-deadly-daylight-strike-damages-uk-ambassadors-home",
+        "title": "Russia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador’s home | WFIW FM / WFIW AM / WOKZ-FM",
+        "publisher": "wfiwradio.com",
+        "retrievedAt": "2026-12-05T02:15:13.087Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "wfiwradio.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "ed5425b24e98fc30",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_a0ccbe35b183",
+        "url": "https://www.wwbl.com/2026/12/01/russia-warns-diplomats-to-flee-kyiv-as-deadly-daylight-strike-damages-uk-ambassadors-home",
+        "title": "Russia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador’s home | The Bullet",
+        "publisher": "wwbl.com",
+        "retrievedAt": "2026-12-05T02:15:13.087Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "wwbl.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "8c64fa36c1474043",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_69d62d7e8033",
+        "url": "https://www.aol.co.uk/articles/russia-warns-diplomats-flee-kyiv-212828000.html",
+        "title": "Russia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador's home - AOL",
+        "publisher": "aol.co.uk",
+        "retrievedAt": "2026-12-05T02:15:13.087Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "aol.co.uk",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "5bc27fd9f8759b27",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_fe53a1d13420",
+        "url": "https://www.wzdm.com/2026/12/01/russia-warns-diplomats-to-flee-kyiv-as-deadly-daylight-strike-damages-uk-ambassadors-home",
+        "title": "Russia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador’s home | Wisdom 92.1",
+        "publisher": "wzdm.com",
+        "retrievedAt": "2026-12-05T02:15:13.087Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "wzdm.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "c8445b4cbb74d3ef",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_5d6680690fb4",
+        "url": "https://www.latintimes.com/russia-urges-diplomats-leave-kyiv-after-strike-602123",
+        "title": "Moscow Tells Diplomats: Leave Kyiv Now After Strike Hits UK Envoy's Home",
+        "publisher": "latintimes.com",
+        "retrievedAt": "2026-12-05T02:15:17.394Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "latintimes.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "016a2eedbd002604",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_bcd5a72995a5",
+        "url": "https://www.perspectify.com/article/960114078/russia-warns-diplomats-to-flee-kyiv-as-deadly-daylight-strike-damages-uk-ambassadors-home",
+        "title": "Russia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador’s home | Perspectify",
+        "publisher": "perspectify.com",
+        "retrievedAt": "2026-12-05T02:15:22.792Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "perspectify.com",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "c344fffc3fde4a23",
+        "provider": "tavily"
+      }
+    ],
+    "excerpts": [
+      {
+        "id": "ex_84ea3b80820d",
+        "sourceDocumentId": "doc_51d7c1526c57",
+        "text": "In a May statement posted on Telegram, Russia's Foreign Ministry had first warned foreign nationals, including \"staff of diplomatic missions and representative offices of international organisations,\" to leave the city as soon as possible.\n\nAt the time, Russia also urged residents of the Ukrainian capital not to approach \"the military and administrative infrastructure facilities of the Zelensky regime.\" [...] The Russian Embassy in London also issued a warning on X, citing an intensified campaign against what it described as Ukraine's military infrastructure.\n\n\"The British side was also reminded that, as early as May, @mfa\\_russia had advised the entire diplomatic corps and all foreign nationals to leave Kiev, as the Russian Armed Forces had shifted to systematic strikes on Ukraine's military infrastructure,\" the embassy wrote. [...] Russia fired four ballistic missiles, 36 cruise missiles and nearly 100 drones in an attack that killed six people and wounded dozens more, according to The Associated Press. British Ambassador Neil Crompton said no one was injured when shrapnel struck his Kyiv residence.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:13.087Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_e840cf518c53",
+        "sourceDocumentId": "doc_6f88e3d1688e",
+        "text": "The Russian Embassy in London also issued a warning on X, citing an intensified campaign against what it described as Ukraine’s military infrastructure.\n\n“The British side was also reminded that, as early as May, @mfa\\_russia had advised the entire diplomatic corps and all foreign nationals to leave Kiev, as the Russian Armed Forces had shifted to systematic strikes on Ukraine’s military infrastructure,” the embassy wrote. [...] In a May statement posted on Telegram, Russia’s Foreign Ministry had first warned foreign nationals, including “staff of diplomatic missions and representative offices of international organisations,” to leave the city as soon as possible.\n\nAt the time, Russia also urged residents of the Ukrainian capital not to approach “the military and administrative infrastructure facilities of the Zelensky regime.” [...] Ukrainian Foreign Minister Andrii Sybiha also urged the international community to condemn the damage to the British ambassador’s residence.\n\n“We know that just as the British did not yield during the Blitz more than eight decades ago, Ukrainians will not yield to Putin’s terror today,” Sybiha wrote on X.\n\nFox News Digital has reached out to the Ministry of Defense for comment.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:13.087Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_00e2b7096683",
+        "sourceDocumentId": "doc_a0ccbe35b183",
+        "text": "The Russian Embassy in London also issued a warning on X, citing an intensified campaign against what it described as Ukraine’s military infrastructure.\n\n“The British side was also reminded that, as early as May, @mfa\\_russia had advised the entire diplomatic corps and all foreign nationals to leave Kiev, as the Russian Armed Forces had shifted to systematic strikes on Ukraine’s military infrastructure,” the embassy wrote. [...] In a May statement posted on Telegram, Russia’s Foreign Ministry had first warned foreign nationals, including “staff of diplomatic missions and representative offices of international organisations,” to leave the city as soon as possible.\n\nAt the time, Russia also urged residents of the Ukrainian capital not to approach “the military and administrative infrastructure facilities of the Zelensky regime.” [...] Ukrainian Foreign Minister Andrii Sybiha also urged the international community to condemn the damage to the British ambassador’s residence.\n\n“We know that just as the British did not yield during the Blitz more than eight decades ago, Ukrainians will not yield to Putin’s terror today,” Sybiha wrote on X.\n\nFox News Digital has reached out to the Ministry of Defense for comment.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:13.087Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_ae2e7cdeccb8",
+        "sourceDocumentId": "doc_69d62d7e8033",
+        "text": "In a May statement posted on Telegram, Russia’s Foreign Ministry had first warned foreign nationals, including \"staff of diplomatic missions and representative offices of international organisations,\" to leave the city as soon as possible.\n\nAt the time, Russia also urged residents of the Ukrainian capital not to approach \"the military and administrative infrastructure facilities of the Zelensky regime.\" [...] The Russian Embassy in London also issued a warning on X, citing an intensified campaign against what it described as Ukraine’s military infrastructure.\n\n\"The British side was also reminded that, as early as May, @mfa\\_russia had advised the entire diplomatic corps and all foreign nationals to leave Kiev, as the Russian Armed Forces had shifted to systematic strikes on Ukraine’s military infrastructure,\" the embassy wrote. [...] Ukrainian Foreign Minister Andrii Sybiha also urged the international community to condemn the damage to the British ambassador’s residence.\n\nClick Here To Download The Fox News App\n\n\"We know that just as the British did not yield during the Blitz more than eight decades ago, Ukrainians will not yield to Putin’s terror today,\" Sybiha wrote on X.\n\nFox News Digital has reached out to the Ministry of Defense for comment.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:13.087Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_b9318980da4d",
+        "sourceDocumentId": "doc_fe53a1d13420",
+        "text": "The Russian Embassy in London also issued a warning on X, citing an intensified campaign against what it described as Ukraine’s military infrastructure.\n\n“The British side was also reminded that, as early as May, @mfa\\_russia had advised the entire diplomatic corps and all foreign nationals to leave Kiev, as the Russian Armed Forces had shifted to systematic strikes on Ukraine’s military infrastructure,” the embassy wrote. [...] In a May statement posted on Telegram, Russia’s Foreign Ministry had first warned foreign nationals, including “staff of diplomatic missions and representative offices of international organisations,” to leave the city as soon as possible.\n\nAt the time, Russia also urged residents of the Ukrainian capital not to approach “the military and administrative infrastructure facilities of the Zelensky regime.” [...] Ukrainian Foreign Minister Andrii Sybiha also urged the international community to condemn the damage to the British ambassador’s residence.\n\n“We know that just as the British did not yield during the Blitz more than eight decades ago, Ukrainians will not yield to Putin’s terror today,” Sybiha wrote on X.\n\nFox News Digital has reached out to the Ministry of Defense for comment.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:13.087Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_e9fb4129b887",
+        "sourceDocumentId": "doc_5d6680690fb4",
+        "text": "Zelenskyy said Russia launched four ballistic missiles, 36 cruise missiles and nearly 100 drones, according to the Associated Press. Dozens of people were wounded across Ukraine. The Kyiv Independent described the strike as a rare daylight attack, counting at least five dead and 63 injured in the capital and reporting that all bridges across the Dnipro River were temporarily closed. Another death was reported in Zaporizhzhia the same day. Outlets give different casualty tallies, so this report [...] The Russian Embassy in London posted on X that Britain had been reminded of an earlier notice: in May, Russia's Foreign Ministry advised all diplomats and foreigners to leave Kyiv because its forces had shifted to systematic strikes on Ukrainian military infrastructure. The embassy also denied aiming at the residence, attributing such damage to improper use of air-defense and electronic-warfare systems, Yahoo News UK reported. [...] ### The Briefing\n\n- Moscow reiterated its earlier warning for foreign diplomats and other foreigners to leave Kyiv after a Russian missile-and-drone barrage killed six people and damaged the British ambassador's residence.\n- Shrapnel hit the home of Sir Neil Crompton early Tuesday; nobody was hurt, and London summoned Russia's chargé d'affaires.\n- Zelenskyy says Russia waited for a US military delegation to leave before striking, a claim that has not been independently confirmed.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:17.394Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_2382800f9ae5",
+        "sourceDocumentId": "doc_bcd5a72995a5",
+        "text": "Dec. 1, 2026\n\n# Russia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador’s home\n\nRussia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador’s home\n\nFox News senior foreign affairs correspondent Greg Palkot discusses the Russian missile attack on the Ukranian capital Kyiv. At least 17 people were killed as tension between the two countries continues. NEWYou can now listen to Fox News articles!... Read more.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:22.792Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      }
+    ],
+    "independenceNotes": [
+      "Publisher count reflects coverage diversity, not verified factual corroboration.",
+      "7 articles collapse to 4 source group(s); same-publisher and syndicated copies do not inflate corroboration.",
+      "Detected 1 syndicated/shared-reporting group(s) — outlet count (7) ≠ independence.",
+      "Only 3 of 4 group(s) claimed as verified independent reporting; others are conservatively collapsed or same-publisher.",
+      "3 verified independent sources — within the 3–5 major-story target where available."
+    ],
+    "supportingEvidence": [
+      "yahoo.com: In a May statement posted on Telegram, Russia's Foreign Ministry had first warned foreign nationals, including \"staff of diplomatic missions and representative offices of international organisations,\" to leave the city as soon as possible.\n",
+      "wfiwradio.com: The Russian Embassy in London also issued a warning on X, citing an intensified campaign against what it described as Ukraine’s military infrastructure.\n\n“The British side was also reminded that, as early as May, @mfa\\_russia had advised th",
+      "wwbl.com: The Russian Embassy in London also issued a warning on X, citing an intensified campaign against what it described as Ukraine’s military infrastructure.\n\n“The British side was also reminded that, as early as May, @mfa\\_russia had advised th",
+      "aol.co.uk: In a May statement posted on Telegram, Russia’s Foreign Ministry had first warned foreign nationals, including \"staff of diplomatic missions and representative offices of international organisations,\" to leave the city as soon as possible.\n",
+      "wzdm.com: The Russian Embassy in London also issued a warning on X, citing an intensified campaign against what it described as Ukraine’s military infrastructure.\n\n“The British side was also reminded that, as early as May, @mfa\\_russia had advised th",
+      "perspectify.com: Dec. 1, 2026\n\n# Russia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador’s home\n\nRussia warns diplomats to flee Kyiv as deadly daylight strike damages UK ambassador’s home\n\nFox News senior foreign affairs correspo"
+    ],
+    "conflictingEvidence": [
+      "latintimes.com: Zelenskyy said Russia launched four ballistic missiles, 36 cruise missiles and nearly 100 drones, according to the Associated Press. Dozens of people were wounded across Ukraine. The Kyiv Independent described the strike as a rare daylight "
+    ],
+    "historicalContext": [],
+    "statistics": [],
+    "unresolvedQuestions": [
+      "Primary-source document not retrieved.",
+      "Coverage completeness is not factual verification — claims require claim-verification workflow."
+    ],
+    "sufficiency": "partial",
+    "primarySourceCoverage": false,
+    "independentSourceCount": 4,
+    "researchCostUsd": 0.05,
+    "researchLatencyMs": 12151,
+    "cacheHit": false,
+    "workflowVersion": "phase4-v1",
+    "createdAt": "2026-12-05T02:15:25.019Z",
+    "coverageLabel": "partial_research"
+  },
+  "recoveryScope": "per_story_research"
+}

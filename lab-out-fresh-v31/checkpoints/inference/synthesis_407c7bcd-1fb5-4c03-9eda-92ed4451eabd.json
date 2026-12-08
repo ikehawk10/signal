@@ -1,0 +1,77 @@
+{
+  "stage": "synthesis",
+  "storyId": "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+  "fingerprint": "5e253d04e625b9bb",
+  "packetFingerprint": "e4cb84d53e6fdb69",
+  "promptVersion": "signal-briefing-lab-v3",
+  "model": "openai:gpt-6.2-sol",
+  "savedAt": "2026-12-08T16:59:25.200Z",
+  "story": {
+    "id": "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+    "rank": 1,
+    "headline": "Deadly Kyiv strike damages British ambassador’s residence as Moscow repeats warning to diplomats",
+    "facts": "Coverage dated Dec. 1, 2026, reported that a deadly daylight strike on Kyiv damaged the British ambassador’s residence. The Latin Times, citing the Kyiv Independent, reported at least five people killed and 63 injured in the capital, with another death reported in Zaporizhzhia that day. A Dec. 1 item on Perspectify carrying Fox News coverage said at least 17 people were killed, but the excerpt did not specify the geographic scope of that figure. WFIW quoted Russia’s embassy in London as saying on X that Moscow had already advised diplomats and other foreign nationals to leave Kyiv in May. The embassy linked the warning to a campaign against what it described as Ukrainian military infrastructure.",
+    "interpretation": "The damage to the ambassador’s residence gave a strike that killed and injured people in Kyiv a diplomatic dimension. Moscow’s statement reiterated an earlier warning; it is not evidence that Britain or any other country evacuated staff or changed embassy operations.",
+    "uncertainty": "Dec. 1 is the publication date; the excerpts do not establish the exact date of the strike. The casualty reports cannot be reconciled from the material available. The original Russian statements were not retrieved, and the packet does not independently confirm the reported British summons of Russia’s top diplomat or any change in embassy operations.",
+    "implications": "Watch for an updated casualty tally that separates Kyiv from the rest of Ukraine, and for official British or other embassy notices that distinguish a diplomatic protest from any decision to relocate staff or suspend services.",
+    "uncertaintyNotes": [],
+    "theme": "Kyiv strike and diplomatic fallout",
+    "groupId": "war-and-civilian-impact",
+    "whyIncluded": "The strike links civilian harm to a diplomatic dispute, making it important to distinguish reported casualties from a verified tally and Moscow’s warning from any actual embassy decision.",
+    "sourcesUsed": [
+      "doc_bcd5a72995a5",
+      "doc_5d6680690fb4",
+      "doc_6f88e3d1688e"
+    ],
+    "factualClaims": [
+      {
+        "text": "Coverage dated Dec. 1, 2026, reported that a deadly daylight strike on Kyiv damaged the British ambassador’s residence.",
+        "sourceIds": [
+          "doc_bcd5a72995a5",
+          "doc_5d6680690fb4"
+        ]
+      },
+      {
+        "text": "The Latin Times, citing the Kyiv Independent, reported at least five dead and 63 injured in Kyiv; it also reported another death in Zaporizhzhia that day.",
+        "sourceIds": [
+          "doc_5d6680690fb4"
+        ]
+      },
+      {
+        "text": "A Dec. 1 Perspectify item carrying Fox News coverage gave a death toll of at least 17 without specifying the geographic scope in the available excerpt.",
+        "sourceIds": [
+          "doc_bcd5a72995a5"
+        ]
+      },
+      {
+        "text": "WFIW quoted Russia’s embassy in London as reiterating on X that Moscow had advised diplomats and other foreign nationals to leave Kyiv in May and linking that advice to strikes on what Moscow described as Ukrainian military infrastructure.",
+        "sourceIds": [
+          "doc_6f88e3d1688e"
+        ]
+      }
+    ],
+    "citations": [
+      {
+        "label": "Perspectify — Dec. 1 report carrying Fox News coverage",
+        "url": "https://www.perspectify.com/article/960114078/russia-warns-diplomats-to-flee-kyiv-as-deadly-daylight-strike-damages-uk-ambassador-s-home"
+      },
+      {
+        "label": "The Latin Times — casualty reporting",
+        "url": "https://www.latintimes.com/russia-urges-diplomats-leave-kyiv-after-strike-602123"
+      },
+      {
+        "label": "WFIW — Russian embassy statement as quoted",
+        "url": "https://www.wfiwradio.com/2026/12/01/russia-warns-diplomats-to-flee-kyiv-as-deadly-daylight-strike-damages-uk-ambassadors-home"
+      }
+    ],
+    "packetId": "pkt_bef70954f71a2607",
+    "evidenceStatus": "insufficient_evidence",
+    "accuracyGate": "fail",
+    "accuracyGateReasons": [],
+    "plausibility": "fail",
+    "plausibilityReasons": [],
+    "removedByEditionReview": false,
+    "researchEngine": "v1"
+  },
+  "recoveryScope": "per_story_synthesis"
+}

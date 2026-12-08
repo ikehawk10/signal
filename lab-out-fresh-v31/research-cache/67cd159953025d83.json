@@ -1,0 +1,356 @@
+{
+  "cacheKey": "67cd159953025d83",
+  "eventId": "a5b96e85-da3b-4429-80af-6acabf6471ce",
+  "workflowVersion": "phase4-v1",
+  "providerConfigHash": "88ab99a2d7cda7e1",
+  "packet": {
+    "packetId": "pkt_8bd10ad068981b0c",
+    "eventId": "a5b96e85-da3b-4429-80af-6acabf6471ce",
+    "durableEventKey": "a5b96e85-da3b-4429-80af-6acabf6471ce",
+    "researchObjectives": [
+      "Locate primary or authoritative reporting on the event",
+      "Retrieve independent reporting from distinct publishers",
+      "Identify relevant historical context",
+      "Search for conflicting evidence and dissenting interpretations",
+      "Establish the core development and dated timeline",
+      "Locate primary documents and original reporting",
+      "Investigate consequential evidence gaps and open questions"
+    ],
+    "queriesExecuted": [
+      {
+        "id": "q_934d555e1d00",
+        "text": "Heavy rain floods tents, schools, hospitals in war-battered Gaza official OR primary source",
+        "objective": "Locate primary or authoritative reporting on the event",
+        "resultCount": 5
+      },
+      {
+        "id": "q_87c64b4dcb65",
+        "text": "Heavy rain floods tents, schools, hospitals in war-battered Gaza reporting analysis",
+        "objective": "Retrieve independent reporting from distinct publishers",
+        "resultCount": 5
+      },
+      {
+        "id": "q_a3f2b494110f",
+        "text": "Heavy rain floods tents, schools, hospitals in war-battered Gaza historical context previous",
+        "objective": "Identify relevant historical context",
+        "resultCount": 5
+      },
+      {
+        "id": "q_436bd4d5194c",
+        "text": "Heavy rain floods tents, schools, hospitals in war-battered Gaza dispute OR deny OR contradict OR criticism OR skepticism",
+        "objective": "Search for conflicting evidence and dissenting interpretations",
+        "resultCount": 5
+      }
+    ],
+    "documents": [
+      {
+        "id": "doc_c8a4dd5d27ce",
+        "url": "https://www.al-monitor.com/originals/2026/12/heavy-rain-floods-tents-hospitals-war-battered-gaza",
+        "title": "Heavy rain floods tents, hospitals in war-battered Gaza - AL-MONITOR: The Middle Eastʼs leading independent news source since 2012",
+        "publisher": "al-monitor.com",
+        "retrievedAt": "2026-12-05T02:16:23.350Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "al-monitor.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "5c07b813111cd1e4",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_04952bd9d975",
+        "url": "https://www.straitstimes.com/world/middle-east/heavy-rain-floods-tents-hospitals-in-war-battered-gaza?ref=latest",
+        "title": "Heavy rain floods tents, hospitals in war-battered Gaza | The Straits Times",
+        "publisher": "straitstimes.com",
+        "retrievedAt": "2026-12-05T02:16:23.350Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "straitstimes.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "80f9cb96896dbfdd",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_3cbeb6985f28",
+        "url": "https://www.rnz.co.nz/news/world/2972106/heavy-rain-floods-tents-hospitals-in-war-battered-gaza",
+        "title": "Heavy rain floods tents, hospitals in war-battered Gaza | RNZ",
+        "publisher": "rnz.co.nz",
+        "retrievedAt": "2026-12-05T02:16:23.350Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "rnz.co.nz",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "3437257ca1b703db",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_dfeb54a6566b",
+        "url": "https://sg.news.yahoo.com/heavy-rain-floods-tents-hospitals-134050455.html",
+        "title": "Heavy rain floods tents, hospitals in war-battered Gaza - Yahoo News Singapore",
+        "publisher": "sg.news.yahoo.com",
+        "retrievedAt": "2026-12-05T02:16:23.350Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "sg.news.yahoo.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "f36f41a2a9aeadc6",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_cb28b7e3d967",
+        "url": "https://kfgo.com/2026/12/02/heavy-rain-floods-tents-hospitals-in-war-battered-gaza",
+        "title": "Heavy rain floods tents, hospitals in war-battered Gaza | The Mighty 790 KFGO | KFGO",
+        "publisher": "kfgo.com",
+        "retrievedAt": "2026-12-05T02:16:23.350Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "kfgo.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "5e468908e442aeaa",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_881639b1d843",
+        "url": "https://thearabweekly.com/misery-worsens-heavy-rain-floods-tents-hospitals-war-battered-gaza",
+        "title": "Misery worsens as heavy rain floods tents, hospitals in war-battered Gaza | | AW",
+        "publisher": "thearabweekly.com",
+        "retrievedAt": "2026-12-05T02:16:24.691Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "thearabweekly.com",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "7dac48cf0dee344f",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_0c8a9dc4b77a",
+        "url": "https://www.youtube.com/watch?v=UcrWGJvDC-Y",
+        "title": "Heavy rain floods tents, schools, hospitals in war-battered Gaza • FRANCE 24 English",
+        "publisher": "youtube.com",
+        "retrievedAt": "2026-12-05T02:16:24.691Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "youtube.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "ed32ac2b17d29e2e",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_484de1140917",
+        "url": "https://www.usnews.com/news/world/articles/2026-12-02/heavy-rain-floods-tents-hospitals-in-war-battered-gaza",
+        "title": "Heavy Rain Floods Tents, Hospitals in War-Battered Gaza",
+        "publisher": "usnews.com",
+        "retrievedAt": "2026-12-05T02:16:24.691Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "usnews.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "1970cd6c7b3d39c6",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_66953e7cd014",
+        "url": "https://newscord.org/watchdog/article/6ab58298-36e0-4398-b561-02dbc4547618",
+        "title": "Heavy rain floods tents, hospitals in war-battered Gaza | NBC News coverage analysed | NewsCord",
+        "publisher": "newscord.org",
+        "retrievedAt": "2026-12-05T02:16:24.691Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "newscord.org",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "4045ca4df8e2de31",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_750ad661c57e",
+        "url": "https://www.internazionale.it/ultime-notizie-reuters/2026/12/02/heavy-rain-floods-tents-hospitals-in-war-battered-gaza",
+        "title": "Heavy rain floods tents, hospitals in war-battered Gaza - Internazionale",
+        "publisher": "internazionale.it",
+        "retrievedAt": "2026-12-05T02:16:26.077Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "internazionale.it",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "0d0606ba9745ef6f",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_2a544a54630a",
+        "url": "https://www.thehindu.com/news/international/heavy-rain-floods-tents-hospitals-in-war-battered-gaza/article71770524.ece",
+        "title": "Heavy rain floods tents, hospitals in war-battered Gaza - The Hindu",
+        "publisher": "thehindu.com",
+        "retrievedAt": "2026-12-05T02:16:28.087Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "thehindu.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "ef8e5fca022efcce",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_595c8931d6aa",
+        "url": "https://warstrikes.com/event/54872-heavy-rain-floods-tents-schools-hospitals-in-war-battered-gaza",
+        "title": "Heavy rain floods tents and hospitals in Gaza — December 3, 2026 | WarStrikes.com",
+        "publisher": "warstrikes.com",
+        "retrievedAt": "2026-12-05T02:16:28.087Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "warstrikes.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "401c130c1b808b9a",
+        "provider": "tavily"
+      }
+    ],
+    "excerpts": [
+      {
+        "id": "ex_d2d7e2d49e16",
+        "sourceDocumentId": "doc_c8a4dd5d27ce",
+        "text": "The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong winds, worsening the misery of the territory's more than 2 million inhabitants a year after a truce paused major warfare.\n\nWith drainage networks and other infrastructure damaged by repeated Israeli strikes, Gaza's health ministry said rainwater had flooded hospital departments and forced some schools to suspend classes. [...] # Heavy rain floods tents, hospitals in war-battered Gaza\n\nPalestinians remove floodwater from Nasser hospital following heavy rains, in Khan Younis\n\nBy Nidal al-Mughrabi and Dawoud Abu Alkas\n\nCAIRO/GAZA, Dec 2 (Reuters) - Displaced Palestinians in devastated Gaza spent Tuesday night reinforcing worn-out tents with sandbags, but heavy rain still flooded thousands of them and swamped some hospital wards with muddy water, witnesses and officials said. [...] Last month, tens of thousands of tents were flooded in the season's first major rainstorm, local authorities said. Four people, including a mother and her two children, were killed when a sand bank collapsed on to their tent.\n\n\"We are describing a truly catastrophic humanitarian situation,\" said Hosni Mohanna, spokesperson for the Gaza City authorities.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:23.350Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_993f72c98a74",
+        "sourceDocumentId": "doc_04952bd9d975",
+        "text": "The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong winds, worsening the misery of the territory's more than 2 million inhabitants a year after a truce paused major warfare.\n\nWith drainage networks and other infrastructure damaged by repeated Israeli strikes, Gaza's health ministry said rainwater had flooded hospital departments and forced some schools to suspend classes. [...] Last month, tens of thousands of tents were flooded in the season's first major rainstorm, local authorities said. Four people, including a mother and her two children, were killed when a sand bank collapsed on to their tent.\n\n\"We are describing a truly catastrophic humanitarian situation,\" said Hosni Mohanna, spokesperson for the Gaza City authorities.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:23.350Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_e15f3bcbd811",
+        "sourceDocumentId": "doc_3cbeb6985f28",
+        "text": "The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong winds, worsening the misery of the territory's more than 2 million inhabitants a year after a truce paused major warfare.\n\nWith drainage networks and other infrastructure damaged by repeated Israeli strikes, Gaza's health ministry said rainwater had flooded hospital departments and forced some schools to suspend classes. [...] Last month, tens of thousands of tents were flooded in the season's first major rainstorm, local authorities said. Four people, including a mother and her two children, were killed when a sand bank collapsed on to their tent.\n\n\"We are describing a truly catastrophic humanitarian situation,\" said Hosni Mohanna, spokesperson for the Gaza City authorities.\n\nDisplaced Palestinians walk past makeshift shelters and destroyed buildings in Gaza City on 30 November, 2026.\n\nBASHAR TALEB / AFP",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:23.350Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_6a09a3ee889b",
+        "sourceDocumentId": "doc_dfeb54a6566b",
+        "text": "The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong ‌winds, worsening the misery of the territory's more than 2 million inhabitants a year after a truce paused major warfare.\n\nWith drainage networks and other infrastructure damaged by repeated Israeli strikes, Gaza's ​health ministry said rainwater had flooded hospital departments and forced some schools to suspend classes. [...] # Heavy rain floods tents, hospitals in war-battered Gaza\n\n## Palestinians remove floodwater from Nasser hospital following heavy rains, in Khan Younis\n\nBy Nidal al-Mughrabi and Dawoud Abu Alkas\n\nCAIRO/GAZA, Dec 2 (Reuters) - Displaced Palestinians in devastated Gaza spent Tuesday night reinforcing worn-out tents with sandbags, but heavy rain still flooded thousands of them and swamped some hospital wards with muddy water, witnesses and officials ‌said. [...] Last month, tens of thousands of tents were flooded in the season's first major rainstorm, local authorities said. Four people, including a mother and her two children, ‌were killed when a sand bank collapsed on to their tent.\n\n\"We are describing a ​truly catastrophic humanitarian situation,\" said Hosni Mohanna, spokesperson for the Gaza City authorities.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:23.350Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_c654e143892f",
+        "sourceDocumentId": "doc_cb28b7e3d967",
+        "text": "The Hamas-run Gaza government media office said more than 20,000 tents ​had been flooded or damaged by the rain and strong winds, worsening the misery of the territory’s more ‌than 2 million inhabitants a year after a truce paused major warfare.\n\nWith drainage networks and other infrastructure damaged by repeated Israeli strikes, Gaza’s health ministry said rainwater had flooded hospital departments and forced some schools to suspend classes. [...] By Nidal al-Mughrabi and Dawoud Abu Alkas\n\nCAIRO/GAZA, Dec 2 (Reuters) – Displaced Palestinians in devastated Gaza spent Tuesday night reinforcing worn-out tents with sandbags, but heavy rain still flooded thousands of them and swamped some hospital wards with muddy water, witnesses and officials said. [...] Last month, tens of thousands of tents were flooded in the season’s first major rainstorm, local authorities said. Four people, including ⁠a mother and her two children, were killed when a sand bank collapsed on to their tent.\n\n“We are describing a truly catastrophic humanitarian situation,” said Hosni Mohanna, spokesperson for the Gaza City authorities.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:23.350Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_3a813a5e31d5",
+        "sourceDocumentId": "doc_881639b1d843",
+        "text": "The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong winds, worsening the misery of the territory’s more than 2 million inhabitants a year after a truce paused major warfare.\n\nWith drainage networks and other infrastructure damaged by repeated Israeli strikes, Gaza’s health ministry said rainwater had flooded hospital departments and forced some schools to suspend classes.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:24.691Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_c374f5e28501",
+        "sourceDocumentId": "doc_0c8a9dc4b77a",
+        "text": "Displaced ⁠Palestinians in devastated Gaza ​spent Tuesday night reinforcing worn-out tents with sandbags, but heavy rain still flooded thousands of them and swamped some hospital wards with muddy water, witnesses ​and officials said. The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong winds, worsening the misery of the territory's more than 2 million inhabitants a year after a truce paused major warfare.\n#Gaza #war #flooding [...] because of limited machinery, and because of the large quantity of rain. The first major winter rainstorm hit Gaza last month, flooding thousands of tents and killing four people, according to local authorities. In late November, Trump's Board of Peace envoy told the UN Security Council that Israel would allow highquality temporary shelters that could better withstand winter conditions to enter Gaza. More than 103,000 such tents have already entered the enclave, according to the Israeli",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:24.691Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_06b07ae14cbf",
+        "sourceDocumentId": "doc_484de1140917",
+        "text": "The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong winds, worsening the misery of the ‌territory's more than 2 million inhabitants a year ‌after a truce paused major warfare.\n\nWith drainage networks and other infrastructure damaged by repeated Israeli strikes, Gaza's health ministry said rainwater had flooded hospital departments and ⁠forced some schools to ⁠suspend classes. [...] By Nidal al-Mughrabi and Dawoud Abu Alkas\n\nCAIRO/GAZA, Dec 2 (Reuters) - Displaced Palestinians in devastated ⁠Gaza ⁠spent Tuesday night reinforcing worn-out tents with sandbags, ⁠but heavy rain still flooded thousands of them and swamped some hospital wards with muddy water, witnesses and ​officials said. [...] Last month, tens of thousands of tents were flooded in the season's first major rainstorm, local authorities said. Four people, including a mother and her two children, were killed when a sand bank collapsed on to their tent.\n\n\"We are describing a truly catastrophic humanitarian situation,\" said Hosni Mohanna, spokesperson for the Gaza City authorities.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:24.691Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_ce49e02b783c",
+        "sourceDocumentId": "doc_66953e7cd014",
+        "text": "Heavy rain and strong winds flooded more than 20,000 tents in Gaza, and muddy water swamped some hospital wards, according to witnesses, officials and Gaza's health ministry. Displaced residents are reinforcing shelters with sandbags as aid groups and the Board of Peace press Israel to allow in more tents and winter supplies.\n\nA short summary written automatically from the article. The words are ours, not the outlet's.\n\nRead the original article on nbcnews.com (opens in a new tab) [...] What we found (1)\n\nThe article reports flooding of tents and hospital wards in Gaza and attributes its figures to the Gaza government media office, the health ministry, Civil Defence and COGAT. It puts a 'Hamas-run' label on the media office that gives the 20,000-tent count, a qualifier the civilian-institution standard rules out. This is a minor finding.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:24.691Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_81934249ad8e",
+        "sourceDocumentId": "doc_750ad661c57e",
+        "text": "The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong winds, worsening the misery of the territory’s more than 2 million inhabitants a year after a truce paused major warfare.\n\nWith drainage networks and other infrastructure damaged by repeated Israeli strikes, Gaza’s health ministry said rainwater had flooded hospital departments and forced some schools to suspend classes. [...] More than a year after a ceasefire halted major fighting, Gaza’s population of more than 2 million remains confined to roughly a third of the enclave, mainly in tents and damaged buildings, while Israeli forces control the rest.\n\nHamas and Israel have yet to agree on terms for ending the conflict, including Hamas’ disarmament, Israeli withdrawals and reconstruction. Israel says rebuilding can begin only after Hamas is fully disarmed.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:26.077Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_556cb0dabdb8",
+        "sourceDocumentId": "doc_2a544a54630a",
+        "text": "Displaced Palestinians in devastated Gaza spent Tuesday night (December 1, 2026) reinforcing worn-out tents with sandbags, but heavy rain still flooded thousands of them and swamped ​some hospital wards with muddy water, witnesses and officials said.\n\nThe Hamas-run Gaza government media office said more than 20,000 ‌tents had been flooded or damaged by the rain and strong winds, worsening ​the misery of the territory's more than 2 million inhabitants a year after a ⁠truce paused major warfare. [...] With drainage networks and other infrastructure damaged by repeated Israeli strikes, Gaza's health ministry said rainwater had flooded hospital departments and forced some schools to suspend classes.\n\nIsrael has recently come under pressure from U.S. ‌President Donald Trump's Board of Peace, foreign governments and aid agencies to allow in more shelters and winter supplies after floods last month. It says it has brought in ‌more tents. [...] Published - December 02, 2026 10:17 pm IST",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:28.087Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_4cbd2afd0469",
+        "sourceDocumentId": "doc_595c8931d6aa",
+        "text": "Heavy rain flooded thousands of displaced Palestinians' tents in Gaza and swamped some hospital wards with muddy water, witnesses and officials said. The Gaza government media office said more than 20,000 tents were flooded or damaged.\n\nReported by france24.com · news outlet. Read the original ↓\n\n## Source\n\n1 report\n\n3 Dec · 16:19 UTC\n\nHeavy rain floods tents, schools, hospitals in war-battered Gaza\n\nOpen source [...] ## Cite & share\n\nCopy link Copy citation Share\n\nWarStrikes (2026). Heavy rain floods tents and hospitals in Gaza. Report #54872. warstrikes.com/event/54872-heavy-rain-floods-tents-schools-hospitals-in-war-battered-gaza\n\n## See something wrong?\n\nSend a correction with a source. A person reads every correction; accepted corrections are added to the report.\n\nReport a correction\n\nDaily briefing\n\n## What public sources reported, day by day",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:28.087Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      }
+    ],
+    "independenceNotes": [
+      "Publisher count reflects coverage diversity, not verified factual corroboration.",
+      "12 articles collapse to 11 source group(s); same-publisher and syndicated copies do not inflate corroboration.",
+      "Detected 1 syndicated/shared-reporting group(s) — outlet count (12) ≠ independence.",
+      "Only 10 of 11 group(s) claimed as verified independent reporting; others are conservatively collapsed or same-publisher.",
+      "10 verified independent sources present — diversity available; do not manufacture disagreement."
+    ],
+    "supportingEvidence": [
+      "al-monitor.com: The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong winds, worsening the misery of the territory's more than 2 million inhabitants a year after a truce paused major warfa",
+      "straitstimes.com: The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong winds, worsening the misery of the territory's more than 2 million inhabitants a year after a truce paused major warfa",
+      "rnz.co.nz: The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong winds, worsening the misery of the territory's more than 2 million inhabitants a year after a truce paused major warfa",
+      "sg.news.yahoo.com: The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong ‌winds, worsening the misery of the territory's more than 2 million inhabitants a year after a truce paused major warf",
+      "kfgo.com: The Hamas-run Gaza government media office said more than 20,000 tents ​had been flooded or damaged by the rain and strong winds, worsening the misery of the territory’s more ‌than 2 million inhabitants a year after a truce paused major war",
+      "thearabweekly.com: The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong winds, worsening the misery of the territory’s more than 2 million inhabitants a year after a truce paused major warfa",
+      "youtube.com: Displaced ⁠Palestinians in devastated Gaza ​spent Tuesday night reinforcing worn-out tents with sandbags, but heavy rain still flooded thousands of them and swamped some hospital wards with muddy water, witnesses ​and officials said. The Ha",
+      "usnews.com: The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong winds, worsening the misery of the ‌territory's more than 2 million inhabitants a year ‌after a truce paused major war",
+      "newscord.org: Heavy rain and strong winds flooded more than 20,000 tents in Gaza, and muddy water swamped some hospital wards, according to witnesses, officials and Gaza's health ministry. Displaced residents are reinforcing shelters with sandbags as aid",
+      "thehindu.com: Displaced Palestinians in devastated Gaza spent Tuesday night (December 1, 2026) reinforcing worn-out tents with sandbags, but heavy rain still flooded thousands of them and swamped ​some hospital wards with muddy water, witnesses and offic",
+      "warstrikes.com: Heavy rain flooded thousands of displaced Palestinians' tents in Gaza and swamped some hospital wards with muddy water, witnesses and officials said. The Gaza government media office said more than 20,000 tents were flooded or damaged.\n\nRep"
+    ],
+    "conflictingEvidence": [],
+    "historicalContext": [
+      "internazionale.it: The Hamas-run Gaza government media office said more than 20,000 tents had been flooded or damaged by the rain and strong winds, worsening the misery of the territory’s more than 2 million inhabitants a year after a truce paused major warfa"
+    ],
+    "statistics": [],
+    "unresolvedQuestions": [
+      "Primary-source document not retrieved.",
+      "Counterevidence queries ran but no textual disagreement markers were found; disagreement may still exist.",
+      "Coverage completeness is not factual verification — claims require claim-verification workflow."
+    ],
+    "sufficiency": "partial",
+    "primarySourceCoverage": false,
+    "independentSourceCount": 11,
+    "researchCostUsd": 0.05,
+    "researchLatencyMs": 7719,
+    "cacheHit": false,
+    "workflowVersion": "phase4-v1",
+    "createdAt": "2026-12-05T02:16:30.844Z",
+    "coverageLabel": "partial_research"
+  },
+  "contentFingerprints": [
+    "5c07b813111cd1e4",
+    "80f9cb96896dbfdd",
+    "3437257ca1b703db",
+    "f36f41a2a9aeadc6",
+    "5e468908e442aeaa",
+    "7dac48cf0dee344f",
+    "ed32ac2b17d29e2e",
+    "1970cd6c7b3d39c6",
+    "4045ca4df8e2de31",
+    "0d0606ba9745ef6f",
+    "ef8e5fca022efcce",
+    "401c130c1b808b9a"
+  ],
+  "createdAt": "2026-12-05T02:16:30.847Z"
+}

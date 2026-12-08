@@ -1,0 +1,95 @@
+{
+  "stage": "research",
+  "experiment": "fresh",
+  "generatedAt": "2026-12-08T18:05:31.696Z",
+  "completionStatus": "failed_research",
+  "researchByStoryId": {
+    "cd3d14db-9a24-4677-b0dd-962c917ee446": {
+      "storyId": "cd3d14db-9a24-4677-b0dd-962c917ee446",
+      "dispatchMode": "live",
+      "providerId": "tavily",
+      "cacheHit": false,
+      "searchCostUsd": 0,
+      "extractCostUsd": 0,
+      "documentCount": 0,
+      "sufficiency": "insufficient",
+      "usableEvidence": false,
+      "warnings": [
+        "held:llm_director_unavailable:llm_director_schema_invalid"
+      ],
+      "synthesisSkipped": false,
+      "researchEngine": "v2",
+      "holdReason": "llm_director_unavailable:llm_director_schema_invalid"
+    },
+    "6460cbf4-cef3-43c5-82ff-f691c1e5849c": {
+      "storyId": "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+      "dispatchMode": "live",
+      "providerId": "tavily",
+      "cacheHit": false,
+      "searchCostUsd": 0,
+      "extractCostUsd": 0,
+      "documentCount": 0,
+      "sufficiency": "insufficient",
+      "usableEvidence": false,
+      "warnings": [
+        "held:llm_director_unavailable:llm_director_schema_invalid"
+      ],
+      "synthesisSkipped": false,
+      "researchEngine": "v2",
+      "holdReason": "llm_director_unavailable:llm_director_schema_invalid"
+    },
+    "89f519bd-1c4e-4f44-aa51-dfe8d3514fce": {
+      "storyId": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+      "dispatchMode": "live",
+      "providerId": "tavily",
+      "cacheHit": false,
+      "searchCostUsd": 0,
+      "extractCostUsd": 0,
+      "documentCount": 0,
+      "sufficiency": "insufficient",
+      "usableEvidence": false,
+      "warnings": [
+        "held:llm_director_unavailable:llm_director_schema_invalid"
+      ],
+      "synthesisSkipped": false,
+      "researchEngine": "v2",
+      "holdReason": "llm_director_unavailable:llm_director_schema_invalid"
+    }
+  },
+  "researchSummary": {
+    "liveDispatches": 3,
+    "liveCacheHits": 0,
+    "exportCacheUses": 0,
+    "fixtureFallbacks": 0,
+    "budgetSkips": 0,
+    "emptyPackets": 3,
+    "usableEvidenceStories": 0,
+    "synthesisSkipped": 0
+  },
+  "researchReadiness": {
+    "ready": true,
+    "providerId": "tavily",
+    "providerArmed": true,
+    "canFundLiveSearch": true,
+    "healthOk": true,
+    "notes": [
+      "research_provider:tavily",
+      "search_enabled:true",
+      "allow_paid_search_network:true",
+      "tavily_key:present",
+      "exa_key:missing",
+      "min_live_search_need_usd:0.0300",
+      "cumulative_remaining_usd:0.4500",
+      "combined_remaining_usd:0.7500",
+      "readiness_health:ok"
+    ]
+  },
+  "costs": {
+    "search": {
+      "authorized": true,
+      "actualUsd": 0.01,
+      "skippedDueToBudget": 0
+    }
+  },
+  "note": "Paid fresh research produced no usable evidence for any selected story; refusing edition review spend."
+}

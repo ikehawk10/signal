@@ -1,0 +1,109 @@
+{
+  "stage": "synthesis",
+  "storyId": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+  "fingerprint": "40124206a3f573ba",
+  "packetFingerprint": "996ff8bb9058c6b8",
+  "promptVersion": "signal-briefing-lab-v3",
+  "model": "openai:gpt-6.2-sol",
+  "savedAt": "2026-12-08T17:00:28.023Z",
+  "story": {
+    "id": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+    "rank": 4,
+    "headline": "India’s revised bill would add about 272 MPs without broadly shifting states’ shares",
+    "facts": "India’s government revived its parliamentary expansion bill after an earlier attempt was defeated in April, according to reporting carried by Yahoo News. Saudi Gazette reported that Law Minister Arjun Ram Meghwal introduced the revised bill on a Monday at the start of a three-day special session; the excerpts do not establish the calendar date. The BBC reports that, unlike the earlier version, the revision gives every state and federally administered territory 50% more lower-house seats, taking the chamber from 543 to about 815 and leaving states’ shares broadly unchanged for another 25 years. It would also raise the cap on state assembly seats from 500 to 650 and, according to Yahoo News, speed up plans to reserve one-third of lower-house seats for women. ASEAN NOW reports that constituency boundaries within states would still be redrawn using 2011 census data.",
+    "interpretation": "The bill treats two representation questions differently. Giving every state the same percentage increase protects its share of seats in the lower house, but it does not make representation more proportional to population across states. And preserving a state’s share does not settle who holds power within it: new constituency lines can change which communities vote together and which seats are competitive. The proposed allocation rule addresses the southern states’ concern without resolving the opposition’s claim about partisan advantage.",
+    "uncertainty": "The bill text and official parliamentary record were not available, so the reported allocation rule, rounding rules and exact introduction date could not be checked against a primary source. The excerpts do not establish the longer history of India’s seat-allocation rules or how particular constituencies would change.",
+    "implications": "Watch for the official state-by-state seat totals and proposed constituency maps. The totals would show how the 50% increase is rounded and whether any state’s share changes; the maps would provide a basis for assessing the opposition’s allegation. The bill text would also clarify when the women’s reservation would take effect.",
+    "uncertaintyNotes": [],
+    "theme": "India’s parliamentary expansion and redistricting",
+    "groupId": "political-representation",
+    "whyIncluded": "The revision shows how India could expand the lower house without substantially changing the balance among states, while still redrawing the constituencies that shape representation within them.",
+    "sourcesUsed": [
+      "doc_079abdefbb1b",
+      "doc_79e6df9b7746",
+      "doc_311ff826e841",
+      "doc_3c509cd8e546"
+    ],
+    "factualClaims": [
+      {
+        "text": "The government revived the expansion bill after an earlier attempt was defeated in April.",
+        "sourceIds": [
+          "doc_79e6df9b7746"
+        ]
+      },
+      {
+        "text": "Law Minister Arjun Ram Meghwal introduced the revised bill on a Monday at the start of a three-day special session.",
+        "sourceIds": [
+          "doc_3c509cd8e546"
+        ]
+      },
+      {
+        "text": "Unlike the earlier version, the revised bill would give every state and federally administered territory 50% more lower-house seats, expanding the chamber from 543 to about 815 while keeping states’ seat shares broadly unchanged for another 25 years.",
+        "sourceIds": [
+          "doc_079abdefbb1b",
+          "doc_311ff826e841"
+        ]
+      },
+      {
+        "text": "The bill would raise the cap on state assembly seats from 500 to 650.",
+        "sourceIds": [
+          "doc_079abdefbb1b",
+          "doc_311ff826e841"
+        ]
+      },
+      {
+        "text": "The bill seeks to speed up plans to reserve one-third of lower-house seats for women.",
+        "sourceIds": [
+          "doc_79e6df9b7746",
+          "doc_3c509cd8e546"
+        ]
+      },
+      {
+        "text": "Constituency boundaries within states would still be redrawn using 2011 census data.",
+        "sourceIds": [
+          "doc_311ff826e841"
+        ]
+      },
+      {
+        "text": "The revision was intended to address southern states’ concerns about losing influence to more populous northern states.",
+        "sourceIds": [
+          "doc_79e6df9b7746"
+        ]
+      },
+      {
+        "text": "Some opposition parties allege the government seeks to redraw the map in its favor; the government denies the allegation.",
+        "sourceIds": [
+          "doc_79e6df9b7746",
+          "doc_3c509cd8e546"
+        ]
+      }
+    ],
+    "citations": [
+      {
+        "label": "BBC News — revised seat allocation and assembly cap",
+        "url": "https://www.bbc.com/news/articles/c3y0xk5488v9o"
+      },
+      {
+        "label": "Yahoo News — earlier defeat, southern states’ concerns and women’s reservation",
+        "url": "https://www.yahoo.com/news/world/articles/indias-modi-revives-bill-increase-100732366.html"
+      },
+      {
+        "label": "ASEAN NOW — census basis for redrawing constituencies",
+        "url": "https://aseannow.com/worldnews/815-seats-modi-revives-bill-to-redraw-indias-electoral-map-r2854"
+      },
+      {
+        "label": "Saudi Gazette — introduction at the special session",
+        "url": "https://saudigazette.com.sa/article/666631/world/indias-modi-revives-push-to-dramatically-redraw-indias-political-map"
+      }
+    ],
+    "packetId": "pkt_950f654df215afcd",
+    "evidenceStatus": "insufficient_evidence",
+    "accuracyGate": "fail",
+    "accuracyGateReasons": [],
+    "plausibility": "fail",
+    "plausibilityReasons": [],
+    "removedByEditionReview": false,
+    "researchEngine": "v1"
+  },
+  "recoveryScope": "per_story_synthesis"
+}

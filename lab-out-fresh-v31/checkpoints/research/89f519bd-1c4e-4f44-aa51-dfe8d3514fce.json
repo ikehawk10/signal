@@ -1,0 +1,225 @@
+{
+  "storyId": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+  "fingerprint": "553531a72251f0da",
+  "packetFingerprint": "996ff8bb9058c6b8",
+  "savedAt": "2026-12-05T02:16:51.122Z",
+  "originalSearchCostUsd": 0.05,
+  "outcome": {
+    "storyId": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+    "dispatchMode": "live",
+    "providerId": "tavily",
+    "cacheHit": false,
+    "searchCostUsd": 0.05,
+    "documentCount": 6,
+    "sufficiency": "partial",
+    "usableEvidence": true,
+    "warnings": [
+      "research_document_limit"
+    ],
+    "packetId": "pkt_950f654df215afcd",
+    "synthesisSkipped": false
+  },
+  "packet": {
+    "packetId": "pkt_950f654df215afcd",
+    "eventId": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+    "durableEventKey": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+    "researchObjectives": [
+      "Locate the official government or agency publication",
+      "Retrieve independent reporting from distinct publishers",
+      "Identify relevant historical context",
+      "Search for conflicting evidence and dissenting interpretations",
+      "Locate primary documents and original reporting",
+      "Retrieve historical context that explains significance",
+      "Surface competing explanations and dissenting views"
+    ],
+    "queriesExecuted": [
+      {
+        "id": "q_db046d60a341",
+        "text": "Modi revives bill to dramatically redraw India's political map official announcement OR text of",
+        "objective": "Locate the official government or agency publication",
+        "resultCount": 5
+      },
+      {
+        "id": "q_221e2a499567",
+        "text": "Modi revives bill to dramatically redraw India's political map reporting analysis",
+        "objective": "Retrieve independent reporting from distinct publishers",
+        "resultCount": 5
+      },
+      {
+        "id": "q_b721d8a6e6cc",
+        "text": "Modi revives bill to dramatically redraw India's political map historical context previous",
+        "objective": "Identify relevant historical context",
+        "resultCount": 5
+      },
+      {
+        "id": "q_4b44278f76b7",
+        "text": "Modi revives bill to dramatically redraw India's political map dispute OR deny OR contradict OR criticism OR skepticism",
+        "objective": "Search for conflicting evidence and dissenting interpretations",
+        "resultCount": 5
+      }
+    ],
+    "documents": [
+      {
+        "id": "doc_079abdefbb1b",
+        "url": "https://www.bbc.com/news/articles/c3y0xk5488v9o",
+        "title": "Delimitation bill: Narendra Modi revives bill to expand parliament and redraw India's electoral map",
+        "publisher": "bbc.com",
+        "retrievedAt": "2026-12-05T02:16:42.160Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "bbc.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "51dea95d91564b06",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_679d4a50f104",
+        "url": "https://www.bbc.co.uk/news/articles/c3y0xk5488v9o",
+        "title": "Delimitation bill: Narendra Modi revives bill to expand parliament and redraw India's electoral map - BBC News",
+        "publisher": "bbc.co.uk",
+        "retrievedAt": "2026-12-05T02:16:42.160Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "bbc.co.uk",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "c9f038800b3bb92a",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_79e6df9b7746",
+        "url": "https://www.yahoo.com/news/world/articles/indias-modi-revives-bill-increase-100732366.html",
+        "title": "Modi revives bill to dramatically redraw India's political map",
+        "publisher": "yahoo.com",
+        "retrievedAt": "2026-12-05T02:16:42.160Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "yahoo.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "32c98550e3c2bec9",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_311ff826e841",
+        "url": "https://aseannow.com/worldnews/815-seats-modi-revives-bill-to-redraw-indias-electoral-map-r2854",
+        "title": "815 Seats: Modi Revives Bill to Redraw India's Electoral Map - World News - ASEAN NOW",
+        "publisher": "aseannow.com",
+        "retrievedAt": "2026-12-05T02:16:42.160Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "aseannow.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "3fe538aa5ebffcf7",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_3c509cd8e546",
+        "url": "https://saudigazette.com.sa/article/666631/world/indias-modi-revives-push-to-dramatically-redraw-indias-political-map",
+        "title": "India's Modi revives push to dramatically redraw India's political map - Latest News from Saudi Arabia and the World",
+        "publisher": "saudigazette.com.sa",
+        "retrievedAt": "2026-12-05T02:16:42.160Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "saudigazette.com.sa",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "256dc014bc1c9d1f",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_eba5842f00f8",
+        "url": "https://sg.news.yahoo.com/indias-modi-revives-bill-increase-100732366.html",
+        "title": "Modi revives bill to dramatically redraw India's political map - Yahoo News Singapore",
+        "publisher": "sg.news.yahoo.com",
+        "retrievedAt": "2026-12-05T02:16:48.197Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "sg.news.yahoo.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "453dd999c52b4a2b",
+        "provider": "tavily"
+      }
+    ],
+    "excerpts": [
+      {
+        "id": "ex_9d9e36302fd8",
+        "sourceDocumentId": "doc_079abdefbb1b",
+        "text": "Unlike the earlier version, the revised bill guarantees a 50% increase in parliamentary seats for every state and federally administered territory, potentially expanding the lower house from 543 to around 815 seats.\n\nIt also proposes raising the maximum number of seats in state assemblies from 500 to 650.\n\nThis means that while every state would have more MPs, its share of seats in parliament would remain broadly unchanged for another 25 years. [...] The bill seeks to increase the number of lawmakers in the lower house by 50% and speed up plans to reserve a third of seats for women.\n\nThe government's first attempt to pass the bill was defeated in April. The revised version seeks to address fears among southern states that they could lose political influence to more populous northern states.\n\nSome opposition parties have accused the government of seeking to redraw the electoral map in its favour - a charge it denies. [...] Law Minister Arjun Ram Meghwal introduced the bill amid protests from opposition MPs on Monday, as parliament began a three-day special session convened to vote on the proposed legislation.\n\nPrime Minister Narendra Modi's government has long argued that India needs to redraw its electoral boundaries to reflect changes in its population - an exercise known as delimitation - as the distribution of parliamentary seats among states is still based on the 1971 census.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:42.160Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_c4a9fb0b7756",
+        "sourceDocumentId": "doc_679d4a50f104",
+        "text": "Unlike the earlier version, the revised bill guarantees a 50% increase in parliamentary seats for every state and federally administered territory, potentially expanding the lower house from 543 to around 815 seats.\n\nIt also proposes raising the maximum number of seats in state assemblies from 500 to 650.\n\nThis means that while every state would have more MPs, its share of seats in parliament would remain broadly unchanged for another 25 years. [...] Law Minister Arjun Ram Meghwal introduced the bill amid protests from opposition MPs on Monday, as parliament began a three-day special session convened to vote on the proposed legislation.\n\nPrime Minister Narendra Modi's government has long argued that India needs to redraw its electoral boundaries to reflect changes in its population - an exercise known as delimitation - as the distribution of parliamentary seats among states is still based on the 1971 census. [...] - Published\n\nIndia's government has tabled a revised bill to increase the number of seats in parliament and redraw the country's electoral map in one of the most significant electoral reforms in decades.\n\nThe bill seeks to increase the number of lawmakers in the lower house by 50% and speed up plans to reserve a third of seats for women.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:42.160Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_6eb1f42ec70b",
+        "sourceDocumentId": "doc_79e6df9b7746",
+        "text": "The bill seeks to increase the number of lawmakers in the lower house by 50% and speed up plans to reserve a third of seats for women.\n\nThe government's first attempt to pass the bill was defeated in April. The revised version seeks to address fears among southern states that they could lose political influence to more populous northern states.\n\nSome opposition parties have accused the government of seeking to redraw the electoral map in its favour - a charge it denies. [...] Unlike the earlier version, the revised bill guarantees a 50% increase in parliamentary seats for every state and federally administered territory, potentially expanding the lower house from 543 to around 815 seats.\n\nIt also proposes raising the maximum number of seats in state assemblies from 500 to 650.\n\nThis means that while every state would have more MPs, its share of seats in parliament would remain broadly unchanged for another 25 years. [...] Law Minister Arjun Ram Meghwal introduced the bill amid protests from opposition MPs on Monday, as parliament began a three-day special session convened to vote on the proposed legislation.\n\nPrime Minister Narendra Modi's government has long argued that India needs to redraw its electoral boundaries to reflect changes in its population - an exercise known as delimitation - as the distribution of parliamentary seats among states is still based on the 1971 census.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:42.160Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_4975ada16d3a",
+        "sourceDocumentId": "doc_311ff826e841",
+        "text": "The revised version guarantees every state and federally administered territory a 50 percent increase in seats, potentially expanding the lower house from 543 to around 815 members, and raises the maximum size of state assemblies from 500 to 650. That means each state's share of parliament would remain broadly unchanged for another 25 years - though boundaries within states would still be redrawn using the latest census data, from 2011. Analysts say that could still shift which communities vote [...] Illustration\n\n815 Seats: Modi Revives Bill to Redraw India's Electoral Map\n\nIndia's government has tabled a revised bill to increase the number of seats in parliament by half and redraw the country's electoral map, one of the most significant electoral reforms in decades - and a plan whose first version was defeated just months ago.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:42.160Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_778998ae9711",
+        "sourceDocumentId": "doc_3c509cd8e546",
+        "text": "The bill seeks to increase the number of lawmakers in the lower house by 50% and speed up plans to reserve a third of seats for women.\n\nSome opposition parties have accused the government of seeking to redraw the electoral map in its favor — a charge it denies.\n\nLaw Minister Arjun Ram Meghwal introduced the bill amid protests from opposition MPs on Monday, as parliament began a three-day special session convened to vote on the proposed legislation. [...] Unlike the earlier version, the revised bill guarantees a 50% increase in parliamentary seats for every state and federally administered territory, potentially expanding the lower house from 543 to around 815 seats.\n\nIt also proposes raising the maximum number of seats in state assemblies from 500 to 650.\n\nThis means that while every state would have more MPs, its share of seats in parliament would remain broadly unchanged for another 25 years. [...] NEW DELHI — India’s Prime Minister Narendra Modi has revived his push for constitutional changes that would dramatically increase the size of India’s parliament, redraw the map of electoral constituencies, and ensure at least a third of lawmakers are women in one of the most significant electoral reforms in the country in decades.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:42.160Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_d456e35b0ef6",
+        "sourceDocumentId": "doc_eba5842f00f8",
+        "text": "# Modi revives bill to dramatically redraw India's political map\n\nPrime Minister Narendra Modi addresses the public meeting, on November 21, 2026 in Vaishali, India.\n\nIndia's government has tabled a revised bill to increase the number of seats in parliament and redraw the country's electoral map in one of the most significant electoral reforms in decades.\n\nThe bill seeks to increase the number of lawmakers in the lower house by 50% and speed up plans to reserve a third of seats for women. [...] The government's first attempt to pass the bill was defeated in April. The revised version seeks to address fears among southern states that they could lose political influence to more populous northern states.\n\nSome opposition parties have accused the government of seeking to redraw the electoral map in its favour - a charge it denies. [...] Law Minister Arjun Ram Meghwal introduced the bill amid protests from opposition MPs on Monday, as parliament began a three-day special session convened to vote on the proposed legislation.\n\nPrime Minister Narendra Modi's government has long argued that India needs to redraw its electoral boundaries to reflect changes in its population - an exercise known as delimitation - as the distribution of parliamentary seats among states is still based on the 1971 census.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:16:48.197Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      }
+    ],
+    "independenceNotes": [
+      "Publisher count reflects coverage diversity, not verified factual corroboration.",
+      "6 articles collapse to 5 source group(s); same-publisher and syndicated copies do not inflate corroboration.",
+      "Detected 1 syndicated/shared-reporting group(s) — outlet count (6) ≠ independence.",
+      "Only 4 of 5 group(s) claimed as verified independent reporting; others are conservatively collapsed or same-publisher.",
+      "4 verified independent sources — within the 3–5 major-story target where available."
+    ],
+    "supportingEvidence": [
+      "bbc.co.uk: Unlike the earlier version, the revised bill guarantees a 50% increase in parliamentary seats for every state and federally administered territory, potentially expanding the lower house from 543 to around 815 seats.\n\nIt also proposes raisin",
+      "aseannow.com: The revised version guarantees every state and federally administered territory a 50 percent increase in seats, potentially expanding the lower house from 543 to around 815 members, and raises the maximum size of state assemblies from 500 t"
+    ],
+    "conflictingEvidence": [
+      "bbc.com: Unlike the earlier version, the revised bill guarantees a 50% increase in parliamentary seats for every state and federally administered territory, potentially expanding the lower house from 543 to around 815 seats.\n\nIt also proposes raisin",
+      "yahoo.com: The bill seeks to increase the number of lawmakers in the lower house by 50% and speed up plans to reserve a third of seats for women.\n\nThe government's first attempt to pass the bill was defeated in April. The revised version seeks to addr",
+      "saudigazette.com.sa: The bill seeks to increase the number of lawmakers in the lower house by 50% and speed up plans to reserve a third of seats for women.\n\nSome opposition parties have accused the government of seeking to redraw the electoral map in its favor ",
+      "sg.news.yahoo.com: # Modi revives bill to dramatically redraw India's political map\n\nPrime Minister Narendra Modi addresses the public meeting, on November 21, 2026 in Vaishali, India.\n\nIndia's government has tabled a revised bill to increase the number of se"
+    ],
+    "historicalContext": [],
+    "statistics": [],
+    "unresolvedQuestions": [
+      "Primary-source document not retrieved.",
+      "Coverage completeness is not factual verification — claims require claim-verification workflow."
+    ],
+    "sufficiency": "partial",
+    "primarySourceCoverage": false,
+    "independentSourceCount": 5,
+    "researchCostUsd": 0.05,
+    "researchLatencyMs": 9212,
+    "cacheHit": false,
+    "workflowVersion": "phase4-v1",
+    "createdAt": "2026-12-05T02:16:51.119Z",
+    "coverageLabel": "partial_research"
+  },
+  "recoveryScope": "per_story_research"
+}

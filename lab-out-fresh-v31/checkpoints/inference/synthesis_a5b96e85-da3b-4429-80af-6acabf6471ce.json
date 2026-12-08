@@ -1,0 +1,90 @@
+{
+  "stage": "synthesis",
+  "storyId": "a5b96e85-da3b-4429-80af-6acabf6471ce",
+  "fingerprint": "8f402599b8fa6777",
+  "packetFingerprint": "437d59747165dcea",
+  "promptVersion": "signal-briefing-lab-v3",
+  "model": "openai:gpt-6.2-sol",
+  "savedAt": "2026-12-08T17:00:45.674Z",
+  "story": {
+    "id": "a5b96e85-da3b-4429-80af-6acabf6471ce",
+    "rank": 5,
+    "headline": "Heavy rain floods Gaza hospital wards; officials report damage to more than 20,000 tents",
+    "facts": "Reports dated Dec. 2, 2026, described heavy rain and strong winds flooding shelters and disrupting hospitals and schools in Gaza. France 24 cited witnesses and officials who said displaced Palestinians spent Tuesday night reinforcing worn tents with sandbags, but floodwater still entered thousands of tents and muddy water reached some hospital wards. The Hamas-run Gaza government media office said more than 20,000 tents were flooded or damaged. Gaza’s health ministry said rainwater flooded hospital departments and forced some schools to suspend classes. U.S. News reported that repeated Israeli strikes had damaged drainage networks and other infrastructure.",
+    "interpretation": "The flooding shows why replacing tents alone would not resolve the risk. When drainage is damaged, the same storm can leave families without dry shelter and disrupt the hospitals they rely on.",
+    "uncertainty": "The media office and health ministry are the original sources for the official accounts, but their statements were not available for direct review. Multiple outlets repeated the same tent figure; that does not independently verify it. The figure counts tents, not people, and the available reporting provides neither an aid-agency estimate of how many people were affected nor a hospital-by-hospital account of which services remained available.",
+    "implications": "The next useful updates would be an aid-agency count of people who need dry shelter, a hospital-by-hospital list of services still operating, and a timetable for drainage repairs before further rain.",
+    "uncertaintyNotes": [],
+    "theme": "Flooding in Gaza’s shelters and hospitals",
+    "groupId": "war-and-civilian-impact",
+    "whyIncluded": "The flooding shows how displacement and damaged drainage can turn a storm into a shelter and health-care emergency. The reported tent toll gives a measure of shelter damage, but not of how many people need help.",
+    "sourcesUsed": [
+      "doc_0c8a9dc4b77a",
+      "doc_484de1140917",
+      "doc_cb28b7e3d967",
+      "doc_04952bd9d975"
+    ],
+    "factualClaims": [
+      {
+        "text": "Reports dated Dec. 2, 2026, described flooding and disruption at Gaza shelters, hospitals and schools.",
+        "sourceIds": [
+          "doc_484de1140917",
+          "doc_cb28b7e3d967"
+        ]
+      },
+      {
+        "text": "France 24 cited witnesses and officials who said displaced Palestinians reinforced worn tents with sandbags on Tuesday night, but heavy rain still flooded thousands of tents and sent muddy water into some hospital wards.",
+        "sourceIds": [
+          "doc_0c8a9dc4b77a"
+        ]
+      },
+      {
+        "text": "The Hamas-run Gaza government media office said more than 20,000 tents were flooded or damaged by rain and strong winds; the figure counts tents, not people.",
+        "sourceIds": [
+          "doc_484de1140917",
+          "doc_04952bd9d975"
+        ]
+      },
+      {
+        "text": "Gaza’s health ministry said rainwater flooded hospital departments and forced some schools to suspend classes.",
+        "sourceIds": [
+          "doc_484de1140917",
+          "doc_04952bd9d975"
+        ]
+      },
+      {
+        "text": "U.S. News reported that repeated Israeli strikes had damaged drainage networks and other infrastructure.",
+        "sourceIds": [
+          "doc_484de1140917"
+        ]
+      }
+    ],
+    "citations": [
+      {
+        "label": "France 24 English",
+        "url": "https://www.youtube.com/watch?v=UcrWGJvDC-Y"
+      },
+      {
+        "label": "U.S. News & World Report",
+        "url": "https://www.usnews.com/news/world/articles/2026-12-02/heavy-rain-floods-tents-hospitals-war-battered-gaza"
+      },
+      {
+        "label": "KFGO",
+        "url": "https://kfgo.com/2026/12/02/heavy-rain-floods-tents-hospitals-war-battered-gaza"
+      },
+      {
+        "label": "The Straits Times",
+        "url": "https://www.straitstimes.com/world/middle-east/heavy-rain-floods-tents-hospitals-in-war-battered-gaza?ref=latest"
+      }
+    ],
+    "packetId": "pkt_8bd10ad068981b0c",
+    "evidenceStatus": "insufficient_evidence",
+    "accuracyGate": "fail",
+    "accuracyGateReasons": [],
+    "plausibility": "fail",
+    "plausibilityReasons": [],
+    "removedByEditionReview": false,
+    "researchEngine": "v1"
+  },
+  "recoveryScope": "per_story_synthesis"
+}

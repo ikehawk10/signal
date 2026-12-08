@@ -1,0 +1,310 @@
+{
+  "cacheKey": "5637a95f4e8d5d90",
+  "eventId": "4c212095-78a2-48e0-8c4e-86a9f0f92165",
+  "workflowVersion": "phase4-v1",
+  "providerConfigHash": "88ab99a2d7cda7e1",
+  "packet": {
+    "packetId": "pkt_04bea572ffb91e96",
+    "eventId": "4c212095-78a2-48e0-8c4e-86a9f0f92165",
+    "durableEventKey": "4c212095-78a2-48e0-8c4e-86a9f0f92165",
+    "researchObjectives": [
+      "Locate the official government or agency publication",
+      "Retrieve independent reporting from distinct publishers",
+      "Identify relevant historical context",
+      "Search for conflicting evidence and dissenting interpretations",
+      "Locate primary documents and original reporting",
+      "Establish the core development and dated timeline",
+      "Surface competing explanations and dissenting views"
+    ],
+    "queriesExecuted": [
+      {
+        "id": "q_6381f886714f",
+        "text": "Carney abandons 2030 climate target as his major projects bill advances official announcement OR text of",
+        "objective": "Locate the official government or agency publication",
+        "resultCount": 5
+      },
+      {
+        "id": "q_c9066da3f5ef",
+        "text": "Carney abandons 2030 climate target as his major projects bill advances reporting analysis",
+        "objective": "Retrieve independent reporting from distinct publishers",
+        "resultCount": 5
+      },
+      {
+        "id": "q_e26f805cba84",
+        "text": "Carney abandons 2030 climate target as his major projects bill advances historical context previous",
+        "objective": "Identify relevant historical context",
+        "resultCount": 5
+      },
+      {
+        "id": "q_ede24e102ebc",
+        "text": "Carney abandons 2030 climate target as his major projects bill advances dispute OR deny OR contradict OR criticism OR skepticism",
+        "objective": "Search for conflicting evidence and dissenting interpretations",
+        "resultCount": 5
+      }
+    ],
+    "documents": [
+      {
+        "id": "doc_4f8bae2d4219",
+        "url": "https://www.facebook.com/groups/1648535985855332/posts/2077368642972062",
+        "title": "CA Life  on Facebook: \"Carney Abandons Canada's 2030 Climate Target! Prime Minister Mark Carney announced Canada will aband…\"",
+        "publisher": "facebook.com",
+        "retrievedAt": "2026-12-05T02:17:05.555Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "facebook.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "5835f78f5bf30d61",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_7110026d0b68",
+        "url": "https://slguardian.org/canada-abandons-earlier-climate-ambitions-as-carney-prioritises-energy-expansion",
+        "title": "Canada Abandons Earlier Climate Ambitions as Carney Prioritises Energy Expansion – Sri Lanka Guardian",
+        "publisher": "slguardian.org",
+        "retrievedAt": "2026-12-05T02:17:05.555Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "slguardian.org",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "9c6c23ebe69d2147",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_8d260b21d8ab",
+        "url": "https://ca.news.yahoo.com/carney-abandons-2030-climate-target-220137658.html",
+        "title": "Carney abandons 2030 climate target as his major projects bill advances - Yahoo News Canada",
+        "publisher": "ca.news.yahoo.com",
+        "retrievedAt": "2026-12-05T02:17:05.555Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "ca.news.yahoo.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "98822c8ffcade647",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_c21135b2440f",
+        "url": "https://www.yahoo.com/news/science/articles/carney-abandons-2030-climate-target-220137658.html",
+        "title": "Carney abandons 2030 climate target as his major projects bill advances",
+        "publisher": "yahoo.com",
+        "retrievedAt": "2026-12-05T02:17:05.555Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "yahoo.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "11c196a41ff3cd34",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_ac192fe141c6",
+        "url": "https://www.aol.com/articles/carney-abandons-2030-climate-target-220137000.html",
+        "title": "Carney abandons 2030 climate target as his major projects bill advances - AOL",
+        "publisher": "aol.com",
+        "retrievedAt": "2026-12-05T02:17:05.555Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "aol.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "50bb359bc4054051",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_43252e6d59dc",
+        "url": "https://newscord.org/watchdog/article/8d04de4c-ced5-4684-bf76-9cc5ae632984",
+        "title": "Carney ditches Canada’s 2030 emissions target as House passes bill to fast-track infrastructure projects | The Guardian coverage analysed | NewsCord",
+        "publisher": "newscord.org",
+        "retrievedAt": "2026-12-05T02:17:06.681Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "newscord.org",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "9ee138e1b94a7563",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_c96c9c13f761",
+        "url": "https://crayon.net/story/70997/carney-abandons-2030-climate-target-as-his-major-projects-bi",
+        "title": "Carney abandons 2030 climate target as his major projects bill advances — CRAYON",
+        "publisher": "crayon.net",
+        "retrievedAt": "2026-12-05T02:17:11.616Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "crayon.net",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "3742a59b5a07a1b9",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_f9b8e8c307a8",
+        "url": "https://mlq.ai/news/carney-drops-canadas-2030-climate-target-as-projects-bill-advances",
+        "title": "Carney drops Canada's 2030 climate target as projects bill advances | MLQ.ai",
+        "publisher": "mlq.ai",
+        "retrievedAt": "2026-12-05T02:17:11.616Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "mlq.ai",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "2ee0790b05ad2635",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_9c7fc392f3ed",
+        "url": "https://illuminem.com/illuminemvoices/summary-carney-abandons-2030-climate-target-as-his-major-projects-bill-advances",
+        "title": "Carney abandons 2030 climate target as his major projects bill advances | illuminem",
+        "publisher": "illuminem.com",
+        "retrievedAt": "2026-12-05T02:17:11.616Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "illuminem.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "3d878e8b575836e3",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_6eed26d68c38",
+        "url": "https://x.com/BBCWorld/status/2128611401887281508",
+        "title": "BBC News (World) on X: \"Carney abandons 2030 climate target as his major projects bill advances https://bbc.in/49AYtJS\"",
+        "publisher": "x.com",
+        "retrievedAt": "2026-12-05T02:17:13.216Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "x.com",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "d45cfa421f036b36",
+        "provider": "tavily"
+      }
+    ],
+    "excerpts": [
+      {
+        "id": "ex_776d4e848404",
+        "sourceDocumentId": "doc_4f8bae2d4219",
+        "text": "- Jessy Jean Garo: BILL C-39 – THE GOOD AND THE BAD Mark Carney’s Building Canada Strong Act (2026 THE GOOD 1. FASTER PROJECT APPROVALS – Speeds up federal approvals for major projects, reducing unnecessary delays. 2. MORE JOBS – Encourages investment in Canadian energy, mining, infrastructure and natural resources. 3. STRONGER ECONOMY – Helps Canada develop its resources, attract investment and compete internationally. 4. BETTER TRANSPORTATION – Improves ports, railways and trade corridors to [...] # CA Life on Facebook: \"Carney Abandons Canada's 2030 Climate Target! Prime Minister Mark Carney announced Canada will aband…\"\n\nCarney Abandons Canada's 2030 Climate Target!\n\nPrime Minister Mark Carney announced Canada will abandon its 2030 emissions-reduction target, saying the previous goal no longer reflects Canada's current challenges. At the same time, Bill C-39, which speeds approvals for major projects, cleared a key House vote.\n\nWhat do you think of this change?\n\nFollow CA Life. [...] priority over some local environmental and community interests. BOTTOM LINE: Bill C-39 has the potential to create jobs, attract investment, strengthen Canada’s economy and reduce unnecessary project delays. However, economic development must not come at the expense of environmental protection, Indigenous rights or workers’ rights. SUPPORTING CANADIAN DEVELOPMENT DOES NOT MEAN SUPPORTING EVERY PROVISION OF THE BILL. The goal should be a stronger economy with proper safeguards and",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:05.555Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_3eec65708d74",
+        "sourceDocumentId": "doc_7110026d0b68",
+        "text": "Canadian Prime Minister Mark Carney acknowledged on Thursday that Canada would miss its 2030 climate target, announcing an investment-led approach to emissions reduction while advancing legislation to accelerate major infrastructure projects, including pipelines. The shift combines expanded oil and gas development with investment in cleaner energy, marking a departure from the regulatory approach pursued by his predecessor, Justin Trudeau.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:05.555Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_f3400d18613c",
+        "sourceDocumentId": "doc_8d260b21d8ab",
+        "text": "Prime Minister Mark Carney has said that Canada will not meet its 2030 climate targets, calling them \"well-intentioned\" but not suitable for current challenges.\n\n\"We don't get to where we need to be by simply banning gas powered cars or by raising costs for Canadian families and businesses,\" Carney said in a YouTube address on Thursday.\n\nInstead, he said Canada will focus on working towards a \"sustainable economy\" by supporting an energy transition away from fossil fuels. [...] He added that Canada must revise its climate goals to deal with what has become an \"unstable\" world.\n\nHis government, he said, will focus on investing in clean energy and incentivising businesses to do the same, rather than on \"sticks\" like bans and regulations.\n\nThe prime minister, a former UN special envoy on climate and finance, said later on Thursday that it was important to see where the biggest returns would be on emissions reductions. [...] His remarks came the same day his government narrowly passed a controversial bill in the House that would fast-track major projects like pipelines, but which critics say undermines environmental regulations.\n\nCarney said on Thursday after the vote that Bill C-39 is \"the thing that's going to make the biggest difference to economic growth over the medium term\".",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:05.555Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_cca9f1abbaf6",
+        "sourceDocumentId": "doc_c21135b2440f",
+        "text": "Prime Minister Mark Carney has said that Canada will not meet its 2030 climate targets, calling them \"well-intentioned\" but not suitable for current challenges.\n\n\"We don't get to where we need to be by simply banning gas powered cars or by raising costs for Canadian families and businesses,\" Carney said in a YouTube address on Thursday.\n\nInstead, he said Canada will focus on working towards a \"sustainable economy\" by supporting an energy transition away from fossil fuels. [...] \"It's literally what we campaigned on: a project to build a stronger Canada, to build Canada strong,\" Carney told reporters this week.\n\nBut the proposed bill has faced significant pushback from environmental groups, labour organisations and indigenous groups, who argue it will allow for inadequate safeguards. [...] His government, he said, will focus on investing in clean energy and incentivising businesses to do the same, rather than on \"sticks\" like bans and regulations.\n\n\"We are resolute in our fight against climate change. We are changing how we fight it,\" Carney said.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:05.555Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_63d06067e5a7",
+        "sourceDocumentId": "doc_ac192fe141c6",
+        "text": "Prime Minister Mark Carney has said that Canada will not meet its 2030 climate targets, calling them \"well-intentioned\" but not suitable for current challenges.\n\n\"We don't get to where we need to be by simply banning gas powered cars or by raising costs for Canadian families and businesses,\" Carney said in a YouTube address on Thursday.\n\nInstead, he said Canada will focus on working towards a \"sustainable economy\" by supporting an energy transition away from fossil fuels. [...] He added that Canada must revise its climate goals to deal with what has become an \"unstable\" world.\n\nHis government, he said, will focus on investing in clean energy and incentivising businesses to do the same, rather than on \"sticks\" like bans and regulations.\n\nThe prime minister, a former UN special envoy on climate and finance, said later on Thursday that it was important to see where the biggest returns would be on emissions reductions. [...] His remarks came the same day his government narrowly passed a controversial bill in the House that would fast-track major projects like pipelines, but which critics say undermines environmental regulations.\n\nCarney said on Thursday after the vote that Bill C-39 is \"the thing that's going to make the biggest difference to economic growth over the medium term\".",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:05.555Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_6e9df9ab62b2",
+        "sourceDocumentId": "doc_43252e6d59dc",
+        "text": "Canadian Prime Minister Mark Carney said Canada will miss its 2030 emissions target, projecting a cut of about 25% from 2005 levels against Justin Trudeau's 40-45% goal, as he unveiled a climate plan focused on infrastructure and incentives. The same day, the House of Commons passed his bill to fast-track major energy and infrastructure projects, which now goes to the Senate.\n\nA short summary written automatically from the article. The words are ours, not the outlet's.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:06.681Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_9b33db885de0",
+        "sourceDocumentId": "doc_c96c9c13f761",
+        "text": "Prime minister says the certainties around previous climate plan are now ‘long gone’ as he outlines strategy favouring investments over regulations Mark Carney has said Canada will miss its 2030 emissions target as he unveiled a climate plan that puts investment in infrastructure and incentives ahead of regulations. The prime minister said on Thursday that the previous climate plan, launched after his predecessor Justin Trudeau took office in 2015, “was well intentioned and well-suited to [...] 1. Carney abandons 2030 climate target as his major projects bill advances\n   \n   Carney says previous climate goals don't meet current challenges facing Canada, while Bill C-39, which speeds major projects approvals, clears a key House of Commons vote.\n   \n   1 syndicated copy\n2. Carney ditches Canada’s 2030 emissions target as House passes bill to fast-track infrastructure projects",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:11.616Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_d751d57cc370",
+        "sourceDocumentId": "doc_f9b8e8c307a8",
+        "text": "Carney drops Canada's 2030 climate target as projects bill advances\n\nPrime Minister Mark Carney said on Thursday, Dec. 3, that Canada will not meet its 2030 climate target, and that the government will judge its progress by a set of yearly indicators instead [\\[1\\]](\n\nLater that day, his Liberals used their narrow majority to pass Bill C-39, which would speed up approval of major industrial projects. It now goes to the Senate [\\[2\\]](\n\n## How far off the target is [...] Under Justin Trudeau, Canada pledged in 2021 to cut emissions to 40% to 45% below 2005 levels by 2030. Carney said the country is on track for a cut of about a quarter [\\[1\\]](\n\nIn a video address, he called the past decade of climate plans \"well-intentioned\" but said Canada could not get where it needs to go by banning gas-powered cars or raising costs for families. \"We are resolute in our fight against climate change. We are changing how we fight it,\" he said [\\[1\\]]( [...] # Carney drops Canada's 2030 climate target as projects bill advances\n\n- Canada is on track to cut emissions by about a quarter from 2005 levels by 2030, Carney said, short of the 40% to 45% pledged in 2021 [\\[1\\]](\n- A new Net-Zero Action Agenda will track yearly indicators such as power added to the grid and electric vehicle adoption [\\[1\\]](\n- Bill C-39, which speeds up reviews of major projects, passed the House and goes to the Senate [\\[2\\]](",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:11.616Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_e120a94fb1a7",
+        "sourceDocumentId": "doc_9c7fc392f3ed",
+        "text": "🔭 The context: Carney argues that Canada's energy transition should focus on large-scale clean energy investment and incentives rather than measures such as consumer carbon pricing and restrictions on petrol-powered vehicles• Bill C-39 proposes a one-year federal review timeline for selected projects deemed to be in the national interest• Environmental, labour and Indigenous groups have raised concerns about potential impacts on safeguards and rights. The bill now moves to the Senate [...] 🗞️ Driving the news: Canadian Prime Minister Mark Carney has acknowledged that Canada will miss its 2030 climate target, saying emissions are currently projected to fall by around 25% below 2005 levels, rather than the pledged 45%• His announcement coincided with the passage of Bill C-39 in the House of Commons, legislation designed to accelerate approvals for major infrastructure projects, including pipelines [...] ⏭️ What’s next: The Senate may consider Bill C-39, while the government faces the challenge of translating its clean-energy investment strategy into measurable emissions cuts• The revised approach would likely be judged against both its economic objectives and Canada's ability to reduce greenhouse gas emissions\n\n📈 One stat: Canada's projected emissions reduction by 2030 is 25% below 2005 levels, compared with its original target of up to 45%",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:11.616Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_b549ad8c72eb",
+        "sourceDocumentId": "doc_6eed26d68c38",
+        "text": "- Author: @BBCWorld (BBC News (World))\n- Posted: 2026-12-03T22:04:40+00:00\n- Views: 243014\n- Likes: 357\n- Reposts: 64\n- Replies: 74\n- Quotes: 40\n- Bookmarks: 52\n- Links: \n- Card: Carney admits Canada will miss climate targets as major projects Bill C-39 passes in the House — www.bbc.com — Carney says previous climate goals don't meet current challenges facing Canada, while Bill C-39, which speeds major projects approvals, clears a key House of Commons vote.\n\n## People [...] # BBC News (World) on X: \"Carney abandons 2030 climate target as his major projects bill advances \n\nCarney abandons 2030 climate target as his major projects bill advances",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:13.216Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      }
+    ],
+    "independenceNotes": [
+      "Publisher count reflects coverage diversity, not verified factual corroboration.",
+      "10 articles collapse to 9 source group(s); same-publisher and syndicated copies do not inflate corroboration.",
+      "Detected 1 syndicated/shared-reporting group(s) — outlet count (10) ≠ independence.",
+      "Only 8 of 9 group(s) claimed as verified independent reporting; others are conservatively collapsed or same-publisher.",
+      "8 verified independent sources present — diversity available; do not manufacture disagreement."
+    ],
+    "supportingEvidence": [
+      "slguardian.org: Canadian Prime Minister Mark Carney acknowledged on Thursday that Canada would miss its 2030 climate target, announcing an investment-led approach to emissions reduction while advancing legislation to accelerate major infrastructure project",
+      "yahoo.com: Prime Minister Mark Carney has said that Canada will not meet its 2030 climate targets, calling them \"well-intentioned\" but not suitable for current challenges.\n\n\"We don't get to where we need to be by simply banning gas powered cars or by ",
+      "newscord.org: Canadian Prime Minister Mark Carney said Canada will miss its 2030 emissions target, projecting a cut of about 25% from 2005 levels against Justin Trudeau's 40-45% goal, as he unveiled a climate plan focused on infrastructure and incentives",
+      "x.com: - Author: @BBCWorld (BBC News (World))\n- Posted: 2026-12-03T22:04:40+00:00\n- Views: 243014\n- Likes: 357\n- Reposts: 64\n- Replies: 74\n- Quotes: 40\n- Bookmarks: 52\n- Links: \n- Card: Carney admits Canada will miss climate targets as major proje"
+    ],
+    "conflictingEvidence": [
+      "facebook.com: - Jessy Jean Garo: BILL C-39 – THE GOOD AND THE BAD Mark Carney’s Building Canada Strong Act (2026 THE GOOD 1. FASTER PROJECT APPROVALS – Speeds up federal approvals for major projects, reducing unnecessary delays. 2. MORE JOBS – Encourages",
+      "ca.news.yahoo.com: Prime Minister Mark Carney has said that Canada will not meet its 2030 climate targets, calling them \"well-intentioned\" but not suitable for current challenges.\n\n\"We don't get to where we need to be by simply banning gas powered cars or by ",
+      "aol.com: Prime Minister Mark Carney has said that Canada will not meet its 2030 climate targets, calling them \"well-intentioned\" but not suitable for current challenges.\n\n\"We don't get to where we need to be by simply banning gas powered cars or by "
+    ],
+    "historicalContext": [
+      "crayon.net: Prime minister says the certainties around previous climate plan are now ‘long gone’ as he outlines strategy favouring investments over regulations Mark Carney has said Canada will miss its 2030 emissions target as he unveiled a climate pla",
+      "mlq.ai: Carney drops Canada's 2030 climate target as projects bill advances\n\nPrime Minister Mark Carney said on Thursday, Dec. 3, that Canada will not meet its 2030 climate target, and that the government will judge its progress by a set of yearly ",
+      "illuminem.com: 🔭 The context: Carney argues that Canada's energy transition should focus on large-scale clean energy investment and incentives rather than measures such as consumer carbon pricing and restrictions on petrol-powered vehicles• Bill C-39 pro"
+    ],
+    "statistics": [],
+    "unresolvedQuestions": [
+      "Primary-source document not retrieved.",
+      "Coverage completeness is not factual verification — claims require claim-verification workflow."
+    ],
+    "sufficiency": "partial",
+    "primarySourceCoverage": false,
+    "independentSourceCount": 9,
+    "researchCostUsd": 0.05,
+    "researchLatencyMs": 9689,
+    "cacheHit": false,
+    "workflowVersion": "phase4-v1",
+    "createdAt": "2026-12-05T02:17:14.975Z",
+    "coverageLabel": "partial_research"
+  },
+  "contentFingerprints": [
+    "5835f78f5bf30d61",
+    "9c6c23ebe69d2147",
+    "98822c8ffcade647",
+    "11c196a41ff3cd34",
+    "50bb359bc4054051",
+    "9ee138e1b94a7563",
+    "3742a59b5a07a1b9",
+    "2ee0790b05ad2635",
+    "3d878e8b575836e3",
+    "d45cfa421f036b36"
+  ],
+  "createdAt": "2026-12-05T02:17:14.977Z"
+}

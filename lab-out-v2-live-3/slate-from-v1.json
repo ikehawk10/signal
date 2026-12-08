@@ -1,0 +1,120 @@
+{
+  "slate": {
+    "selected": [
+      {
+        "id": "cd3d14db-9a24-4677-b0dd-962c917ee446",
+        "rank": 1,
+        "groupId": "ai-evidence",
+        "theme": "NSA call to accelerate encryption upgrades",
+        "whySelected": "An official call to speed up encryption upgrades matters more than the immediate market selloff. Establish what the advisory actually recommends, what evidence is public, and what system operators can do now.",
+        "personalVsGlobal": "both",
+        "researchObjectives": [
+          "primary_source",
+          "evidence_gaps",
+          "development"
+        ]
+      },
+      {
+        "id": "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+        "rank": 2,
+        "groupId": "chip-trade",
+        "theme": "Nvidia testimony and chip export enforcement",
+        "whySelected": "The hearing tests whether U.S. chip export controls are working. Use the transcript and public enforcement records to distinguish Huang\u2019s testimony, Warren\u2019s allegations, and independently documented diversions.",
+        "personalVsGlobal": "both",
+        "researchObjectives": [
+          "primary_source",
+          "competing_perspectives",
+          "evidence_gaps"
+        ]
+      },
+      {
+        "id": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+        "rank": 3,
+        "groupId": "representation",
+        "theme": "India\u2019s proposed parliamentary expansion and redistricting",
+        "whySelected": "Adding seats and redrawing constituencies could shift political power among states for years. Read the revised bill and compare how its allocation rules would affect faster- and slower-growing states.",
+        "personalVsGlobal": "global",
+        "researchObjectives": [
+          "primary_source",
+          "historical_context",
+          "competing_perspectives"
+        ]
+      }
+    ],
+    "deferred": [
+      {
+        "id": "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+        "reason": "Excluded from live-3 V1\u2194V2 compare slate (kept NSA/Huang/India). Prior theme: Deadly Kyiv strike and diplomatic fallout"
+      },
+      {
+        "id": "a5b96e85-da3b-4429-80af-6acabf6471ce",
+        "reason": "Excluded from live-3 V1\u2194V2 compare slate (kept NSA/Huang/India). Prior theme: Gaza flooding threatens shelter and hospital care"
+      },
+      {
+        "id": "4c212095-78a2-48e0-8c4e-86a9f0f92165",
+        "reason": "Excluded from live-3 V1\u2194V2 compare slate (kept NSA/Huang/India). Prior theme: Canada\u2019s 2030 climate target and major-project approvals"
+      },
+      {
+        "id": "9948d153-05f1-4ff2-9a69-c4aa48184d32",
+        "reason": "Excluded from live-3 V1\u2194V2 compare slate (kept NSA/Huang/India). Prior theme: Warren Buffett\u2019s legacy and Berkshire after Buffett"
+      },
+      {
+        "id": "5605f7da-e74c-4295-9fa5-b4e759ef692b",
+        "reason": "Excluded from live-3 V1\u2194V2 compare slate (kept NSA/Huang/India). Prior theme: What Lean can verify about AI-generated mathematics"
+      }
+    ],
+    "groups": [
+      {
+        "id": "civilian-protection",
+        "label": "War and civilian protection",
+        "memberIds": [
+          "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+          "a5b96e85-da3b-4429-80af-6acabf6471ce"
+        ]
+      },
+      {
+        "id": "ai-evidence",
+        "label": "AI claims and how to verify them",
+        "memberIds": [
+          "cd3d14db-9a24-4677-b0dd-962c917ee446",
+          "5605f7da-e74c-4295-9fa5-b4e759ef692b"
+        ]
+      },
+      {
+        "id": "chip-trade",
+        "label": "Semiconductors and trade controls",
+        "memberIds": [
+          "6460cbf4-cef3-43c5-82ff-f691c1e5849c"
+        ]
+      },
+      {
+        "id": "representation",
+        "label": "Elections and representation",
+        "memberIds": [
+          "89f519bd-1c4e-4f44-aa51-dfe8d3514fce"
+        ]
+      },
+      {
+        "id": "climate-policy",
+        "label": "Climate commitments and project approvals",
+        "memberIds": [
+          "4c212095-78a2-48e0-8c4e-86a9f0f92165"
+        ]
+      },
+      {
+        "id": "investing",
+        "label": "Investing and corporate succession",
+        "memberIds": [
+          "9948d153-05f1-4ff2-9a69-c4aa48184d32"
+        ]
+      }
+    ],
+    "omissionsNote": "Most remaining cards were overlapping coverage, commentary, or narrower developments. No reader location was supplied, so no slot was reserved for local news. Locked live-3 V1\u2194V2 compare slate: NSA post-quantum, Huang/Nvidia smuggling hearing, India delimitation seats (3 stories)."
+  },
+  "_meta": {
+    "label": "locked-slate-from-v31",
+    "storyCount": 3,
+    "source": "lab-out-fresh-v31",
+    "purpose": "v1_vs_v2_live_3"
+  }
+}

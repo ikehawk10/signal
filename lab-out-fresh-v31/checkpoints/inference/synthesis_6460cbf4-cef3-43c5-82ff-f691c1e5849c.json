@@ -1,0 +1,112 @@
+{
+  "stage": "synthesis",
+  "storyId": "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+  "fingerprint": "8cc162d1e0c3f41c",
+  "packetFingerprint": "9043ca79c2a17e7a",
+  "promptVersion": "signal-briefing-lab-v3",
+  "model": "openai:gpt-6.2-sol",
+  "savedAt": "2026-12-08T16:59:48.424Z",
+  "story": {
+    "id": "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+    "rank": 2,
+    "headline": "Huang tells Senate he believes computers with Nvidia chips are being smuggled",
+    "facts": "At a Dec. 3, 2026, Senate Banking Committee hearing, Nvidia CEO Jensen Huang said under oath, “Regretfully, I do believe that computers are being smuggled with our chips in it,” according to coverage carried by Yahoo Finance. Sen. Elizabeth Warren accused him of misleading the public about reported diversions to China; Huang maintained that his earlier answers were truthful. Huang pointed to a supply chain in which Nvidia sells chips to computer manufacturers, which then sell assembled systems. AI Business Weekly reported that he said he had not found proof that Megaspeed had smuggled Nvidia chips to China. Graphic Online reported that U.S. authorities had been investigating Megaspeed, but the available coverage includes no regulatory finding that the company diverted chips.",
+    "interpretation": "Huang’s belief that smuggling occurs is not proof that a particular customer diverted chips. Warren’s challenge concerned whether Huang had been candid about reported diversions; Huang’s defense was that he had found no evidence of diversion. For export policy, the exchange puts the focus on what Nvidia and regulators can verify after chips are built into systems and resold.",
+    "uncertainty": "TrustTheBench reported that the committee posted Huang’s written statement, but the statement itself was not retrieved and no official transcript was available to that outlet. The quoted spoken wording expresses belief, even though some accounts describe it as confirmation of smuggling to China. The available material contains no agency documents or shipment records establishing what was diverted, who was responsible, or how often it happened.",
+    "implications": "The official hearing record could clarify exactly what Warren challenged and what Huang said he knew at the time. Any agency findings or documented shipment histories would be more probative than the hearing exchange for judging whether export controls are being circumvented and at what scale.",
+    "uncertaintyNotes": [],
+    "theme": "Nvidia testimony and chip export controls",
+    "groupId": "technology-policy",
+    "whyIncluded": "The hearing tests what U.S. chip export controls can verify downstream, while exposing the difference between a CEO’s stated belief, a senator’s allegation, and an enforcement finding.",
+    "sourcesUsed": [
+      "doc_3fe316682617",
+      "doc_4f2ec8bbe604",
+      "doc_a3d9b9cf8900",
+      "doc_e64394132756",
+      "doc_c39d571f4675",
+      "doc_ec6ce45a6709"
+    ],
+    "factualClaims": [
+      {
+        "text": "At a Dec. 3, 2026, Senate Banking Committee hearing, Nvidia CEO Jensen Huang said under oath that he believed computers containing Nvidia chips were being smuggled.",
+        "sourceIds": [
+          "doc_3fe316682617",
+          "doc_4f2ec8bbe604",
+          "doc_e64394132756"
+        ]
+      },
+      {
+        "text": "Sen. Elizabeth Warren challenged Huang over his earlier public statements on reported diversions to China; Huang defended those statements as truthful and said he had found no evidence of diversion.",
+        "sourceIds": [
+          "doc_4f2ec8bbe604"
+        ]
+      },
+      {
+        "text": "Huang described a supply chain in which Nvidia sells chips to computer manufacturers, which assemble and sell the systems.",
+        "sourceIds": [
+          "doc_a3d9b9cf8900"
+        ]
+      },
+      {
+        "text": "AI Business Weekly reported that Huang said he had not found proof that Megaspeed smuggled Nvidia chips to China.",
+        "sourceIds": [
+          "doc_e64394132756"
+        ]
+      },
+      {
+        "text": "Graphic Online reported that U.S. authorities had been investigating Megaspeed; its account does not provide a regulatory finding that Megaspeed diverted chips.",
+        "sourceIds": [
+          "doc_c39d571f4675"
+        ]
+      },
+      {
+        "text": "TrustTheBench reported that the Senate Banking Committee posted Huang’s written statement and that no official transcript was available when it published.",
+        "sourceIds": [
+          "doc_3fe316682617"
+        ]
+      },
+      {
+        "text": "The Korea Times characterized the testimony as acknowledging that computers containing Nvidia chips had been smuggled into China, while the quoted spoken remark expresses belief.",
+        "sourceIds": [
+          "doc_ec6ce45a6709",
+          "doc_4f2ec8bbe604"
+        ]
+      }
+    ],
+    "citations": [
+      {
+        "label": "Yahoo Finance — Huang’s testimony and exchange with Warren",
+        "url": "https://finance.yahoo.com/markets/stocks/articles/jensen-huang-admits-computers-nvidia-170408250.html"
+      },
+      {
+        "label": "TrustTheBench — hearing date and status of the official record",
+        "url": "https://www.trustthebench.com/news/jensen-huang-senate-nvidia-chip-smuggling"
+      },
+      {
+        "label": "Points of View — Huang’s supply-chain explanation",
+        "url": "https://points-of-view.news/en/article/2026-12-04-huang-admits-nvidia-chips-smuggled-to-china-in-senate-hearing"
+      },
+      {
+        "label": "AI Business Weekly — Huang’s account of the Megaspeed evidence",
+        "url": "https://aibusinessweekly.net/p/jensen-huang-senate-banking-hearing-chip-smuggling"
+      },
+      {
+        "label": "Graphic Online — reporting on the Megaspeed investigation",
+        "url": "https://www.graphic.com.gh/international/international-news/jensen-huang-says-ai-chips-were-smuggled-into-china-in-bruising-senate-hearing.html"
+      },
+      {
+        "label": "The Korea Times — a more definitive reading of Huang’s testimony",
+        "url": "https://www.koreatimes.co.kr/world/20261204/jensen-huang-acknowledges-nvidia-chip-smuggling-in-bruising-senate-hearing"
+      }
+    ],
+    "packetId": "pkt_b9f63b4b2f87c72f",
+    "evidenceStatus": "insufficient_evidence",
+    "accuracyGate": "fail",
+    "accuracyGateReasons": [],
+    "plausibility": "fail",
+    "plausibilityReasons": [],
+    "removedByEditionReview": false,
+    "researchEngine": "v1"
+  },
+  "recoveryScope": "per_story_synthesis"
+}

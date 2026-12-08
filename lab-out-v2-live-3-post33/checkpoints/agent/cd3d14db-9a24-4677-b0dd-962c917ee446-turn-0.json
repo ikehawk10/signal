@@ -1,0 +1,180 @@
+{
+  "stage": "agent_turn",
+  "storyId": "cd3d14db-9a24-4677-b0dd-962c917ee446",
+  "turn": 0,
+  "fingerprint": "4fad756b2b7be4e2f3778d8edfab7f425103ef7090ed8efd09bd5c5cafa66b96",
+  "packetFingerprint": "",
+  "promptVersion": "signal-briefing-lab-v2-agent-1",
+  "model": "openai:gpt-6.2-sol",
+  "stateSummary": "open=[] docs=[] q=0 x=0 $s=0 $x=0",
+  "inputFingerprint": "1e56fbe22067eb7818e18312afce6588d002c9b1f37043016872d03af933af3b",
+  "decision": {
+    "tool": "propose_questions",
+    "args": {
+      "questions": [
+        {
+          "id": "q1",
+          "text": "Did the NSA publicly call for an immediate acceleration of encryption upgrades, and if so, when and in what terms?",
+          "intent": "primary_document",
+          "successCriteria": "Locate a dated NSA statement, advisory, or transcript and establish what it recommends, for whom, and on what timeline.",
+          "domainHints": [
+            "nsa.gov",
+            "defense.gov"
+          ],
+          "weight": 1
+        },
+        {
+          "id": "q2",
+          "text": "What public evidence supports the claim that frontier AI companies privately warned the NSA about risks to existing encryption?",
+          "intent": "independent_corroboration",
+          "successCriteria": "Find independent reporting or attributable statements that corroborate the briefings, and distinguish confirmation that briefings occurred from verification of what they contained.",
+          "domainHints": [
+            "reuters.com",
+            "apnews.com",
+            "nsa.gov"
+          ],
+          "weight": 0.98
+        },
+        {
+          "id": "q3",
+          "text": "Does the reported recommendation change existing migration guidance, or does the account conflate AI-related warnings with established post-quantum plans?",
+          "intent": "counterevidence",
+          "successCriteria": "Compare dated NSA and NIST guidance with the reported announcement and identify any change in deadlines, scope, or stated rationale.",
+          "domainHints": [
+            "nsa.gov",
+            "nist.gov",
+            "cisa.gov"
+          ],
+          "weight": 0.85
+        }
+      ]
+    }
+  },
+  "executionComplete": true,
+  "postState": {
+    "storyId": "cd3d14db-9a24-4677-b0dd-962c917ee446",
+    "title": "NSA calls for immediate encryption upgrade after private warnings from frontier AI companies",
+    "summary": "The National Security Agency on Wednesday called for an immediate acceleration in efforts to upgrade modern encryption, saying AI companies have privately disclosed discoveries that put existing systems at risk.",
+    "topics": [
+      "technology",
+      "business",
+      "world",
+      "politics"
+    ],
+    "slateObjectives": [
+      "primary_source",
+      "evidence_gaps",
+      "development"
+    ],
+    "ledger": {
+      "storyId": "cd3d14db-9a24-4677-b0dd-962c917ee446",
+      "questions": [
+        {
+          "id": "q1",
+          "text": "Did the NSA publicly call for an immediate acceleration of encryption upgrades, and if so, when and in what terms?",
+          "intent": "primary_document",
+          "successCriteria": "Locate a dated NSA statement, advisory, or transcript and establish what it recommends, for whom, and on what timeline.",
+          "domainHints": [
+            "nsa.gov",
+            "defense.gov"
+          ],
+          "weight": 1,
+          "status": "open",
+          "supportingDocIds": []
+        },
+        {
+          "id": "q2",
+          "text": "What public evidence supports the claim that frontier AI companies privately warned the NSA about risks to existing encryption?",
+          "intent": "independent_corroboration",
+          "successCriteria": "Find independent reporting or attributable statements that corroborate the briefings, and distinguish confirmation that briefings occurred from verification of what they contained.",
+          "domainHints": [
+            "reuters.com",
+            "apnews.com",
+            "nsa.gov"
+          ],
+          "weight": 0.98,
+          "status": "open",
+          "supportingDocIds": []
+        },
+        {
+          "id": "q_dated_host",
+          "text": "What dated factual outcome occurred regarding \"NSA calls for immediate encryption upgrade after private warnings from frontier AI companies\"?",
+          "intent": "dated_fact",
+          "successCriteria": "Identify the dated action or figure with a citable excerpt.",
+          "domainHints": [],
+          "weight": 0.9,
+          "status": "open",
+          "supportingDocIds": []
+        },
+        {
+          "id": "q3",
+          "text": "Does the reported recommendation change existing migration guidance, or does the account conflate AI-related warnings with established post-quantum plans?",
+          "intent": "counterevidence",
+          "successCriteria": "Compare dated NSA and NIST guidance with the reported announcement and identify any change in deadlines, scope, or stated rationale.",
+          "domainHints": [
+            "nsa.gov",
+            "nist.gov",
+            "cisa.gov"
+          ],
+          "weight": 0.85,
+          "status": "open",
+          "supportingDocIds": []
+        }
+      ],
+      "mandatoryIntentsFromSlate": [
+        "primary_document",
+        "dated_fact"
+      ]
+    },
+    "candidates": [],
+    "intakenIds": [],
+    "packet": null,
+    "toolTrace": [
+      {
+        "turn": 0,
+        "tool": "propose_questions",
+        "ok": true,
+        "costUsd": 0,
+        "billed": false,
+        "costKind": "none",
+        "summary": "questions=4",
+        "diagnostics": {
+          "questionCount": 4,
+          "intents": [
+            "primary_document",
+            "independent_corroboration",
+            "dated_fact",
+            "counterevidence"
+          ]
+        }
+      }
+    ],
+    "costs": {
+      "searchCostUsd": 0,
+      "extractCostUsd": 0,
+      "agentInferenceUsd": 0,
+      "narrativeUsd": 0,
+      "verificationUsd": 0,
+      "editionReviewUsd": 0
+    },
+    "queriesExecuted": 0,
+    "extractsExecuted": 0,
+    "toolCalls": 1,
+    "startedAtMs": 1796753100313,
+    "claimLedger": [],
+    "narrative": {
+      "uncertaintyNotes": []
+    },
+    "stopped": false,
+    "verified": false,
+    "lastTool": "propose_questions"
+  },
+  "toolResult": {
+    "ok": true,
+    "costUsd": 0,
+    "billed": false,
+    "costKind": "none"
+  },
+  "savedAt": "2026-12-08T18:05:07.964Z",
+  "recoveryScope": "per_story_agent_turn"
+}

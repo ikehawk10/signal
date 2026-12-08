@@ -1,0 +1,356 @@
+{
+  "cacheKey": "1f4b8293a7442716",
+  "eventId": "5605f7da-e74c-4295-9fa5-b4e759ef692b",
+  "workflowVersion": "phase4-v1",
+  "providerConfigHash": "88ab99a2d7cda7e1",
+  "packet": {
+    "packetId": "pkt_d9b856c82cc65a38",
+    "eventId": "5605f7da-e74c-4295-9fa5-b4e759ef692b",
+    "durableEventKey": "5605f7da-e74c-4295-9fa5-b4e759ef692b",
+    "researchObjectives": [
+      "Locate primary or authoritative reporting on the event",
+      "Retrieve independent reporting from distinct publishers",
+      "Identify relevant historical context",
+      "Search for conflicting evidence and dissenting interpretations",
+      "Locate primary documents and original reporting",
+      "Investigate consequential evidence gaps and open questions",
+      "Retrieve historical context that explains significance"
+    ],
+    "queriesExecuted": [
+      {
+        "id": "q_d5a9326ff82c",
+        "text": "What is Lean? A guide to the software verifying AI maths breakthroughs official OR primary source",
+        "objective": "Locate primary or authoritative reporting on the event",
+        "resultCount": 5
+      },
+      {
+        "id": "q_78818ae632be",
+        "text": "What is Lean? A guide to the software verifying AI maths breakthroughs reporting analysis",
+        "objective": "Retrieve independent reporting from distinct publishers",
+        "resultCount": 5
+      },
+      {
+        "id": "q_005222546e19",
+        "text": "What is Lean? A guide to the software verifying AI maths breakthroughs historical context previous",
+        "objective": "Identify relevant historical context",
+        "resultCount": 5
+      },
+      {
+        "id": "q_5bceafeea231",
+        "text": "What is Lean? A guide to the software verifying AI maths breakthroughs dispute OR deny OR contradict OR criticism OR skepticism",
+        "objective": "Search for conflicting evidence and dissenting interpretations",
+        "resultCount": 5
+      }
+    ],
+    "documents": [
+      {
+        "id": "doc_1cd2191c38de",
+        "url": "https://www.ai-assurance.co.jp/post/why-ai-companies-are-turning-to-lean-4-the-global-shift-toward-verifiable-ai-and-the-layer-respons",
+        "title": "Why AI Companies Are Turning to Lean 4-The Global Shift Toward Verifiable AI — and the Layer Responsibility OS Provides Next",
+        "publisher": "ai-assurance.co.jp",
+        "retrievedAt": "2026-12-05T02:17:51.705Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "ai-assurance.co.jp",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "0b23ae0a9069d91a",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_031150db0672",
+        "url": "https://www.nature.com/articles/d41586-026-03876-5",
+        "title": "What is Lean? A guide to the software verifying AI maths breakthroughs | Nature",
+        "publisher": "nature.com",
+        "retrievedAt": "2026-12-05T02:17:51.705Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "nature.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "7170418b4c629062",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_d469cf07331c",
+        "url": "https://thesuperintelligencenews.com/articles/what-is-lean-proof-assistant-explained-ai-math-proofs-what-a-lean-check-does-not-prove",
+        "title": "What is the Lean proof assistant? AI proofs explained",
+        "publisher": "thesuperintelligencenews.com",
+        "retrievedAt": "2026-12-05T02:17:51.705Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "thesuperintelligencenews.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "adcff61eca33795b",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_186d83bae0b1",
+        "url": "https://aitransfo.com/en/blog/ai-research/verifying-ai-math-answers-why-lean-proofs-matter-for-research-teams",
+        "title": "Verifying AI Math Answers: Why Lean Proofs Matter for Research Teams",
+        "publisher": "aitransfo.com",
+        "retrievedAt": "2026-12-05T02:17:51.705Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "aitransfo.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "d3ffd19afa57c6e1",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_93e2e6fc1687",
+        "url": "https://digg.com/ai/4m01b449",
+        "title": "Nature explains Lean, the software checking AI’s maths homework · Digg",
+        "publisher": "digg.com",
+        "retrievedAt": "2026-12-05T02:17:51.705Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "digg.com",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "77e1c6d36ce4fcaf",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_a3c2f8ac5288",
+        "url": "https://dailycompaniesnews.com/article/6c061160-2a79-4e8a-90d6-793516912361",
+        "title": "What is Lean? A guide to the software verifying AI maths breakthroughs · Daily Company News",
+        "publisher": "dailycompaniesnews.com",
+        "retrievedAt": "2026-12-05T02:17:53.585Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "dailycompaniesnews.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "a42e2c05cd6003bc",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_63218899e163",
+        "url": "https://leodemoura.github.io/static/files/Oxford.pdf",
+        "title": "Formalizing the Future: Lean’s Impact on Mathematics, Programming, and AI",
+        "publisher": "leodemoura.github.io",
+        "retrievedAt": "2026-12-05T02:17:53.585Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "leodemoura.github.io",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "6b00648435017a73",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_f3d00268d216",
+        "url": "https://www.youtube.com/watch?v=ZVeLWzrw1SA",
+        "title": "What Is Lean? The Language That Checks AI’s Proofs",
+        "publisher": "youtube.com",
+        "retrievedAt": "2026-12-05T02:17:55.249Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "youtube.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "74cdef4fb7dfc37a",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_5277230ffb4e",
+        "url": "https://math.nmsu.edu/asl-2025/slides/ASL.pdf",
+        "title": "How Lean is Transforming Mathematics, Programming, and AI",
+        "publisher": "math.nmsu.edu",
+        "retrievedAt": "2026-12-05T02:17:55.249Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "math.nmsu.edu",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "c6ac8afee324309f",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_f58522fc7930",
+        "url": "https://x.com/Leonard41111588/status/2128552303066296494",
+        "title": "Leonardo de Moura on X: \"On Nature News: \"What is Lean? A guide to the software verifying AI maths breakthroughs\" https://www…\"",
+        "publisher": "x.com",
+        "retrievedAt": "2026-12-05T02:17:57.832Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "x.com",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "e4282499e12ca6e0",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_a5d2d4336db1",
+        "url": "https://note.com/ohba_artlife/n/nf7f98f6f5d96?hl=en",
+        "title": "\"The compiler determines if a proof is correct\"—What is Lean, which is changing the future of mathematics?｜ohba.artlife",
+        "publisher": "note.com",
+        "retrievedAt": "2026-12-05T02:17:57.832Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "note.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "97d5cc21aea40341",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_3728db0f5f6c",
+        "url": "https://www.youtube.com/watch?v=1S13Tce0Wfo",
+        "title": "How AI Proves Hard Math Problems: Lean, Explained",
+        "publisher": "youtube.com",
+        "retrievedAt": "2026-12-05T02:17:57.832Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "youtube.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "e069c4a8688405c0",
+        "provider": "tavily"
+      }
+    ],
+    "excerpts": [
+      {
+        "id": "ex_f0f816817e2b",
+        "sourceDocumentId": "doc_1cd2191c38de",
+        "text": "Lean is an open-source theorem prover and programming language that Leonardo de Moura began in 2013. The current Lean 4 serves as a verification foundation with the characteristics of a programming language as well. The official Lean site describes it as an \"open-source programming language and proof assistant\" that enables correct, maintainable, formally verified code. Lean FRO targets applications in mathematical research, software and hardware verification, and AI-assisted theorem proving.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:51.705Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_d2e3f9d29709",
+        "sourceDocumentId": "doc_031150db0672",
+        "text": "“If I said, ‘One day, the Riemann hypothesis will be verified and proved using Lean and AI’, people would have said I was insane,” de Moura says.\n\n## What is Lean?\n\nLean is a proof assistant and programming language that can formally verify mathematical proofs. When mathematicians write statements and proofs in Lean, the system checks that every step is logically sound according to the rules of mathematical systems.\n\nAI is ‘the end of mathematics as we know it’ — where does the field go next? [...] Mathematical proofs are typically constructed by combining previously established results. To prove that the square of every even number is even, for example, a mathematician draws on definitions that have already been established. Before Lean, mathematicians verified each other’s proofs manually, reading relevant papers and references to rebuild each step of the arguments in their own heads. This process could take years for complex problems, but Lean can verify massive proofs in hours. [...] The LEAN programming language homepage displayed on a smartphone screen with sample mathematical code visible.\n\nLean, a programming language designed to assist with verifying mathematical proofs, confirmed that the Riemann hypothesis had been proven.Credit: Michael Szebor/Nature",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:51.705Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_9b8eeb90759a",
+        "sourceDocumentId": "doc_d469cf07331c",
+        "text": "## What Lean is\n\nLean describes itself as \"an open-source programming language and proof assistant\" for writing code and proofs that are correct, maintainable and formally verified. It is published by the Lean FRO, a focused research organization. Its home page says a small trusted kernel guarantees correctness of mathematical proofs, software and hardware verification. [...] A Lean proof is a proof a small program has checked, and that fact is now the first thing AI labs cite when they announce a mathematical result. If you are asking what the Lean proof assistant is, the short answer is that it is a programming language in which a proof is a piece of code, and a minimal checker either accepts it or does not. The longer answer is about what acceptance does and does not tell you, and the last month of AI math news has been a lesson in the gap.\n\n## What Lean is [...] ## Frequently asked questions\n\n### What is the Lean proof assistant?\n\nLean is an open-source programming language and proof assistant published by the Lean FRO. You state a theorem formally and write a proof as code, and a small trusted kernel checks that every step follows.\n\n### Does a Lean proof mean an AI result is correct?",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:51.705Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_00688bbaace5",
+        "sourceDocumentId": "doc_186d83bae0b1",
+        "text": "Lean is both a programming language and a proof assistant. In the context that matters here, it lets you write mathematical statements and proofs in a formal language, then ask the system to verify that every step follows the permitted logical rules. Lean’s official documentation explains that a theorem is accepted when its statement has been elaborated correctly and its kernel has accepted a proof based on the definitions, theorems, and axioms available in the file and its imports: see Lean’s [...] A sound operating posture starts with a simple distinction: AI can propose, explore, reframe, and accelerate. It should not become the final authority where an error is expensive. In those cases, you need a verifiable artifact. That is where Lean becomes relevant—not as an academic gadget, but as a control layer.\n\n## What Lean actually provides: a proof a machine can verify [...] Lean can verify that a formal proof establishes a formal statement in a given environment. It cannot guarantee that the chosen statement perfectly represents your real problem. Business validation of the assumptions remains essential.\n\n### Should we use Lean for all AI-assisted research?",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:51.705Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_abfe5dd7eba9",
+        "sourceDocumentId": "doc_93e2e6fc1687",
+        "text": "## TLDR\n\nAccording to Nature, Lean verifies each logical step in formalized proofs, helping mathematicians check sprawling AI-written arguments. Its community-maintained Mathlib library supplies mathematical building blocks. Mathematician Kevin Buzzard cautions in the article that bugs remain possible, so additional verification is needed before a proof is declared true.\n\n## Combined views\n\n—\n\n3 Sources, first seen ago [...] AI\n\nReport\n\n# Nature explains Lean, the software checking AI’s maths homework\n\nNature’s guide unpacks the software checking AI-written proofs, and why its verdict still needs checking.\n\n## TLDR",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:51.705Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_be924451a969",
+        "sourceDocumentId": "doc_a3c2f8ac5288",
+        "text": "### Key points\n\n- Lean is a tool that checks the logical soundness of mathematical proofs.\n- The system allows mathematicians to write and verify statements rigorously.\n\nPro unlocks the full AI analysis for every story\n\nAll key points, why it matters, and what to watch next — plus no ads and company alerts.\n\nSee Pro plans\n\nRead full article at Nature\n\nThe full story belongs to Nature. Summaries are generated from their reporting and are not investment advice. [...] The article discusses Lean, a proof assistant and programming language that can formally verify mathematical proofs, and its potential role in verifying significant mathematical conjectures like the Riemann hypothesis. It highlights the transformative impact of AI on mathematics, suggesting that it could change the discipline fundamentally.\n\n### Key points [...] All-in-one money app\n\nAd\n\n## Invest, save, and borrow in one app\n\nAutomated investing plus high-yield savings from SoFi.\n\nJoin SoFi →SoFi Invest\n\n← Back to news\n\nNNature·\n\n# What is Lean? A guide to the software verifying AI maths breakthroughs\n\n## AI summary\n\nIn our words, from Nature's reporting",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:53.585Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_485ae6265f27",
+        "sourceDocumentId": "doc_63218899e163",
+        "text": "Lean is an open-source programming language and proof assistant that is transforming how we approach mathematics, software verification, and AI. The Lean project, started in 2013, aimed at merging interactive and automated theorem proving. Lean provides machine-checkable proofs.\n\nLean addresses the “trust bottleneck”. Lean opens up new possibilities for collaboration.\n\n## A small example\n\nMathlib is the Lean Mathematical library\n\n## A small example\n\n## A small example [...] Lean is a programming language, and is used in many software verification projects. You can write code and reason about it simultaneously. You can prove that your code has the properties you expect. “Testing can show the presence of bugs, but not their absence”, E. Dijkstra\n\n## Cedar\n\n## Cedar [...] ### “Blasting” popcount with bv_decide\n\n### “Blasting” popcount with bv_decide\n\n### grind in Software Verification\n\n## What did we learn?\n\nMachine-checkable proofs enable you to code without fear. Powerful proof automation. Industrial projects: Verified compilers, policy languages, cryptographic libraries, etc. Many more at the Lean Project Registry: \n\nAI\n\n## Lean Enables Verified AI for Mathematics and Code",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:53.585Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_44b4aed83ea1",
+        "sourceDocumentId": "doc_f3d00268d216",
+        "text": "what he wanted, a system smaller and simpler than his previous project. The mathematicians arrived later. [music] In 2017, they started Mathlib, a shared library where every result builds on the ones before it. [music] Today, it holds almost 300,000 theorems written by more than 700 [music] people. It was with Mathlib that a proof by Peter Schultz when its own author had doubts about was [music] checked and that Terrence Tao formalized one of his papers in about 3 weeks. But there was [music] a [...] # What Is Lean? The Language That Checks AI’s Proofs\n\nThe Riemann Hypothesis proof released on November 20, 2026 is 17 million lines of code, and nobody has read it from start to finish. It was certified in a day anyway. The software that made that possible is called Lean. This video explains what Lean is, how you write a theorem in it, why it became the centerpiece of AI-driven mathematics, and what it does not guarantee.\n\nStatus as of November 26, 2026. [...] 17 million lines of [music] code. That is the size of the proof of the Reman hypothesis that a mathematician at Anthropic released on November 20th built with the help of Claude, an AI model. Nobody has read it from start [music] to finish. And yet, one day later, the community that maintains the proof-checking [music] software certified that it is correct. How do you trust a proof that nobody has read? The answer [music] is a four-letter word, lean. Lean is two things at once. It's a",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:55.249Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_e80f0ad28e5b",
+        "sourceDocumentId": "doc_5277230ffb4e",
+        "text": "Lean is an open-source programming language and proof assistant that is transforming how we approach mathematics, software verification, and AI.\nThe Lean project, started in 2013, aimed at merging interactive and automated theorem proving.\nLean provides machine-checkable proofs.\nLean addresses the “trust bottleneck”.\nLean opens up new possibilities for collaboration. [...] It is not just about proving but also understanding complex objects and proofs, getting new insights, and navigating through the “thick jungles” that are beyond our cognitive abilities.\nWhat did we learn?\nAnother unexpected benefit of formal mathematics: auto refactoring and generalization.\nSoftware Lean in Software Verification Lean is a programming language, and is used in many software verification projects.\nYou can write code and reason about it simultaneously. [...] Breaking the Cycle of Uncertainty: Math, Software, and AI You Can Trust Math, software, and AI often rely on manual review or partial testing.\nAn error in a theorem or critical software system can have massive consequences.\nProgress dies where fear of mistakes lives.\nLean: machine-checkable proofs eliminate guesswork and create trust.\nIf every step is formally verified, we unlock unprecedented confidence and collaboration.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:55.249Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_a19c78d502bb",
+        "sourceDocumentId": "doc_f58522fc7930",
+        "text": "- Author: @Leonard41111588 (Leonardo de Moura)\n- Posted: 2026-12-03T18:09:50+00:00\n- Views: 46407\n- Likes: 796\n- Reposts: 127\n- Replies: 10\n- Quotes: 9\n- Bookmarks: 591\n- Links: \n- Card: What is Lean? A guide to the software verifying AI maths breakthroughs — www.nature.com — Nature - The once-obscure system has been instrumental in validating proofs of groundbreaking maths problems.\n\n## People [...] # Leonardo de Moura on X: \"On Nature News: \"What is Lean? A guide to the software verifying AI maths breakthroughs\" \n\nOn Nature News: \"What is Lean? A guide to the software\nverifying AI maths breakthroughs\"",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:57.832Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_d596619bd1a1",
+        "sourceDocumentId": "doc_a5d2d4336db1",
+        "text": "- Lean is a programming language and also a \"proof assistant\" that mechanically verifies mathematical proofs.\n- Created at Microsoft Research in 2013, it is currently centered around Lean 4 and the Mathlib library.\n- In August 2026, the 10 unsolved problems solved by OpenAI's Astra were all published with Lean-formalized proofs.\n- In March 2026, ZEN University launched \"LANA,\" an international project to verify IUT theory using Lean. [...] \"Computers checking mathematical proofs line by line\"—that era has already arrived. At the center of this is \"Lean,\" both a programming language and a proof assistant. Since the beginning of 2026, proofs of unsolved problems solved by AI and verification projects for massive theories originating in Japan have all come to be written in Lean. In this article, we will organize what Lean is and why it is receiving so much attention right now, in a way that is understandable even to those who are [...] - Became a \"certificate\" for proofs solved by AI: On August 1, 2026, OpenAI announced that its next-generation model, Astra, had solved or made significant progress on 10 unsolved problems in mathematics and theoretical computer science. The key point is that all generated arguments were accompanied by a formal proof (Lean certificate) in Lean and published on GitHub. It was groundbreaking that the claim \"solved by AI\" was made in a form that anyone could mechanically verify.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:57.832Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_fab7619e0676",
+        "sourceDocumentId": "doc_3728db0f5f6c",
+        "text": "# How AI Proves Hard Math Problems: Lean, Explained\n\nCan a computer check your proof? 🧮\n\nLean is a programming language and theorem prover: it can check mathematical proofs, every single step, all the way down to a handful of axioms. Over the past two years, AI labs have increasingly used it to show that their models' proofs are correct, from olympiad problems to research results like the proof of the Riemann hypothesis announced in November 2026. [...] reading is now the bottleneck. When an AI writes a proof in lean, the question of whether the proof is correct is answered by a program. As AI makes proofs cheap to produce, verifying them becomes the scarce resource and lean makes verifying almost free. So what is lean? Lean is two things at once. a functional programming language and a proof assistant. It was started by Leonardo Deura at Microsoft Research in 2013 and it's now developed by a nonprofit, the lean focused research organization. [...] 🔖 Chapters:\n\n00:00 Introduction\n01:54 AI, Math, and the Race to Prove Things\n03:33 November 2026: Riemann and Navier-Stokes\n05:09 What Is Lean?\n07:18 What Is Formal Verification?\n08:50 Why Should Financial Economists Care?\n10:28 Kyle (1985) in Lean\n12:03 Step 1: The Insider\n14:00 Step 2: The Market Maker\n15:46 Step 3: The Fixed Point\n17:26 Did It Work?\n19:20 The Limits\n21:14 Closing Thoughts\n\n📌 Keywords:",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:57.832Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      }
+    ],
+    "independenceNotes": [
+      "Publisher count reflects coverage diversity, not verified factual corroboration.",
+      "12 articles collapse to 11 source group(s); same-publisher and syndicated copies do not inflate corroboration.",
+      "1 group(s) contain multiple articles from the same publisher — counted once.",
+      "Only 10 of 11 group(s) claimed as verified independent reporting; others are conservatively collapsed or same-publisher.",
+      "10 verified independent sources present — diversity available; do not manufacture disagreement."
+    ],
+    "supportingEvidence": [
+      "ai-assurance.co.jp: Lean is an open-source theorem prover and programming language that Leonardo de Moura began in 2013. The current Lean 4 serves as a verification foundation with the characteristics of a programming language as well. The official Lean site d",
+      "nature.com: “If I said, ‘One day, the Riemann hypothesis will be verified and proved using Lean and AI’, people would have said I was insane,” de Moura says.\n\n## What is Lean?\n\nLean is a proof assistant and programming language that can formally verify",
+      "thesuperintelligencenews.com: ## What Lean is\n\nLean describes itself as \"an open-source programming language and proof assistant\" for writing code and proofs that are correct, maintainable and formally verified. It is published by the Lean FRO, a focused research organi",
+      "aitransfo.com: Lean is both a programming language and a proof assistant. In the context that matters here, it lets you write mathematical statements and proofs in a formal language, then ask the system to verify that every step follows the permitted logi",
+      "digg.com: ## TLDR\n\nAccording to Nature, Lean verifies each logical step in formalized proofs, helping mathematicians check sprawling AI-written arguments. Its community-maintained Mathlib library supplies mathematical building blocks. Mathematician K",
+      "dailycompaniesnews.com: ### Key points\n\n- Lean is a tool that checks the logical soundness of mathematical proofs.\n- The system allows mathematicians to write and verify statements rigorously.\n\nPro unlocks the full AI analysis for every story\n\nAll key points, why ",
+      "leodemoura.github.io: Lean is an open-source programming language and proof assistant that is transforming how we approach mathematics, software verification, and AI. The Lean project, started in 2013, aimed at merging interactive and automated theorem proving. ",
+      "x.com: - Author: @Leonard41111588 (Leonardo de Moura)\n- Posted: 2026-12-03T18:09:50+00:00\n- Views: 46407\n- Likes: 796\n- Reposts: 127\n- Replies: 10\n- Quotes: 9\n- Bookmarks: 591\n- Links: \n- Card: What is Lean? A guide to the software verifying AI ma",
+      "note.com: - Lean is a programming language and also a \"proof assistant\" that mechanically verifies mathematical proofs.\n- Created at Microsoft Research in 2013, it is currently centered around Lean 4 and the Mathlib library.\n- In August 2026, the 10 ",
+      "youtube.com: # How AI Proves Hard Math Problems: Lean, Explained\n\nCan a computer check your proof? 🧮\n\nLean is a programming language and theorem prover: it can check mathematical proofs, every single step, all the way down to a handful of axioms. Over "
+    ],
+    "conflictingEvidence": [],
+    "historicalContext": [
+      "youtube.com: what he wanted, a system smaller and simpler than his previous project. The mathematicians arrived later. [music] In 2017, they started Mathlib, a shared library where every result builds on the ones before it. [music] Today, it holds almos",
+      "math.nmsu.edu: Lean is an open-source programming language and proof assistant that is transforming how we approach mathematics, software verification, and AI.\nThe Lean project, started in 2013, aimed at merging interactive and automated theorem proving.\n"
+    ],
+    "statistics": [],
+    "unresolvedQuestions": [
+      "Primary-source document not retrieved.",
+      "Counterevidence queries ran but no textual disagreement markers were found; disagreement may still exist.",
+      "Coverage completeness is not factual verification — claims require claim-verification workflow."
+    ],
+    "sufficiency": "partial",
+    "primarySourceCoverage": false,
+    "independentSourceCount": 11,
+    "researchCostUsd": 0.05,
+    "researchLatencyMs": 8893,
+    "cacheHit": false,
+    "workflowVersion": "phase4-v1",
+    "createdAt": "2026-12-05T02:18:00.336Z",
+    "coverageLabel": "partial_research"
+  },
+  "contentFingerprints": [
+    "0b23ae0a9069d91a",
+    "7170418b4c629062",
+    "adcff61eca33795b",
+    "d3ffd19afa57c6e1",
+    "77e1c6d36ce4fcaf",
+    "a42e2c05cd6003bc",
+    "6b00648435017a73",
+    "74cdef4fb7dfc37a",
+    "c6ac8afee324309f",
+    "e4282499e12ca6e0",
+    "97d5cc21aea40341",
+    "e069c4a8688405c0"
+  ],
+  "createdAt": "2026-12-05T02:18:00.339Z"
+}

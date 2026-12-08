@@ -5,7 +5,7 @@
  * - root type object (not top-level anyOf)
  * - additionalProperties:false on every object
  * - every properties key listed in required
- * - nested anyOf for tool-specific args (not open dictionaries)
+ * - nested discriminated anyOf (tool const correlated with args)
  */
 import { z } from "zod";
 import {
@@ -13,353 +13,121 @@ import {
   toOpenAiStrictSchema,
 } from "../analysis-json-schema.js";
 import {
-  DiscoverPrimaryArgsSchema,
-  EvaluateEvidenceArgsSchema,
-  ExtractContentArgsSchema,
-  ProposeQuestionsArgsSchema,
-  RankAndIntakeArgsSchema,
-  SearchWebArgsSchema,
-  StopArgsSchema,
-  VerifyClaimsArgsSchema,
-  WriteNarrativeArgsSchema,
-} from "./tool-args.js";
+  LAB_V2_TOOL_CONTRACT,
+  LAB_V2_TOOL_NAMES,
+  type LabV2ToolName,
+} from "./tool-contract.js";
 
-const QUESTION_INTENT_ENUM = [
-  "primary_document",
-  "dated_fact",
-  "independent_corroboration",
-  "counterevidence",
-  "historical_analogue",
-  "entity_clarify",
-] as const;
+/** Per-tool args JSON (from contract registry). */
+export const LAB_V2_DIRECTOR_ARGS_FORMATS: Record<
+  LabV2ToolName,
+  Record<string, unknown>
+> = Object.fromEntries(
+  LAB_V2_TOOL_CONTRACT.map((t) => [t.name, t.jsonArgs]),
+) as Record<LabV2ToolName, Record<string, unknown>>;
 
-const CONNECTOR_ENUM = [
-  "federal_reserve",
-  "sec_edgar",
-  "arxiv",
-  "congress_gov",
-] as const;
-
-const stringArray = { type: "array", items: { type: "string" } } as const;
-
-const proposeQuestionsArgsFormat = {
-  type: "object",
-  additionalProperties: false,
-  required: ["questions"],
-  properties: {
-    questions: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: [
-          "id",
-          "text",
-          "intent",
-          "successCriteria",
-          "domainHints",
-          "weight",
-        ],
-        properties: {
-          id: { type: "string" },
-          text: { type: "string" },
-          intent: { type: "string", enum: [...QUESTION_INTENT_ENUM] },
-          successCriteria: { type: "string" },
-          domainHints: stringArray,
-          weight: { type: "number" },
-        },
-      },
+/**
+ * Nested discriminated union branches: each binds `tool` const → typed args.
+ * Root wraps these under `decision` (OpenAI rejects top-level anyOf).
+ */
+export const LAB_V2_DIRECTOR_DECISION_BRANCHES = LAB_V2_TOOL_CONTRACT.map(
+  (tool) => ({
+    type: "object",
+    additionalProperties: false,
+    required: ["tool", "args", "rationale"],
+    properties: {
+      tool: { type: "string", const: tool.name, enum: [tool.name] },
+      args: tool.jsonArgs,
+      rationale: { type: "string" },
     },
-  },
-} as const;
-
-const searchWebArgsFormat = {
-  type: "object",
-  additionalProperties: false,
-  required: [
-    "query",
-    "questionIds",
-    "includeDomains",
-    "excludeDomains",
-    "recencyDays",
-    "maxResults",
-  ],
-  properties: {
-    query: { type: "string" },
-    questionIds: stringArray,
-    includeDomains: stringArray,
-    excludeDomains: stringArray,
-    recencyDays: { type: ["integer", "null"] },
-    maxResults: { type: "integer" },
-  },
-} as const;
-
-const discoverPrimaryArgsFormat = {
-  type: "object",
-  additionalProperties: false,
-  required: ["connectorId", "questionIds", "eventHints"],
-  properties: {
-    connectorId: { type: "string", enum: [...CONNECTOR_ENUM] },
-    questionIds: stringArray,
-    eventHints: {
-      type: "object",
-      additionalProperties: false,
-      required: ["titles", "entities", "tickers"],
-      properties: {
-        titles: stringArray,
-        entities: stringArray,
-        tickers: stringArray,
-      },
-    },
-  },
-} as const;
-
-const extractContentArgsFormat = {
-  type: "object",
-  additionalProperties: false,
-  required: ["url", "questionIds", "maxChars"],
-  properties: {
-    url: { type: "string" },
-    questionIds: stringArray,
-    maxChars: { type: "integer" },
-  },
-} as const;
-
-const rankAndIntakeArgsFormat = {
-  type: "object",
-  additionalProperties: false,
-  required: ["candidateIds", "slotPolicy"],
-  properties: {
-    candidateIds: stringArray,
-    slotPolicy: {
-      type: "object",
-      additionalProperties: false,
-      required: ["reservePrimary", "reserveIndependent", "maxTotal"],
-      properties: {
-        reservePrimary: { type: "integer" },
-        reserveIndependent: { type: "integer" },
-        maxTotal: { type: "integer" },
-      },
-    },
-  },
-} as const;
-
-const evaluateEvidenceArgsFormat = {
-  type: "object",
-  additionalProperties: false,
-  required: [
-    "questionId",
-    "status",
-    "supportingDocIds",
-    "rationale",
-    "nextHint",
-  ],
-  properties: {
-    questionId: { type: "string" },
-    status: {
-      type: "string",
-      enum: ["answered", "partial", "blocked", "unanswerable"],
-    },
-    supportingDocIds: stringArray,
-    rationale: { type: "string" },
-    nextHint: {
-      anyOf: [
-        {
-          type: "object",
-          additionalProperties: false,
-          required: ["tool", "domains", "queryFragment"],
-          properties: {
-            tool: { type: "string" },
-            domains: stringArray,
-            queryFragment: { type: "string" },
-          },
-        },
-        { type: "null" },
-      ],
-    },
-  },
-} as const;
-
-const verifyClaimsArgsFormat = {
-  type: "object",
-  additionalProperties: false,
-  required: ["claims"],
-  properties: {
-    claims: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: [
-          "id",
-          "text",
-          "kind",
-          "consequential",
-          "sourceIds",
-          "allowAuthoritativePrimary",
-        ],
-        properties: {
-          id: { type: "string" },
-          text: { type: "string" },
-          kind: {
-            type: "string",
-            enum: ["fact", "attribution", "interpretation", "forecast"],
-          },
-          consequential: { type: "boolean" },
-          sourceIds: stringArray,
-          allowAuthoritativePrimary: { type: "boolean" },
-        },
-      },
-    },
-  },
-} as const;
-
-const writeNarrativeArgsFormat = {
-  type: "object",
-  additionalProperties: false,
-  required: ["headline", "body", "claimLedger", "uncertaintyNotes"],
-  properties: {
-    headline: { type: "string" },
-    body: { type: "string" },
-    claimLedger: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["id", "text", "sourceIds", "epistemic"],
-        properties: {
-          id: { type: "string" },
-          text: { type: "string" },
-          sourceIds: stringArray,
-          epistemic: {
-            type: "string",
-            enum: [
-              "fact",
-              "attribution",
-              "interpretation",
-              "forecast",
-              "dispute",
-            ],
-          },
-        },
-      },
-    },
-    uncertaintyNotes: stringArray,
-  },
-} as const;
-
-const stopArgsFormat = {
-  type: "object",
-  additionalProperties: false,
-  required: ["rationale"],
-  properties: {
-    rationale: { type: "string" },
-  },
-} as const;
-
-/** Per-tool args formats (OpenAI nested anyOf branches). */
-export const LAB_V2_DIRECTOR_ARGS_FORMATS = {
-  propose_questions: proposeQuestionsArgsFormat,
-  search_web: searchWebArgsFormat,
-  discover_primary: discoverPrimaryArgsFormat,
-  extract_content: extractContentArgsFormat,
-  rank_and_intake: rankAndIntakeArgsFormat,
-  evaluate_evidence: evaluateEvidenceArgsFormat,
-  verify_claims: verifyClaimsArgsFormat,
-  write_narrative: writeNarrativeArgsFormat,
-  stop: stopArgsFormat,
-} as const;
+  }),
+);
 
 const DIRECTOR_FORMAT_BASE = {
   type: "object",
   additionalProperties: false,
-  required: ["tool", "args", "rationale"],
+  required: ["decision"],
   properties: {
-    tool: {
-      type: "string",
-      enum: [
-        "propose_questions",
-        "search_web",
-        "discover_primary",
-        "extract_content",
-        "rank_and_intake",
-        "evaluate_evidence",
-        "verify_claims",
-        "write_narrative",
-        "stop",
-      ],
+    decision: {
+      anyOf: LAB_V2_DIRECTOR_DECISION_BRANCHES,
     },
-    args: {
-      anyOf: Object.values(LAB_V2_DIRECTOR_ARGS_FORMATS),
-    },
-    rationale: { type: "string" },
   },
 } as const;
 
 /**
  * Provider-facing director schema (OpenAI strict-compatible).
- * Root remains an object; tool-specific args use nested anyOf.
+ * Wire shape: `{ decision: { tool, args, rationale } }`.
  */
 export const LAB_V2_DIRECTOR_FORMAT = toOpenAiStrictSchema(
   DIRECTOR_FORMAT_BASE as unknown as Record<string, unknown>,
 );
 
-/** Fail closed before any paid director call if schema drifts from OpenAI rules. */
 export function assertLabV2DirectorFormatOpenAiCompatible(
   schema: Record<string, unknown> = LAB_V2_DIRECTOR_FORMAT,
 ): void {
   assertOpenAiStrictCompatible(schema);
+  const decision = (schema.properties as { decision?: { anyOf?: unknown[] } })
+    ?.decision;
+  if (!Array.isArray(decision?.anyOf) || decision.anyOf.length !== 9) {
+    throw new Error(
+      `OpenAI director schema must nest 9 tool-discriminated decision branches (got ${decision?.anyOf?.length ?? 0})`,
+    );
+  }
+  for (const branch of decision.anyOf) {
+    const b = branch as {
+      properties?: { tool?: { const?: string; enum?: string[] } };
+    };
+    const toolConst = b.properties?.tool?.const ?? b.properties?.tool?.enum?.[0];
+    if (!toolConst || !LAB_V2_TOOL_NAMES.includes(toolConst as LabV2ToolName)) {
+      throw new Error(
+        `Director decision branch missing tool const (got ${String(toolConst)})`,
+      );
+    }
+  }
 }
 
-/** Typed director decision — args validated per tool (not open records). */
 const rationaleField = z.string().default("");
 
-export const LabV2DirectorDecisionSchema = z.discriminatedUnion("tool", [
-  z.object({
-    tool: z.literal("propose_questions"),
-    args: ProposeQuestionsArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("search_web"),
-    args: SearchWebArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("discover_primary"),
-    args: DiscoverPrimaryArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("extract_content"),
-    args: ExtractContentArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("rank_and_intake"),
-    args: RankAndIntakeArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("evaluate_evidence"),
-    args: EvaluateEvidenceArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("verify_claims"),
-    args: VerifyClaimsArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("write_narrative"),
-    args: WriteNarrativeArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("stop"),
-    args: StopArgsSchema,
-    rationale: rationaleField,
-  }),
-]);
+/** Typed director decision — args validated per tool (discriminated). */
+export const LabV2DirectorDecisionSchema = z.discriminatedUnion(
+  "tool",
+  LAB_V2_TOOL_CONTRACT.map((tool) =>
+    z.object({
+      tool: z.literal(tool.name),
+      args: tool.zodArgs,
+      rationale: rationaleField,
+    }),
+  ) as [
+    z.ZodObject<{
+      tool: z.ZodLiteral<LabV2ToolName>;
+      args: z.ZodTypeAny;
+      rationale: z.ZodDefault<z.ZodString>;
+    }>,
+    ...z.ZodObject<{
+      tool: z.ZodLiteral<LabV2ToolName>;
+      args: z.ZodTypeAny;
+      rationale: z.ZodDefault<z.ZodString>;
+    }>[],
+  ],
+);
 
 export type LabV2DirectorDecision = z.infer<typeof LabV2DirectorDecisionSchema>;
+
+/** Envelope returned by the model / OpenAI schema. */
+export const LabV2DirectorEnvelopeSchema = z.object({
+  decision: LabV2DirectorDecisionSchema,
+});
+
+export type LabV2DirectorEnvelope = z.infer<typeof LabV2DirectorEnvelopeSchema>;
+
+/**
+ * Normalize model JSON into a decision object.
+ * Accepts `{ decision: {...} }` (provider contract) or legacy flat `{ tool, args }`.
+ */
+export function unwrapDirectorDecisionPayload(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const obj = raw as Record<string, unknown>;
+  if (obj.decision && typeof obj.decision === "object") return obj.decision;
+  if (typeof obj.tool === "string") return obj;
+  return raw;
+}

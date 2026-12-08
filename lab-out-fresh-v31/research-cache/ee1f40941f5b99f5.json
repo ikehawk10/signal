@@ -1,0 +1,448 @@
+{
+  "cacheKey": "ee1f40941f5b99f5",
+  "eventId": "9948d153-05f1-4ff2-9a69-c4aa48184d32",
+  "workflowVersion": "phase4-v1",
+  "providerConfigHash": "88ab99a2d7cda7e1",
+  "packet": {
+    "packetId": "pkt_2fc9eac94fa55a88",
+    "eventId": "9948d153-05f1-4ff2-9a69-c4aa48184d32",
+    "durableEventKey": "9948d153-05f1-4ff2-9a69-c4aa48184d32",
+    "researchObjectives": [
+      "Locate primary or authoritative reporting on the event",
+      "Retrieve independent reporting from distinct publishers",
+      "Identify relevant historical context",
+      "Search for conflicting evidence and dissenting interpretations",
+      "Locate primary documents and original reporting",
+      "Retrieve historical context that explains significance",
+      "Establish the core development and dated timeline"
+    ],
+    "queriesExecuted": [
+      {
+        "id": "q_55f0be90cd03",
+        "text": "Watch: How Warren Buffett became a billionaire through investing official OR primary source",
+        "objective": "Locate primary or authoritative reporting on the event",
+        "resultCount": 5
+      },
+      {
+        "id": "q_4fabe800aa66",
+        "text": "Watch: How Warren Buffett became a billionaire through investing reporting analysis",
+        "objective": "Retrieve independent reporting from distinct publishers",
+        "resultCount": 5
+      },
+      {
+        "id": "q_9168feaf3240",
+        "text": "Watch: How Warren Buffett became a billionaire through investing historical context previous",
+        "objective": "Identify relevant historical context",
+        "resultCount": 5
+      },
+      {
+        "id": "q_f48bbf8782ee",
+        "text": "Watch: How Warren Buffett became a billionaire through investing dispute OR deny OR contradict OR criticism OR skepticism",
+        "objective": "Search for conflicting evidence and dissenting interpretations",
+        "resultCount": 5
+      }
+    ],
+    "documents": [
+      {
+        "id": "doc_ecf00d498396",
+        "url": "https://www.youtube.com/watch?v=yz2YJXRjn3E",
+        "title": "Pinball to Billions - How Warren Buffett Became a Billionaire",
+        "publisher": "youtube.com",
+        "retrievedAt": "2026-12-05T02:17:29.561Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "youtube.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "a9beb404428d34ef",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_791b7fb202a6",
+        "url": "https://www.cnbc.com/make-it/2020/08/30/how-warren-buffett-made-billions-became-oracle-of-omaha.html",
+        "title": "How Warren Buffett made billions, became 'Oracle of Omaha'",
+        "publisher": "cnbc.com",
+        "retrievedAt": "2026-12-05T02:17:29.561Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "cnbc.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "10eefd9df274f112",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_9780ee72cf52",
+        "url": "https://finance.yahoo.com/markets/stocks/articles/warren-buffett-became-millionaire-surprising-173241174.html",
+        "title": "Warren Buffett Became a Millionaire at This Surprising Age -- Here's How He Did It",
+        "publisher": "finance.yahoo.com",
+        "retrievedAt": "2026-12-05T02:17:29.561Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "finance.yahoo.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "b460cb5073f2764c",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_76c9bacece6c",
+        "url": "https://www.youtube.com/watch?v=1L-hzpObAMQ",
+        "title": "Warren Buffett’s Life & Legacy: The Making of a Billionaire",
+        "publisher": "youtube.com",
+        "retrievedAt": "2026-12-05T02:17:29.561Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "youtube.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "0cda7de947d4bc43",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_bbc4ce27d4e6",
+        "url": "https://en.wikipedia.org/wiki/Warren_Buffett",
+        "title": "Warren Buffett",
+        "publisher": "en.wikipedia.org",
+        "retrievedAt": "2026-12-05T02:17:29.561Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "en.wikipedia.org",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "db8ea79455cc7804",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_27565db786fb",
+        "url": "https://www.indmoney.com/blog/us-stocks/warren-buffett-net-worth-curve",
+        "title": "Warren Buffett's Net Worth Curve",
+        "publisher": "indmoney.com",
+        "retrievedAt": "2026-12-05T02:17:32.976Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "indmoney.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "d5e432a37a1fc084",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_1f7b0dcd3100",
+        "url": "https://www.youtube.com/watch?v=JS9FG1p_IaU",
+        "title": "From gum seller to Billionaire. Warren Buffett's wealth philosophy.",
+        "publisher": "youtube.com",
+        "retrievedAt": "2026-12-05T02:17:32.976Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "youtube.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "416698c42ff6fe5e",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_44dfe0806d03",
+        "url": "https://www.youtube.com/watch?v=xTrz6VnGTr4",
+        "title": "How Warren Buffett Turned $100 Into $100 Billion",
+        "publisher": "youtube.com",
+        "retrievedAt": "2026-12-05T02:17:34.791Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "youtube.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "e1b6e975f867e1f8",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_babb31ee4812",
+        "url": "https://www.youtube.com/watch?v=NfZPFYvoyFY",
+        "title": "Warren Buffett's Story: How a Paperboy Became a Multi-Billionaire",
+        "publisher": "youtube.com",
+        "retrievedAt": "2026-12-05T02:17:34.791Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "youtube.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "d4a61a6f17eceefe",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_8ddbfaf458b1",
+        "url": "https://www.cnbc.com/2020/08/30/how-warren-buffett-made-billions-became-oracle-of-omaha.html?msockid=32249ff06582668320e98bc264856760",
+        "title": "How Warren Buffett made billions, became 'Oracle of Omaha'",
+        "publisher": "cnbc.com",
+        "retrievedAt": "2026-12-05T02:17:34.791Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "cnbc.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "4330d3cb6aaa7fd6",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_820e341e4f27",
+        "url": "https://zaingm.medium.com/from-paperboy-to-billionaire-the-legacy-of-warren-buffett-654bd4acfa4d",
+        "title": "Medium",
+        "publisher": "zaingm.medium.com",
+        "retrievedAt": "2026-12-05T02:17:34.791Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "zaingm.medium.com",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "92c173d9f9e85368",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_41074f5de3a9",
+        "url": "https://www.yahoo.com/news/videos/watch-warren-buffett-became-us-044932414.html",
+        "title": "Watch: How Warren Buffett became a billionaire through investing",
+        "publisher": "yahoo.com",
+        "retrievedAt": "2026-12-05T02:17:35.951Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "yahoo.com",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "f156614c7dcda4d2",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_6ecba2b9e58f",
+        "url": "https://www.bbc.co.uk/news/videos/cj1dvzqxqqr0o",
+        "title": "Watch: How Warren Buffett became a billionaire through investing - BBC News",
+        "publisher": "bbc.co.uk",
+        "retrievedAt": "2026-12-05T02:17:35.951Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "bbc.co.uk",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "ddbd2311a43ccbed",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_2c9e1f075378",
+        "url": "https://www.abc.net.au/news/2026-12-02/warren-buffett-oracle-of-omaha-famously-frugal-billionaire/107450638",
+        "title": "'Oracle of Omaha' Warren Buffett was a famously frugal billionaire - ABC News",
+        "publisher": "abc.net.au",
+        "retrievedAt": "2026-12-05T02:17:35.951Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "abc.net.au",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "673cda44a8a47392",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_e884161ee4ac",
+        "url": "https://www.youtube.com/watch?v=FMxLJ17Z58w",
+        "title": "The Entire History of Warren Buffett | 2026 Documentary",
+        "publisher": "youtube.com",
+        "retrievedAt": "2026-12-05T02:17:35.951Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "youtube.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "ab8de05191a75071",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_1681b5e147be",
+        "url": "https://www.businesstimes.com.sg/international/warren-buffett-berkshire-hathaways-oracle-omaha-and-billionaire-philanthropist-dies-96",
+        "title": "Warren Buffett, billionaire investor of Berkshire Hathaway, dies at 96 - The Business Times",
+        "publisher": "businesstimes.com.sg",
+        "retrievedAt": "2026-12-05T02:17:35.951Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "businesstimes.com.sg",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "e1c54880d59ebd86",
+        "provider": "tavily"
+      }
+    ],
+    "excerpts": [
+      {
+        "id": "ex_f4e811ddafab",
+        "sourceDocumentId": "doc_ecf00d498396",
+        "text": "and eventually took control of a textile manufacturing firm Berkshire Hathaway he began buying shares in Berkshire from Seabury Stanton the owner whom he later fired these shares would eventually grow into one of the most successful investments in history Buffett believed in what he had coined value investing and made many important Investments based off this strategy that have led to some long-term successes such as Coca-Cola American Express and Heinz however these Investments also had their [...] We'll study how Buffett developed his investing approach and how Warren Buffett's stock picks are made. We'll look at the original Berkshire Hathaway portfolio and how it made Warren Buffett Forbes 6th wealthiest person in the world.\n💸 Big News from Grow Money Central 💸\n\nThe New Website is officially LIVE!\nIf you’ve been learning, winning, or leveling up from my trading content, now you can go even deeper. [...] [Music] foreign go from buying a used pinball machine as a teenager to being the sixth wealthiest person in the world well we're about to find out in this video we'll take a closer look at the life and investment career of Warren Buffett the most successful investor in history we'll learn how Warren Buffett drew his wealth from five thousand dollars to 100 billion dollars early years Warren Buffett showed an early interest in business and investing his interest was sparked by a book he borrowed",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:29.561Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_1c082a298662",
+        "sourceDocumentId": "doc_791b7fb202a6",
+        "text": "— 1942, first stock purchase: When he was 11 years old, Buffett kicked off a lifetime of investing by making his first stock purchase. The future billionaire bought three shares of oil company Cities Service at about $38 per share. Buffett eventually sold the stock at $40, making a profit of $2 per share, but he learned an important lesson about patience when the price later shot up to $200 per share. \n\nNow, Buffett's advice to investors is \"don't watch the market closely.\" [...] — 1983, $1,000 and Forbes: Berkshire Hathaway's stock hit $1,000-per-share milestone in 1983 after Buffett spent the 1970s making a string of successful investments in stocks such as the Washington Post Company, GEICO, ABC Broadcasting, and RJ Reynolds. A year earlier, Buffett appeared in the debut issue of the Forbes 400, with an estimated net worth of $250 million. By 1983, that number had jumped to $620 million. [...] From childhood side-hustles and stock purchases to studying under investing gurus before launching his own investment firm more than 60 years ago, Buffett has spent his life fine-tuning his conservative approach to investing that favors long-term value over short-term gains.\n\nHere's a timeline of how Warren Buffett went from buying his first stock as a kid to becoming an investing icon:",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:29.561Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_a898ebb19ee0",
+        "sourceDocumentId": "doc_9780ee72cf52",
+        "text": "\"The Oracle of Omaha\" came by his name due to his legendary knack for picking investment and acquisition winners – Buffett oversaw the purchase of See's Candies, GEICO, and Dairy Queen – but he actually made his first million by age 32, according to Forbes, or when he was 31 (per a Buffett partnership letter dated Jan. 24, 1962).\n\nLearn More: Worried about market swings? See why investors are moving to gold and silver IRAs [...] A few years after graduation, Buffett was offered a job by Graham, relocating to New York City. Putting Graham's theory of value investing – spotting and buying stocks which were severely undervalued versus an assessment of underlying assets – to work, Buffett reinforced his understanding of \"intrinsic value,\" a theory he would employ to great effect in his later years. [...] Buffett purchased his first stock at age 11, and held a paper route (and sold Coca-Cola on a door-to-door basis) in the years thereafter, according to Fortune. At age 14, based on the profits earned from his side hustles, Warren purchased 40 acres of land. He would then rent that land out to create consistent passive income.\n\n## Academic Life and Mentorship Helps Sculpt the Oracle of Omaha",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:29.561Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_bfbc6317ada6",
+        "sourceDocumentId": "doc_76c9bacece6c",
+        "text": "shares $14.75 if I put that 114 into the S&P 500 at that time and reinvested the dividend think of a figure to what it might would be worth today Warren's life took a pivotal turn when he studied under Benjamin Graham the father of value investing at Columbia business school Graham's philosophy of buying undervalued companies became the foundation of Buffett's investing strategy in 1956 Buffett founded his investment partnership with just $15,000 from family and friends he grew that money into [...] 🔹 How Buffett started investing at just 11 years old 📊🔹 The game-changing lesson from Benjamin Graham 📖🔹 How he turned Berkshire Hathaway into a financial powerhouse 🏢🔹 Why he still lives in the same house he bought in 1958 🏡🔹 His biggest advice for long-term success ⏳\n💡 PLUS: Warren Buffett’s Most Powerful Quotes on Money & Life! 💡 [...] that money into millions by spotting undervalued companies and holding on to them for the long term but the real turning point was when he took control of a struggling textile company called birkshire Hathaway in 1965 instead of sticking to textiles Buffett transformed it into a holding company for diverse high- performing",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:29.561Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_0705e1df8e34",
+        "sourceDocumentId": "doc_bbc4ce27d4e6",
+        "text": "In 1962, Buffett became a millionaire with the success of his partnerships, which by then had grown to 11 entities and held nearly $7.2 million (equivalent to $76,633,663 in 2025), of which more than $1,025,000 (equivalent to $10,910,000 in 2025) belonged to Buffett. At the start of the year, he merged the various partnerships into the single entity Buffett Partnership, Ltd., which would be his primary investment vehicle for the remainder of the decade. Buffett invested in and eventually took",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:29.561Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_26943f07bbb9",
+        "sourceDocumentId": "doc_27565db786fb",
+        "text": "He didn't invent a new technology; he took control of a textile mill, Berkshire Hathaway, in 1965 and meticulously transformed it into a colossal holding company. This entity, owning giants like GEICO and Duracell and holding massive stakes in companies like Apple, became the engine of his wealth. He has been its chairman and CEO since 1970, and his story is inextricably linked to its success.\n\n## Warren Buffett Net Worth: A Timeline of Patience and Growth [...] The journey to $158 billion (as of age 94) wasn't a steady incline. It was decades of laying foundations, followed by an almost vertical ascent in the later chapters of his life. His legendary investing track record is best captured by a simple stat: $1 invested with him in 1965 would be worth $54,909 by the end of 2024, compared to just $385 if invested in the S&P 500.\n\nHere’s a look at Warren Buffett’s net worth progression over the decades, which tells a remarkable story: [...] ## When did Warren Buffett become a billionaire?\n\nWarren Buffett officially became a billionaire in 1986, at the age of 56, when his net worth reached $1.4 billion. This was more than two decades after he took control of Berkshire Hathaway. It was the clear signal that his long-term strategy was beginning to yield truly exponential results.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:32.976Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_90628be2990a",
+        "sourceDocumentId": "doc_1f7b0dcd3100",
+        "text": "foundation of his investment Empire Buffett's strategy was to find undervalued companies with strong fundamentals he carefully studied financial statements analyzed business models and assessed the quality of company management this approach allowed Buffett to find gems in the market companies whose real value significantly exceeded their market price one of Buffett's key principles was investing in businesses he understood he avoided technology companies and complex financial instruments [...] journey through the life of a man who turned $100 into a fortune exceeding $100 billion we will learn how a boy from Nebraska who started his business at the age of six selling chewing gum became one of the most influential investors of all time and uncover the secrets of his unique investment strategy which allowed him to achieve phenomenal success we will share not just well-known facts from the life of Warren Buffett but will reveal details and little known aspects of his path to financial [...] $100 was his own money Buffett demonstrated his talent for investment management in its first year of operation the partnership generated a return of 41.1% while the Dow Jones index grew by only 26.9% the success of the first partnership led to the creation of several more similar structures Buffett merged them in 1962 into one partnership Buffett partnership limited during this period he began acquiring shares of the textile company birkshire Hathaway which later became the foundation of his",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:32.976Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_e1e35d9d2796",
+        "sourceDocumentId": "doc_44dfe0806d03",
+        "text": "above 6% a year, but personally absorbed a quarter of any losses. That structure meant Buffett only got paid if his investors actually made money first, a rare alignment of interests on Wall Street at the time. From 1956 to 1969, his partnership compounded at roughly 25.9% a year, crushing the stock market's average return. By 1962, the partnership's assets had grown to about $7.2 million. Buffett, barely 32, had become a millionaire. Investors who trusted him early with just a few thousand [...] just a few thousand each, were sitting on life-changing returns within a decade. Around the same time, Buffett began quietly buying shares of a struggling New England textile company called Berkshire Hathaway. By 1965, he had taken a controlling stake in the failing mill, a business that would later become something far bigger than textiles. In 1959, Buffett had met a sharp-witted lawyer and investor named Charlie Munger over dinner in Omaha. Buffett later said of that meeting, \"I'm not going [...] Graham's firm in New York, learning to spot undervalued companies most investors ignored. Graham's method was nicknamed cigar butt investing, finding beaten down stocks with one last free puff of value left in them. On May 5th, 1956, Buffett returned to Omaha and launched his own investment partnership with $15,000 from seven family members and friends. Buffett's own stake in the partnership he created and ran just $100. His fee structure was unusual. He took half of any profit above 6% a year,",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:34.791Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_539efc35f300",
+        "sourceDocumentId": "doc_babb31ee4812",
+        "text": "most profitable decisions soon berkshire's Holdings included American Express Gillette and other iconic companies cementing Buffett's reputation as a strategic investor in the late 1990s Buffett's patience and discipline were tested again during the dotcom bubble while investors flocked to Tech startups Buffett chose not to follow the crowd he avoided the frenzy explaining that he didn't fully understand the tech sector when the bubble burst in 2000 Berkshire emerged unscathed and Buffett's [...] price dropping by nearly half but Buffett saw the downturn as a chance to buy strong companies at a bargain prices this bold move helped set Burkshire Hathaway on a path to growth proving his belief that challenges can become opportunities with patience and courage in the 1980s Warren Buffett made several big Investments including a$1 billion stake in Coca-Cola recognizing the Brand's Global reach and power Buffett's investment in Coca-Cola became of Burkshire Hathaway's most profitable [...] Columbia business school where he studied under legendary investor Benjamin Graham Graham introduced Buffett to the concept of value investing buying strong companies that are undervalued by the market inspired Buffett took this approach to Heart returning to Omaha to start his own small investment fund determined to put these principles to work in 1965 Buffett made a life-changing decision when he took control of a struggling textile company called birkshire Hathaway initially he planned to",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:34.791Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_020b35d07754",
+        "sourceDocumentId": "doc_8ddbfaf458b1",
+        "text": "— 1983, $1,000 and Forbes: Berkshire Hathaway's stock hit $1,000-per-share milestone in 1983 after Buffett spent the 1970s making a string of successful investments in stocks such as the Washington Post Company, GEICO, ABC Broadcasting, and RJ Reynolds. A year earlier, Buffett appeared in the debut issue of the Forbes 400, with an estimated net worth of $250 million. By 1983, that number had jumped to $620 million. [...] — 1942, first stock purchase: When he was 11 years old, Buffett kicked off a lifetime of investing by making his first stock purchase. The future billionaire bought three shares of oil company Cities Service at about $38 per share. Buffett eventually sold the stock at $40, making a profit of $2 per share, but he learned an important lesson about patience when the price later shot up to $200 per share. \n\nNow, Buffett's advice to investors is \"don't watch the market closely.\" [...] From childhood side-hustles and stock purchases to studying under investing gurus before launching his own investment firm more than 60 years ago, Buffett has spent his life fine-tuning his conservative approach to investing that favors long-term value over short-term gains.\n\nHere's a timeline of how Warren Buffett went from buying his first stock as a kid to becoming an investing icon:",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:34.791Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_a86b880ab052",
+        "sourceDocumentId": "doc_820e341e4f27",
+        "text": "Warren became a millionaire in 1962 through his partnerships, which topped $7 million in assets, with over a million belonging to him. He combined several joint ventures into one company. His worst purchase, he said, was Berkshire Hathaway in 1962. Originally started in the 1830s as a textile industry in New England, Berkshire was failing because of inept management. After a disagreement with its management, Warren aggressively purchased shares in an effort to change its leadership.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:34.791Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_3dad8f20cb7a",
+        "sourceDocumentId": "doc_41074f5de3a9",
+        "text": "FollowWatch: How Warren Buffett became a billionaire through investingBBC NewsWed, December 2, 2026 at 1:43 PM UTCAdd Yahoo as a preferred source to see more of our stories on Google.US businessman and philanthropist Warren Buffett has died aged 96, here's how he made his fortune through investing.View comments",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:35.951Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_974ffe04fd70",
+        "sourceDocumentId": "doc_6ecba2b9e58f",
+        "text": "# Watch: How Warren Buffett became a billionaire through investing\n\nUS businessman and billionaire Warren Buffett has died aged 96.\n\nNicknamed the \"Oracle of Omaha\", Buffett was one of the world's most admired investors.\n\nHe worked as the CEO of Berkshire Hathaway, which he built into a huge business empire in his hometown of Omaha, Nebraska, before stepping down earlier this year. [...] The BBC's Shaimaa Khalil explains everything you need to know, from how he earned his fortune, to his work as a philanthropist.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:35.951Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_3cc7379fcc0c",
+        "sourceDocumentId": "doc_2c9e1f075378",
+        "text": "In 2026, he declined to donate to the Bill and Melinda Gates Foundation after Mr Gates's ties to convicted sex offender Jeffrey Epstein emerged, despite saying more than a decade earlier he would donate the bulk of his fortune to it.\n\nBuffett called that relationship \"distasteful\", but he suggested that Mr Gates's actions weren't much different from his own mistakes over the years in hiring the wrong person or choosing friends. [...] \"That's the way I'm put together. I don't equate the amount I spend with the enjoyment I'm going to get from something.\"\n\n## How Buffett turned Berkshire into a success\n\nBuffett's company, Berkshire Hathaway, almost unravelled before it began.\n\nHe started investing in Berkshire in the early 1960s, but by 1965 he was ready to get out following a dispute, but later bought all the stock he could to take control of the company.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:35.951Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_81f900feb094",
+        "sourceDocumentId": "doc_e884161ee4ac",
+        "text": "billionaire. Warren Buffett of Omaha, Nebraska. If you would put $10,000 in 1965 into his company, Berkshire Hathaway, you would have $1 million today. If you look at the whole record, Buffett's strategy was event-driven. He almost always moved when there was a catalyst, a lawsuit, a takeover, a scandal, some moment of crisis that put a great business on sale. However, the 80s is also characterized by a culture of corporate raiders and junk bond financing. Despite this environment, Buffett [...] Buffett and Munger cemented their partnership and discovered a business model that would propel their snowball to epic proportions, securing their legacy for decades to come. In the 1980s, the U.S. economy reaches unprecedented heights. And Warren Buffett's business is no exception. Through strategic acquisitions of firms like the Furniture Mart and ABC, Buffett has elevated his business to new levels. As a result, BK stock has soared to $2,000 per share, making Buffett a billionaire. Warren [...] investing the majority of his net worth into the company that would become his legacy. It is a gamble that would define his career and reshape the world of finance forever. It was remarkable because Buffett was breaking Graham's most basic rule: never expose yourself to that much risk. But I think what he was really doing was betting on himself. He had that much faith in his own ability to turn Berkshire around enough to put essentially his entire net worth into a company that was close to",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:35.951Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_63e5b2ac343e",
+        "sourceDocumentId": "doc_1681b5e147be",
+        "text": "In 2006, Buffett had pledged to donate the bulk of his fortune to what is now the Gates Foundation, creating the largest private philanthropy in the world. (In 2026, he declined to donate to the Gates Foundation, following revelations about Gates’ ties to disgraced financier and convicted sex offender Jeffrey Epstein.)\n\n## Thicket of contradictions [...] By 1985, Buffett had become a billionaire. And by 2008, he had become the richest man in the world, overtaking Gates, before eventually falling down the list several spots. As of 2026, he stood behind Elon Musk and many tech billionaires, including Amazon founder Jeff Bezos, Oracle co-founder Lawrence Ellison and Facebook founder Mark Zuckerberg, among others. [...] By 1956, Buffett had become a successful investor in his own right, operating several partnerships that bore his name. In 1965, Buffett first took control of Berkshire Hathaway, then a failing textile manufacturer in Massachusetts. (Decades later, he described the move to CNBC as rooted in a petty dispute with the company’s CEO.)",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:17:35.951Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      }
+    ],
+    "independenceNotes": [
+      "Publisher count reflects coverage diversity, not verified factual corroboration.",
+      "16 articles collapse to 10 source group(s); same-publisher and syndicated copies do not inflate corroboration.",
+      "2 group(s) contain multiple articles from the same publisher — counted once.",
+      "Only 8 of 10 group(s) claimed as verified independent reporting; others are conservatively collapsed or same-publisher.",
+      "8 verified independent sources present — diversity available; do not manufacture disagreement."
+    ],
+    "supportingEvidence": [
+      "cnbc.com: — 1942, first stock purchase: When he was 11 years old, Buffett kicked off a lifetime of investing by making his first stock purchase. The future billionaire bought three shares of oil company Cities Service at about $38 per share. Buffett ",
+      "finance.yahoo.com: \"The Oracle of Omaha\" came by his name due to his legendary knack for picking investment and acquisition winners – Buffett oversaw the purchase of See's Candies, GEICO, and Dairy Queen – but he actually made his first million by age 32, acc",
+      "youtube.com: shares $14.75 if I put that 114 into the S&P 500 at that time and reinvested the dividend think of a figure to what it might would be worth today Warren's life took a pivotal turn when he studied under Benjamin Graham the father of value in",
+      "en.wikipedia.org: In 1962, Buffett became a millionaire with the success of his partnerships, which by then had grown to 11 entities and held nearly $7.2 million (equivalent to $76,633,663 in 2025), of which more than $1,025,000 (equivalent to $10,910,000 in",
+      "indmoney.com: He didn't invent a new technology; he took control of a textile mill, Berkshire Hathaway, in 1965 and meticulously transformed it into a colossal holding company. This entity, owning giants like GEICO and Duracell and holding massive stakes",
+      "youtube.com: foundation of his investment Empire Buffett's strategy was to find undervalued companies with strong fundamentals he carefully studied financial statements analyzed business models and assessed the quality of company management this approac",
+      "yahoo.com: FollowWatch: How Warren Buffett became a billionaire through investingBBC NewsWed, December 2, 2026 at 1:43 PM UTCAdd Yahoo as a preferred source to see more of our stories on Google.US businessman and philanthropist Warren Buffett has died",
+      "bbc.co.uk: # Watch: How Warren Buffett became a billionaire through investing\n\nUS businessman and billionaire Warren Buffett has died aged 96.\n\nNicknamed the \"Oracle of Omaha\", Buffett was one of the world's most admired investors.\n\nHe worked as the C"
+    ],
+    "conflictingEvidence": [
+      "youtube.com: and eventually took control of a textile manufacturing firm Berkshire Hathaway he began buying shares in Berkshire from Seabury Stanton the owner whom he later fired these shares would eventually grow into one of the most successful investm",
+      "zaingm.medium.com: Warren became a millionaire in 1962 through his partnerships, which topped $7 million in assets, with over a million belonging to him. He combined several joint ventures into one company. His worst purchase, he said, was Berkshire Hathaway ",
+      "abc.net.au: In 2026, he declined to donate to the Bill and Melinda Gates Foundation after Mr Gates's ties to convicted sex offender Jeffrey Epstein emerged, despite saying more than a decade earlier he would donate the bulk of his fortune to it.\n\nBuffe",
+      "youtube.com: billionaire. Warren Buffett of Omaha, Nebraska. If you would put $10,000 in 1965 into his company, Berkshire Hathaway, you would have $1 million today. If you look at the whole record, Buffett's strategy was event-driven. He almost always m",
+      "businesstimes.com.sg: In 2006, Buffett had pledged to donate the bulk of his fortune to what is now the Gates Foundation, creating the largest private philanthropy in the world. (In 2026, he declined to donate to the Gates Foundation, following revelations about"
+    ],
+    "historicalContext": [
+      "youtube.com: above 6% a year, but personally absorbed a quarter of any losses. That structure meant Buffett only got paid if his investors actually made money first, a rare alignment of interests on Wall Street at the time. From 1956 to 1969, his partne",
+      "youtube.com: most profitable decisions soon berkshire's Holdings included American Express Gillette and other iconic companies cementing Buffett's reputation as a strategic investor in the late 1990s Buffett's patience and discipline were tested again d",
+      "cnbc.com: — 1983, $1,000 and Forbes: Berkshire Hathaway's stock hit $1,000-per-share milestone in 1983 after Buffett spent the 1970s making a string of successful investments in stocks such as the Washington Post Company, GEICO, ABC Broadcasting, and"
+    ],
+    "statistics": [],
+    "unresolvedQuestions": [
+      "Primary-source document not retrieved.",
+      "Coverage completeness is not factual verification — claims require claim-verification workflow."
+    ],
+    "sufficiency": "partial",
+    "primarySourceCoverage": false,
+    "independentSourceCount": 10,
+    "researchCostUsd": 0.05,
+    "researchLatencyMs": 9016,
+    "cacheHit": false,
+    "workflowVersion": "phase4-v1",
+    "createdAt": "2026-12-05T02:17:38.215Z",
+    "coverageLabel": "partial_research"
+  },
+  "contentFingerprints": [
+    "a9beb404428d34ef",
+    "10eefd9df274f112",
+    "b460cb5073f2764c",
+    "0cda7de947d4bc43",
+    "db8ea79455cc7804",
+    "d5e432a37a1fc084",
+    "416698c42ff6fe5e",
+    "e1b6e975f867e1f8",
+    "d4a61a6f17eceefe",
+    "4330d3cb6aaa7fd6",
+    "92c173d9f9e85368",
+    "f156614c7dcda4d2",
+    "ddbd2311a43ccbed",
+    "673cda44a8a47392",
+    "ab8de05191a75071",
+    "e1c54880d59ebd86"
+  ],
+  "createdAt": "2026-12-05T02:17:38.219Z"
+}

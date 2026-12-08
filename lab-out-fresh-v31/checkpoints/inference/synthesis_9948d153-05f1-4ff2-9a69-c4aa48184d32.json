@@ -1,0 +1,86 @@
+{
+  "stage": "synthesis",
+  "storyId": "9948d153-05f1-4ff2-9a69-c4aa48184d32",
+  "fingerprint": "2d902c26081d3cc6",
+  "packetFingerprint": "b162629b57989e3f",
+  "promptVersion": "signal-briefing-lab-v3",
+  "model": "openai:gpt-6.2-sol",
+  "savedAt": "2026-12-05T02:17:51.428Z",
+  "story": {
+    "id": "9948d153-05f1-4ff2-9a69-c4aa48184d32",
+    "rank": 7,
+    "headline": "BBC reports Warren Buffett’s death at 96. What can Berkshire carry forward?",
+    "facts": "BBC News reported in a story dated Dec. 2, 2026, on Yahoo that Warren Buffett had died at 96. The available material does not include a Berkshire Hathaway statement confirming the death. Buffett’s fortune began with investment partnerships: a Yahoo Finance account citing a January 1962 partnership letter puts his first million in his early 30s. In 1965 he took control of Berkshire, then a textile business, and turned it into a holding company. Berkshire became the main vehicle for his wealth, combining outright acquisitions such as GEICO, See’s Candies and Dairy Queen with stakes in publicly traded companies.",
+    "interpretation": "The lesson for individual investors is how Buffett judged a purchase, not the size or structure of the deals he could make. Buying businesses you understand, weighing their prospects against the price and resisting the urge to trade on every market move are habits an individual can adopt. Owning a few shares, though, is different from buying a company outright and deciding where to reinvest the cash it generates. That distinction is central to Berkshire’s next chapter: its leaders have to allocate capital across whole businesses as well as stocks.",
+    "uncertainty": "The Dec. 2 date is the report’s publication date, not an established date of death. No Berkshire statement, original shareholder or partnership letter, or company filing was retrieved to confirm the report, establish any new succession developments or quantify how much Berkshire’s corporate structure contributed to Buffett’s returns.",
+    "implications": "Look first for Berkshire’s own account of the news and any changes in who makes major investment decisions. Over time, shareholder letters and filings can show whether Berkshire keeps applying the same price discipline to acquisitions and stock purchases, and how it chooses between reinvesting in businesses it already owns and buying new ones.",
+    "theme": "Warren Buffett’s legacy and Berkshire after Buffett",
+    "groupId": "investing",
+    "whyIncluded": "The reported death is a reason to separate the investing habits individuals can adopt from the advantages Berkshire gained by owning entire businesses.",
+    "sourcesUsed": [
+      "bbc.co.uk",
+      "yahoo.com",
+      "doc_9780ee72cf52",
+      "doc_27565db786fb",
+      "doc_1f7b0dcd3100",
+      "doc_791b7fb202a6"
+    ],
+    "factualClaims": [
+      {
+        "text": "BBC News reported that Warren Buffett had died at 96; the Yahoo copy is dated Dec. 2, 2026.",
+        "sourceIds": [
+          "bbc.co.uk",
+          "yahoo.com"
+        ]
+      },
+      {
+        "text": "Buffett made his first million in his early 30s through his investment partnerships, according to a Yahoo Finance account that cites a January 1962 partnership letter.",
+        "sourceIds": [
+          "doc_9780ee72cf52"
+        ]
+      },
+      {
+        "text": "Buffett took control of textile company Berkshire Hathaway in 1965 and transformed it into a holding company that became the main vehicle for his wealth.",
+        "sourceIds": [
+          "doc_27565db786fb"
+        ]
+      },
+      {
+        "text": "Berkshire combined outright acquisitions, including GEICO, See’s Candies and Dairy Queen, with stakes in publicly traded companies.",
+        "sourceIds": [
+          "doc_9780ee72cf52",
+          "doc_27565db786fb"
+        ]
+      },
+      {
+        "text": "Buffett’s approach emphasized buying understandable businesses at prices below what he judged them to be worth and not watching the market too closely.",
+        "sourceIds": [
+          "doc_1f7b0dcd3100",
+          "doc_791b7fb202a6"
+        ]
+      }
+    ],
+    "citations": [
+      {
+        "label": "Yahoo Finance — Buffett’s first million",
+        "url": "https://finance.yahoo.com/markets/stocks/articles/warren-buffett-became-millionaire-surprising-173241174.html"
+      },
+      {
+        "label": "CNBC — How Buffett built his fortune",
+        "url": "https://www.cnbc.com/make-it/2020/08/30/how-warren-buffett-made-billions-became-oracle-of-omaha.html"
+      },
+      {
+        "label": "INDmoney — Buffett’s takeover of Berkshire",
+        "url": "https://www.indmoney.com/blog/us-stocks/warren-buffett-net-worth-curve"
+      }
+    ],
+    "packetId": "pkt_2fc9eac94fa55a88",
+    "evidenceStatus": "insufficient_evidence",
+    "accuracyGate": "fail",
+    "accuracyGateReasons": [],
+    "plausibility": "fail",
+    "plausibilityReasons": [],
+    "removedByEditionReview": false
+  },
+  "recoveryScope": "per_story_synthesis"
+}

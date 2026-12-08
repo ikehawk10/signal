@@ -1,0 +1,85 @@
+{
+  "stage": "synthesis",
+  "storyId": "cd3d14db-9a24-4677-b0dd-962c917ee446",
+  "fingerprint": "8562b39f0d9a5471",
+  "packetFingerprint": "c7a28d7999fd8e3f",
+  "promptVersion": "signal-briefing-lab-v3",
+  "model": "openai:gpt-6.2-sol",
+  "savedAt": "2026-12-08T17:00:05.661Z",
+  "story": {
+    "id": "cd3d14db-9a24-4677-b0dd-962c917ee446",
+    "rank": 3,
+    "headline": "NSA urges faster post-quantum upgrades, but the public evidence does not show a break",
+    "facts": "On Dec. 2, 2026, the National Security Agency urged owners, operators and vendors of U.S. national security systems to “immediately accelerate” their transition to post-quantum cryptography, according to reporting by Axios and AOL. The agency cited private disclosures from AI companies about discoveries affecting some cryptographic systems in use. Seimless reported that a joint statement from the NSA, the Office of the National Cyber Director and the Cybersecurity and Infrastructure Security Agency said the advances did not pose an immediate and widespread threat.",
+    "interpretation": "The reported change is in pace, not direction: the NSA is pressing national security system operators and their vendors to move faster on post-quantum migration. That is a reason to revisit migration schedules, not evidence that deployed encryption has been broken or that a specific algorithm needs emergency replacement.",
+    "uncertainty": "The NSA release and the joint statement were not retrieved, so their wording and scope could not be checked directly. Axios’s account, as quoted by Ctrl AI, says the agency did not identify the companies or affected algorithms, or say whether the private disclosures went beyond findings already public. The available reporting does not establish a practical break, a new migration deadline or a change in technical requirements.",
+    "implications": "For the operators and vendors named in the reporting, the immediate planning question is what can move sooner: inventorying where cryptography is used, checking which upgrades depend on vendors and moving migration testing forward. Watch for official guidance that identifies affected algorithms, sets revised milestones or broadens the scope beyond national security systems.",
+    "uncertaintyNotes": [],
+    "theme": "Encryption migration after the NSA warning",
+    "groupId": "technology-policy",
+    "whyIncluded": "The reported warning changes the urgency of defensive planning for national security systems, even though the available evidence does not establish a practical break or a new technical requirement.",
+    "sourcesUsed": [
+      "doc_343b65da8909",
+      "doc_beebda45bf54",
+      "doc_3a2f5b5687da",
+      "doc_84937781e98f"
+    ],
+    "factualClaims": [
+      {
+        "text": "On Dec. 2, 2026, the NSA reportedly urged owners, operators and vendors of national security systems to immediately accelerate their transition to post-quantum cryptography.",
+        "sourceIds": [
+          "doc_3a2f5b5687da",
+          "doc_343b65da8909",
+          "doc_beebda45bf54"
+        ]
+      },
+      {
+        "text": "The NSA reportedly cited private disclosures from AI companies about discoveries affecting some cryptographic systems in use.",
+        "sourceIds": [
+          "doc_343b65da8909",
+          "doc_beebda45bf54",
+          "doc_3a2f5b5687da"
+        ]
+      },
+      {
+        "text": "Seimless reported that a same-day joint NSA, ONCD and CISA statement said the advances did not pose an immediate and widespread threat.",
+        "sourceIds": [
+          "doc_3a2f5b5687da"
+        ]
+      },
+      {
+        "text": "According to Axios’s account as quoted by Ctrl AI, the NSA did not identify the companies or affected algorithms, or say whether the private disclosures went beyond public findings.",
+        "sourceIds": [
+          "doc_84937781e98f"
+        ]
+      }
+    ],
+    "citations": [
+      {
+        "label": "Axios — NSA urges an immediate encryption upgrade",
+        "url": "https://www.axios.com/2026/12/02/nsa-ai-encryption-upgrade-warning"
+      },
+      {
+        "label": "AOL — Reporting on the NSA press release",
+        "url": "https://www.aol.com/articles/nsa-urges-immediate-encryption-upgrades-221937000.html"
+      },
+      {
+        "label": "Seimless — Guidance and joint-statement summary",
+        "url": "https://www.seimless.com/nsa-encryption-upgrade-cnsa-2-0-ai-discovery-post-quantum-guidance"
+      },
+      {
+        "label": "Ctrl AI — Excerpts from Axios’s reporting",
+        "url": "https://ctrlai.com/base/axios-2026-12-02-nsa-urges-encryption-upgrade"
+      }
+    ],
+    "packetId": "pkt_e07a5c69df036654",
+    "evidenceStatus": "insufficient_evidence",
+    "accuracyGate": "fail",
+    "accuracyGateReasons": [],
+    "plausibility": "fail",
+    "plausibilityReasons": [],
+    "removedByEditionReview": false,
+    "researchEngine": "v1"
+  },
+  "recoveryScope": "per_story_synthesis"
+}

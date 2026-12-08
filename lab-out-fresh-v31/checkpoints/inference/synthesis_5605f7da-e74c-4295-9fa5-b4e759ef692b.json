@@ -1,0 +1,81 @@
+{
+  "stage": "synthesis",
+  "storyId": "5605f7da-e74c-4295-9fa5-b4e759ef692b",
+  "fingerprint": "89fd61c251276e3a",
+  "packetFingerprint": "8a6e7ebccfd71242",
+  "promptVersion": "signal-briefing-lab-v3",
+  "model": "openai:gpt-6.2-sol",
+  "savedAt": "2026-12-05T02:18:11.714Z",
+  "story": {
+    "id": "5605f7da-e74c-4295-9fa5-b4e759ef692b",
+    "rank": 8,
+    "headline": "Lean can check an AI math proof. It can’t tell you who did the work.",
+    "facts": "On December 3, 2026, Nature published an explainer on Lean, a programming language and proof assistant that checks mathematical arguments written in a formal language. Lean’s checking core, called the kernel, verifies that a proof establishes the statement as written using the definitions, theorems and axioms available to it. In his own presentation, Lean creator Leonardo de Moura traces the project to 2013, when it set out to combine interactive and automated theorem proving. In 2017, mathematicians started Mathlib, a shared library that lets new formal proofs build on earlier results.",
+    "interpretation": "The key distinction is between checking a proof and checking a breakthrough claim. Lean can verify that the formal conclusion follows from the stated assumptions. It cannot tell whether that conclusion matches the problem announced to the public, whether someone already proved the result, or how much of the work was done by AI rather than by people. Those are separate checks, not reasons to discount the formal proof.",
+    "uncertainty": "De Moura’s presentation gives a firsthand account of the project’s origins, but Lean’s official documentation was available only through secondary descriptions. The available material does not include a specific AI-generated proof and a record of how it was produced, so it cannot establish novelty or the degree of human assistance in any particular breakthrough.",
+    "implications": "For the next AI math announcement, look for the exact Lean statement, the proof files and the assumptions they rely on. Compare the formal statement with the advertised problem, check the result against prior work, and ask for a record of what the model generated and what people supplied or changed.",
+    "theme": "What Lean can verify about AI-generated mathematics",
+    "groupId": "ai-evidence",
+    "whyIncluded": "Lean offers a concrete way to separate a machine-checked proof from claims about novelty and AI authorship.",
+    "sourcesUsed": [
+      "doc_031150db0672",
+      "doc_186d83bae0b1",
+      "doc_63218899e163",
+      "doc_f3d00268d216"
+    ],
+    "factualClaims": [
+      {
+        "text": "Nature published its Lean explainer on December 3, 2026, describing Lean as a programming language and proof assistant that formally checks mathematical proofs.",
+        "sourceIds": [
+          "doc_031150db0672"
+        ]
+      },
+      {
+        "text": "Lean’s kernel checks a proof of the statement as formalized using the definitions, theorems and axioms available in the file and its imports.",
+        "sourceIds": [
+          "doc_031150db0672",
+          "doc_186d83bae0b1"
+        ]
+      },
+      {
+        "text": "Leonardo de Moura’s presentation dates the Lean project to 2013 and describes its original aim as combining interactive and automated theorem proving.",
+        "sourceIds": [
+          "doc_63218899e163"
+        ]
+      },
+      {
+        "text": "Mathlib began in 2017 as a shared library of formal mathematics in which results can build on earlier ones.",
+        "sourceIds": [
+          "doc_f3d00268d216",
+          "doc_63218899e163"
+        ]
+      }
+    ],
+    "citations": [
+      {
+        "label": "Nature — What is Lean?",
+        "url": "https://www.nature.com/articles/d41586-026-03876-5"
+      },
+      {
+        "label": "Leonardo de Moura — Formalizing the Future",
+        "url": "https://leodemoura.github.io/static/files/Oxford.pdf"
+      },
+      {
+        "label": "AITransfo — How Lean checks a proof",
+        "url": "https://aitransfo.com/en/blog/ai-research/verifying-ai-math-answers-why-lean-proofs-matter-for-research-teams"
+      },
+      {
+        "label": "What Is Lean? — Video explainer on Mathlib’s origins",
+        "url": "https://www.youtube.com/watch?v=ZVeLWzrw1SA"
+      }
+    ],
+    "packetId": "pkt_d9b856c82cc65a38",
+    "evidenceStatus": "insufficient_evidence",
+    "accuracyGate": "fail",
+    "accuracyGateReasons": [],
+    "plausibility": "fail",
+    "plausibilityReasons": [],
+    "removedByEditionReview": false
+  },
+  "recoveryScope": "per_story_synthesis"
+}

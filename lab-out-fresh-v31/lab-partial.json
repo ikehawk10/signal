@@ -1,0 +1,26 @@
+{
+  "phase": "research",
+  "storyId": "5605f7da-e74c-4295-9fa5-b4e759ef692b",
+  "outcome": {
+    "storyId": "5605f7da-e74c-4295-9fa5-b4e759ef692b",
+    "dispatchMode": "budget_skip",
+    "providerId": "tavily",
+    "cacheHit": true,
+    "searchCostUsd": 0,
+    "extractCostUsd": 0,
+    "documentCount": 0,
+    "sufficiency": "degraded",
+    "usableEvidence": false,
+    "warnings": [
+      "edition_or_cumulative_budget"
+    ],
+    "packetId": "pkt_8199eca20259d6f9",
+    "synthesisSkipped": true,
+    "researchEngine": "v1",
+    "synthesisSkipReason": "no_usable_evidence:budget_skip"
+  },
+  "researchFingerprint": "dd828cb71299c212",
+  "runSearchSpendUsd": 0.03,
+  "updatedAt": "2026-12-08T17:01:29.671Z",
+  "recoveryScope": "per_story_only"
+}

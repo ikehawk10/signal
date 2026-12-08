@@ -1,0 +1,175 @@
+{
+  "cacheKey": "1be874fbf5959a22",
+  "eventId": "35471907-d72e-4f1c-9bb4-ae40cc1241c5",
+  "workflowVersion": "phase4-v1",
+  "providerConfigHash": "88ab99a2d7cda7e1",
+  "packet": {
+    "packetId": "pkt_28f3dbef05f9b9b4",
+    "eventId": "35471907-d72e-4f1c-9bb4-ae40cc1241c5",
+    "durableEventKey": "35471907-d72e-4f1c-9bb4-ae40cc1241c5",
+    "researchObjectives": [
+      "Locate primary or authoritative reporting on the event",
+      "Retrieve independent reporting from distinct publishers",
+      "Identify relevant historical context",
+      "Search for conflicting evidence and dissenting interpretations",
+      "Locate primary documents and original reporting",
+      "Establish the core development and dated timeline",
+      "Surface competing explanations and dissenting views"
+    ],
+    "queriesExecuted": [
+      {
+        "id": "q_31215a0024b7",
+        "text": "US Stock Exchanges Prepare for 23-Hour Trading as Wall Street Warns of Risks official OR primary source",
+        "objective": "Locate primary or authoritative reporting on the event",
+        "resultCount": 5
+      }
+    ],
+    "documents": [
+      {
+        "id": "doc_df994d70e3bd",
+        "url": "https://www.bloomberg.com/news/features/2026-12-03/us-stock-exchanges-prepare-for-23-hour-trading-as-wall-street-warns-of-risks",
+        "title": "US Stock Exchanges Prepare for 23-Hour Trading as Wall Street Warns of Risks - Bloomberg",
+        "publisher": "bloomberg.com",
+        "retrievedAt": "2026-12-08T17:01:09.178Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "bloomberg.com",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "b07a034b4287a26d",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_54e4959946d9",
+        "url": "https://www.bloomberg.com/news/features/2026-12-03/us-stock-exchanges-prepare-for-23-hour-trading-as-wall-street-warns-of-risks?itm_campaign=US_Stocks&itm_content=23-Hour_Trading_Risks-1&itm_source=record",
+        "title": "US Stock Exchanges Prepare for 23-Hour Trading as Wall Street Warns of Risks - Bloomberg",
+        "publisher": "bloomberg.com",
+        "retrievedAt": "2026-12-08T17:01:09.178Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "bloomberg.com",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "0201d9f62896d564",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_04eb911f3521",
+        "url": "https://www.youtube.com/watch?v=YMewcqMh-DI",
+        "title": "Wall Street Launches 23-Hour Stock Trading as Investors Face New Opportunities and Risks | RB1N",
+        "publisher": "youtube.com",
+        "retrievedAt": "2026-12-08T17:01:09.178Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "youtube.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "1a28f35493990f4a",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_a59b2ee5cf37",
+        "url": "https://finance.yahoo.com/markets/stocks/articles/us-stock-exchanges-prepare-23-105340992.html",
+        "title": "US Stock Exchanges Prepare for 23-Hour Trading as Wall Street Weighs Opportunities and Operational Risks",
+        "publisher": "finance.yahoo.com",
+        "retrievedAt": "2026-12-08T17:01:09.178Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "finance.yahoo.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "2f41b1d55a10767b",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_33a1c9badb80",
+        "url": "https://www.cobo.com/agentic-wallet/news/us-stock-exchanges-prepare-for-23-hour-trading-as-wall-street-warns-of-l",
+        "title": "US Stock Exchanges Prepare for 23-Hour Trading as Wall Street Warns of Liquidity Risks | Cobo Agentic Wallet",
+        "publisher": "cobo.com",
+        "retrievedAt": "2026-12-08T17:01:09.178Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "cobo.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "858ed4adcac5cf79",
+        "provider": "tavily"
+      }
+    ],
+    "excerpts": [
+      {
+        "id": "ex_c2ff5abaf02f",
+        "sourceDocumentId": "doc_df994d70e3bd",
+        "text": "Nasdaq Overnight 2 HP\n\nIllustration: Glenn Harvey\n\nEXCLUSIVE\n\nThe Big Take\n\n# Wall Street Is Preparing for a Stock Market That Never Sleeps\n\nGrowing ranks of Asian, American day traders and always-open crypto markets inspire US exchanges to open for 23 hours a day. Critics warn of volatility amid thin liquidity.\n\nA recent want ad for a job at Nasdaq Inc. offers perks such as an employee stock-purchase program with a 15% discount and up to $10,000 in student-loan payments. [...] There is only one catch: You’d have to work the graveyard shift, from 8 p.m. to 4 a.m.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-08T17:01:09.178Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_55c2017d22c4",
+        "sourceDocumentId": "doc_54e4959946d9",
+        "text": "Nasdaq Overnight 2 HP\n\nIllustration: Glenn Harvey\n\nEXCLUSIVE\n\nThe Big Take\n\n# Wall Street Is Preparing for a Stock Market That Never Sleeps\n\nGrowing ranks of Asian, American day traders and always-open crypto markets inspire US exchanges to open for 23 hours a day. Critics warn of volatility amid thin liquidity.\n\nA recent want ad for a job at Nasdaq Inc. offers perks such as an employee stock-purchase program with a 15% discount and up to $10,000 in student-loan payments. [...] There is only one catch: You’d have to work the graveyard shift, from 8 p.m. to 4 a.m.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-08T17:01:09.178Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_ab58a6ba0607",
+        "sourceDocumentId": "doc_04eb911f3521",
+        "text": "# Wall Street Launches 23-Hour Stock Trading as Investors Face New Opportunities and Risks / RB1N\n## Channel: DRM News (verified)\n### Description\nPosted: 2026-12-06\nWall Street is entering a new era as US stock exchanges introduce 23-hour-a-day trading, five days a week. The 23/5 schedule aims to let investors react faster to global news, but the shift is raising concerns over liquidity, overnight operations, staffing and competition with alternative trading platforms. Financial executives remain divided over whether round-the-clock trading will benefit markets or create new challenges. [...] \n### Transcript\n[0:12] is meant to help retail and institutional investors react more quickly to news that breaks outside U.S. market hours.\n[0:20] The effort is led by major exchange operators, including Nasdaq and Intercontinental Exchange unit NYSE Arca.\n[0:29] But the new trading schedule, known as 23/5, has its doubters, according to interviews with nearly a dozen financial executives.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-08T17:01:09.178Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_2669c5f779d6",
+        "sourceDocumentId": "doc_a59b2ee5cf37",
+        "text": "InvestorsHub\n\n# US Stock Exchanges Prepare for 23-Hour Trading as Wall Street Weighs Opportunities and Operational Risks\n\nUS stock exchanges are preparing to introduce 23-hour trading, five days a week, expanding access to equity markets while raising concerns among financial institutions about liquidity, operational costs and risk management. [...] The expanded schedule is designed to allow retail and institutional investors to respond more quickly to developments outside traditional US market hours, although several major financial institutions remain cautious about participating from the outset.\n\n## How Will Extended US Stock Market Trading Work?\n\nRegular US equity market trading currently takes place between 9:30 a.m. and 4 p.m. ET, with extended-hours trading available until 8 p.m. [...] \n## Why Are Financial Institutions Cautious About Overnight Trading?\n\"Extended trading hours will inevitably place additional demands on market participants, particularly around operational coverage, technology resilience, liquidity and risk management,\" said Arthur Fan, Asia-Pacific CEO at market maker Marex.\n\nHester Peirce, a commissioner at the US Securities and Exchange Commission (SEC), indicated during a September roundtable that market participants remained cautious about the transition.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-08T17:01:09.178Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_70f88dbacfca",
+        "sourceDocumentId": "doc_33a1c9badb80",
+        "text": "News illustration\n\n## Summary\n\nInspired by Asian investor demand, retail trader activity, and the 24/7 nature of cryptocurrency markets, major US stock exchanges are planning to introduce 23-hour trading days. Wall Street institutions caution that extended hours in low-liquidity periods could amplify volatility and manipulation risks. [...] \n\n# Traditional Markets Move Toward Round-the-Clock Trading\nThe structure of US stock market trading hours is facing its most significant transformation in decades. Multiple major exchanges are actively preparing to introduce 23-hour trading days, meaning investors will be able to buy and sell stocks at almost any time, with only a brief closure in the early morning hours for system maintenance and settlement. [...] \n# Wall Street's Concerns and Warnings\nThe human factor also presents challenges. Market surveillance, compliance monitoring, and customer support traditionally operate on business-hour schedules. Extending coverage to 23 hours requires not only additional staffing but also new protocols for handling issues that arise when senior decision-makers may not be immediately available. This operational complexity introduces new points of potential failure in market oversight.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-08T17:01:09.178Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      }
+    ],
+    "independenceNotes": [
+      "Publisher count reflects coverage diversity, not verified factual corroboration.",
+      "5 articles collapse to 4 source group(s); same-publisher and syndicated copies do not inflate corroboration.",
+      "1 group(s) contain multiple articles from the same publisher — counted once.",
+      "Only 3 of 4 group(s) claimed as verified independent reporting; others are conservatively collapsed or same-publisher.",
+      "3 verified independent sources — within the 3–5 major-story target where available."
+    ],
+    "supportingEvidence": [
+      "bloomberg.com: Nasdaq Overnight 2 HP\n\nIllustration: Glenn Harvey\n\nEXCLUSIVE\n\nThe Big Take\n\n# Wall Street Is Preparing for a Stock Market That Never Sleeps\n\nGrowing ranks of Asian, American day traders and always-open crypto markets inspire US exchanges to",
+      "bloomberg.com: Nasdaq Overnight 2 HP\n\nIllustration: Glenn Harvey\n\nEXCLUSIVE\n\nThe Big Take\n\n# Wall Street Is Preparing for a Stock Market That Never Sleeps\n\nGrowing ranks of Asian, American day traders and always-open crypto markets inspire US exchanges to",
+      "youtube.com: # Wall Street Launches 23-Hour Stock Trading as Investors Face New Opportunities and Risks / RB1N\n## Channel: DRM News (verified)\n### Description\nPosted: 2026-12-06\nWall Street is entering a new era as US stock exchanges introduce 23-hour-a",
+      "finance.yahoo.com: InvestorsHub\n\n# US Stock Exchanges Prepare for 23-Hour Trading as Wall Street Weighs Opportunities and Operational Risks\n\nUS stock exchanges are preparing to introduce 23-hour trading, five days a week, expanding access to equity markets wh",
+      "cobo.com: News illustration\n\n## Summary\n\nInspired by Asian investor demand, retail trader activity, and the 24/7 nature of cryptocurrency markets, major US stock exchanges are planning to introduce 23-hour trading days. Wall Street institutions cauti"
+    ],
+    "conflictingEvidence": [],
+    "historicalContext": [],
+    "statistics": [],
+    "unresolvedQuestions": [
+      "Primary-source document not retrieved.",
+      "Coverage completeness is not factual verification — claims require claim-verification workflow."
+    ],
+    "sufficiency": "partial",
+    "primarySourceCoverage": false,
+    "independentSourceCount": 4,
+    "researchCostUsd": 0.02,
+    "researchLatencyMs": 3122,
+    "cacheHit": false,
+    "workflowVersion": "phase4-v1",
+    "createdAt": "2026-12-08T17:01:11.990Z",
+    "coverageLabel": "partial_research"
+  },
+  "contentFingerprints": [
+    "b07a034b4287a26d",
+    "0201d9f62896d564",
+    "1a28f35493990f4a",
+    "2f41b1d55a10767b",
+    "858ed4adcac5cf79"
+  ],
+  "createdAt": "2026-12-08T17:01:11.995Z"
+}

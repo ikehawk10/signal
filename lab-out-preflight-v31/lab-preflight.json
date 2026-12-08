@@ -1,0 +1,75 @@
+{
+  "readOnly": true,
+  "paidCallsExecuted": false,
+  "lockedSlate": false,
+  "storyCount": 8,
+  "ledgerSource": "unified:production_db+file:read_only",
+  "historicalSearchSpentUsd": 1.4,
+  "cumulativeSearchLimitUsd": 1.85,
+  "cumulativeSearchRemainingUsd": 0.45,
+  "combinedLimitUsd": 0.75,
+  "editionSearchCapUsd": 0.45,
+  "projected": {
+    "searchWorstCaseUsd": 0.24,
+    "inferenceWorstCaseUsd": 0.288668,
+    "totalWorstCaseUsd": 0.528668,
+    "perStorySearchReserveUsd": 0.03,
+    "stages": [
+      {
+        "stage": "slate",
+        "estimatedUsd": 0.060928
+      },
+      {
+        "stage": "synthesis:9948d153-05f1-4ff2-9a69-c4aa48184d32",
+        "estimatedUsd": 0.027458
+      },
+      {
+        "stage": "synthesis:6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+        "estimatedUsd": 0.02721
+      },
+      {
+        "stage": "synthesis:407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+        "estimatedUsd": 0.02725
+      },
+      {
+        "stage": "synthesis:090d35ab-9e88-4872-9573-59be2bcdd9da",
+        "estimatedUsd": 0.02772
+      },
+      {
+        "stage": "synthesis:ff7bdd11-663b-420e-a31d-8382deee61c7",
+        "estimatedUsd": 0.026952
+      },
+      {
+        "stage": "synthesis:cd3d14db-9a24-4677-b0dd-962c917ee446",
+        "estimatedUsd": 0.022392
+      },
+      {
+        "stage": "synthesis:5157cc12-8812-411b-8ad7-cb9537b1af05",
+        "estimatedUsd": 0.022408
+      },
+      {
+        "stage": "synthesis:672fead7-4262-4f15-a8b8-fd31776d018d",
+        "estimatedUsd": 0.022342
+      },
+      {
+        "stage": "edition_review",
+        "estimatedUsd": 0.024008
+      }
+    ]
+  },
+  "canDispatchPaidSearch": true,
+  "canAffordProjectedCombined": true,
+  "notes": [
+    "slate_projection:heuristic_placeholder_not_locked",
+    "preflight:read_only:no_paid_calls"
+  ],
+  "reconcileNotes": [
+    "unified_ledger_inspect:primary_entries=140:secondary_entries=40:secondary_only=0:shared=40:union_search=$1.400000",
+    "unified_ledger:read_only:no_persist",
+    "unified_ledger:authoritative=production:drizzle_cost_stage_ledger:mode=read_only_in_memory_union",
+    "search_history:production:drizzle_cost_stage_ledger=1.400000",
+    "search_history:file:SIGNAL_DATA_DIR/cost-ledger/cost-stage-ledger.json=0.400000",
+    "search_ledger_sum_divergence:file=$0.4000:db=$1.4000:using_unified_union_by_id",
+    "search_history:unified_union=1.400000"
+  ]
+}

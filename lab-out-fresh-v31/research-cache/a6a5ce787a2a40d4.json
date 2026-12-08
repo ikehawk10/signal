@@ -1,0 +1,333 @@
+{
+  "cacheKey": "a6a5ce787a2a40d4",
+  "eventId": "cd3d14db-9a24-4677-b0dd-962c917ee446",
+  "workflowVersion": "phase4-v1",
+  "providerConfigHash": "88ab99a2d7cda7e1",
+  "packet": {
+    "packetId": "pkt_e07a5c69df036654",
+    "eventId": "cd3d14db-9a24-4677-b0dd-962c917ee446",
+    "durableEventKey": "cd3d14db-9a24-4677-b0dd-962c917ee446",
+    "researchObjectives": [
+      "Locate the official government or agency publication",
+      "Retrieve independent reporting from distinct publishers",
+      "Identify relevant historical context",
+      "Search for conflicting evidence and dissenting interpretations",
+      "Locate primary documents and original reporting",
+      "Investigate consequential evidence gaps and open questions",
+      "Establish the core development and dated timeline"
+    ],
+    "queriesExecuted": [
+      {
+        "id": "q_7e784d75239d",
+        "text": "NSA calls for immediate encryption upgrade after private warnings from frontier AI companies official announcement OR text of",
+        "objective": "Locate the official government or agency publication",
+        "resultCount": 5
+      },
+      {
+        "id": "q_6b0cf54cc970",
+        "text": "NSA calls for immediate encryption upgrade after private warnings from frontier AI companies reporting analysis",
+        "objective": "Retrieve independent reporting from distinct publishers",
+        "resultCount": 5
+      },
+      {
+        "id": "q_8b1646d59df3",
+        "text": "NSA calls for immediate encryption upgrade after private warnings from frontier AI companies historical context previous",
+        "objective": "Identify relevant historical context",
+        "resultCount": 5
+      },
+      {
+        "id": "q_cbe67985ed47",
+        "text": "NSA calls for immediate encryption upgrade after private warnings from frontier AI companies dispute OR deny OR contradict OR criticism OR skepticism",
+        "objective": "Search for conflicting evidence and dissenting interpretations",
+        "resultCount": 5
+      }
+    ],
+    "documents": [
+      {
+        "id": "doc_3a2f5b5687da",
+        "url": "https://www.seimless.com/nsa-encryption-upgrade-cnsa-2-0-ai-discovery-post-quantum-guidance",
+        "title": "NSA Encryption Upgrade: What the Guidance Means",
+        "publisher": "seimless.com",
+        "retrievedAt": "2026-12-05T02:15:39.292Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "seimless.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "ba457c5ba41ea5cc",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_84937781e98f",
+        "url": "https://ctrlai.com/base/axios-2026-12-02-nsa-urges-encryption-upgrade",
+        "title": "NSA calls for immediate encryption upgrade after private warnings from frontier AI companies · Ctrl AI",
+        "publisher": "ctrlai.com",
+        "retrievedAt": "2026-12-05T02:15:39.292Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "ctrlai.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "15a14e695e94a61d",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_942298228949",
+        "url": "https://www.linkedin.com/posts/daveaschroeder_nsa-calls-for-immediate-encryption-upgrade-activity-7533972225498992640-0SnJ",
+        "title": "NSA calls for immediate encryption upgrade after private warnings from frontier AI companies | Dave Schroeder, PhD",
+        "publisher": "linkedin.com",
+        "retrievedAt": "2026-12-05T02:15:39.292Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "linkedin.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "db5bed3e68b94ced",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_11e700eb8c5a",
+        "url": "https://www.nacionale.com/en/articles/what-did-nsa-say-about-ai-encryption-warning-post-quantum-upgrade-december-2",
+        "title": "NSA urges faster encryption upgrade after AI disclosures",
+        "publisher": "nacionale.com",
+        "retrievedAt": "2026-12-05T02:15:39.292Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "nacionale.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "6c59d5a58dbd3e8a",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_65a9c17596ea",
+        "url": "https://flamesnova.name.ng/blog/nsa-immediate-quantum-resistant-encryption-upgrade",
+        "title": "Why the NSA Wants America to Upgrade Encryption Immediately After AI Discoveries",
+        "publisher": "flamesnova.name.ng",
+        "retrievedAt": "2026-12-05T02:15:39.292Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "flamesnova.name.ng",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "5a617ad8bbd83cb7",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_343b65da8909",
+        "url": "https://www.axios.com/2026/12/02/nsa-ai-encryption-upgrade-warning",
+        "title": "NSA urges immediate encryption upgrade after private AI warnings",
+        "publisher": "axios.com",
+        "retrievedAt": "2026-12-05T02:15:41.911Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "axios.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "ef09085e00f25ea6",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_beebda45bf54",
+        "url": "https://www.aol.com/articles/nsa-urges-immediate-encryption-upgrades-221937000.html",
+        "title": "NSA Urges Immediate Encryption Upgrades Following ‘Discoveries’ by AI Companies - AOL",
+        "publisher": "aol.com",
+        "retrievedAt": "2026-12-05T02:15:41.911Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "aol.com",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "753f295a37e6ad49",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_ed4f8d951663",
+        "url": "https://crayon.net/story/67060/nsa-calls-for-immediate-encryption-upgrade-after-private-war",
+        "title": "NSA urges faster encryption upgrades as AI discovery raises security risks — CRAYON",
+        "publisher": "crayon.net",
+        "retrievedAt": "2026-12-05T02:15:41.911Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "crayon.net",
+        "coverageMode": "extended_excerpt",
+        "contentFingerprint": "d29a32d36173ebf3",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_e609cab62c3b",
+        "url": "https://www.youtube.com/watch?v=mDFFhmmtRgY",
+        "title": "NSA's Encryption Alert: What We Know About AI's Crypto Discovery | Dec 4, 2026 Briefing",
+        "publisher": "youtube.com",
+        "retrievedAt": "2026-12-05T02:15:44.029Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "youtube.com",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "2a85def00ab128a2",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_caf749b2d3c5",
+        "url": "https://www.blog.adtran.com/en/2026/december/3b/what-the-nsas-post-quantum-warning-means-for-network-operators",
+        "title": "What the NSA’s post-quantum warning means for network operators",
+        "publisher": "blog.adtran.com",
+        "retrievedAt": "2026-12-05T02:15:44.029Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "blog.adtran.com",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "f28fe5a26c40bb33",
+        "provider": "tavily"
+      },
+      {
+        "id": "doc_3a1b5b6f5b26",
+        "url": "https://x.com/axios/status/2128198815480000580",
+        "title": "Axios on X: \"NSA calls for immediate encryption upgrade after private warnings from frontier AI companies https:/…\"",
+        "publisher": "x.com",
+        "retrievedAt": "2026-12-05T02:15:45.129Z",
+        "sourceClass": "secondary",
+        "independenceGroup": "x.com",
+        "coverageMode": "excerpt",
+        "contentFingerprint": "e1ef66bab239f5ec",
+        "provider": "tavily"
+      }
+    ],
+    "excerpts": [
+      {
+        "id": "ex_5f13b391304c",
+        "sourceDocumentId": "doc_3a2f5b5687da",
+        "text": "On December 2, 2026, the NSA told operators, owners and vendors of national security systems to accelerate their transition to post-quantum cryptography immediately. It said frontier AI companies had privately disclosed discoveries affecting some cryptography now in use. A joint NSA, ONCD and CISA statement issued the same day said these advances do not present an immediate and widespread threat.\n\n### Does the NSA encryption upgrade apply to private companies? [...] The NSA encryption upgrade call is the clearest government signal yet that waiting is no longer a plan. On Wednesday, December 2, 2026, per The Hacker News, the National Security Agency told operators, owners and vendors of national security systems to accelerate their move to post-quantum cryptography immediately, after frontier AI companies privately disclosed discoveries that affect some cryptography in use today. The same day, a joint NSA, ONCD and CISA statement said those advances do not",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:39.292Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_1b307755b2dc",
+        "sourceDocumentId": "doc_84937781e98f",
+        "text": "> “The National Security Agency on Wednesday called for an immediate acceleration in efforts to upgrade modern encryption, saying AI companies have privately disclosed discoveries that put existing systems at risk.”\n\nAxiosAxios's opening account of the agency's call.\n\nFound word for word in the source\n\n> “The agency didn't identify the companies or algorithms that are at risk, or say whether the private disclosures concern discoveries beyond those already described publicly.” [...] Skip to content\n\nCtrlAI\n\nTodayThe BaseQuestionsThe moneyHall of FameA Say in AIAboutSubscribe\n\nThe BaseNewsAxiosDecember 2, 2026\n\n# NSA calls for immediate encryption upgrade after private warnings from frontier AI companies\n\nAxios reports that the US National Security Agency called on Wednesday for faster encryption upgrades, saying AI companies have privately disclosed discoveries that put existing systems at risk. According to Axios, the agency named neither the companies nor the algorithms. [...] ### For lawmakers\n\nThe US National Security Agency urged owners and vendors of national security systems to inventory vulnerable algorithms and build in ways to swap them, Axios reports.\n\n### For researchers\n\nAxios reports the National Security Agency did not say whether AI companies' private disclosures go beyond encryption discoveries already described publicly.\n\n### The question it raises",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:39.292Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_8649a15d51cf",
+        "sourceDocumentId": "doc_942298228949",
+        "text": "The National Security Agency on Wednesday called for an immediate acceleration in efforts to upgrade modern encryption, saying AI companies have privately disclosed discoveries that put existing systems at risk. While previous viral rumors of AI-driven encryption discoveries proved overblown, the NSA's request points to the possibility of additional breakthroughs have yet to be publicly disclosed. The rare warning from the NSA makes clear that AI-driven cryptographic challenges are serious and [...] are serious and are only going to intensify. The NSA said adversaries are already collecting encrypted data to unlock once those capabilities mature, urging owners and vendors of national security systems to inventory vulnerable algorithms and build in \"cryptographic agility\" for future updates.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:39.292Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_ea36308a4e63",
+        "sourceDocumentId": "doc_11e700eb8c5a",
+        "text": "The NSA told the owners, operators and vendors of national security systems on Wednesday, December 2, to “immediately accelerate” their move to post-quantum cryptography, a newer kind of encryption designed to resist future attacks, Gizmodo reported from the agency’s press release. The reason it gave was new: frontier AI companies had privately told the government about “recent discoveries” affecting some encryption in use today. The release called the disclosures “a significant threat to [...] The joint statement says the newest frontier models built by U.S. companies have solved “some of the most complex and previously unsolved problems” in mathematics, and that this bears on the cryptographic systems that protect communications. It says American AI companies “have disclosed discoveries that impact the security of some cryptography currently in use.” The statement calls this technology “Super Intelligence (SI)” rather than AI.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:39.292Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_0434bc499607",
+        "sourceDocumentId": "doc_65a9c17596ea",
+        "text": "The warning, announced on December 2, 2026, follows research published by Anthropic, the company behind Claude AI. Its researchers used unreleased AI models to identify a theoretical mathematical technique that could affect the long-term security of certain encryption systems.\n\nBut why is the NSA concerned if the discovery has not actually broken the encryption used by governments and businesses today?",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:39.292Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_cb49f8f8af45",
+        "sourceDocumentId": "doc_343b65da8909",
+        "text": "The National Security Agency on Wednesday called for an immediate acceleration in efforts to upgrade modern encryption, saying AI companies have privately disclosed discoveries that put existing systems at risk.\n\nWhy it matters: While previous viral rumors of AI-driven encryption discoveries proved overblown, the NSA's request points to the possibility of additional breakthroughs have yet to be publicly disclosed. [...] - The rare warning from the NSA makes clear that AI-driven cryptographic challenges are serious and are only going to intensify.\n\nDriving the news: The NSA said adversaries are already collecting encrypted data to unlock once those capabilities mature, urging owners and vendors of national security systems to inventory vulnerable algorithms and build in \"cryptographic agility\" for future updates. [...] - Speculation has swirled across the math and security worlds over whether AI systems could soon crack P vs. NP — a 55-year-old foundational computer science problem whose resolution could upend modern cryptography.\n- The agency didn't identify the companies or algorithms that are at risk, or say whether the private disclosures concern discoveries beyond those already described publicly.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:41.911Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_94ced434782c",
+        "sourceDocumentId": "doc_beebda45bf54",
+        "text": "In a press release, the NSA advised owners, operators, and vendors of National Security Systems (NSS) to “immediately accelerate the transition to post-quantum cryptography (PQC),” warning that delaying modernization exposes sensitive information and drives up costs. The only new reason it gave for the urgency was that “Frontier SI companies have engaged with the U.S. government to responsibly disclose recent discoveries that impact the security of some cryptographic systems currently in use.” [...] The National Security Agency (NSA) on Wednesday told the operators of the government’s most sensitive systems to speed up their move to post-quantum cryptography, citing “discoveries” by AI companies that it didn’t describe. The warning comes just days after top cryptographers formed an emergency review group amid rumors that AI had cracked widely used encryption, rumors that ended up centering on theoretical Anthropic research that posed no practical threat to the security systems people rely [...] The release also points to a newly published NSA advisory titled “Immediate Actions to Push Toward Post-Quantum,” which never mentions the AI disclosures at all. It reads like a standard migration checklist, ordered “to emphasize quick wins with the broadest reach first,” with steps like moving servers to Transport Layer Security (TLS) 1.3 and re-signing software and firmware with new algorithms. The advisory flags EdDSA, pairing-based cryptography, and elliptic curves other than P-384 or P-521",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:41.911Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_b41fe01e9bcd",
+        "sourceDocumentId": "doc_ed4f8d951663",
+        "text": "Axios, The Hill and CNBC center on the NSA's call to speed up encryption upgrades after private disclosures from frontier AI companies, with Axios noting that earlier viral rumors of AI-driven encryption discoveries \"proved overblown\" and The Hill quoting the agency's warning that delay \"increases costs, and disrupts critical mission systems.\" Gizmodo puts \"discoveries\" in quotation marks and frames the story around the NSA's past record of weakening encryption standards, while CBS News frames [...] The National Security Agency on Wednesday called for an immediate acceleration in efforts to upgrade modern encryption, saying AI companies have privately disclosed discoveries that put existing systems at risk. Why it matters : While previous viral rumors of AI-driven encryption discoveries proved overblown , the NSA's request points to the possibility of additional breakthroughs have yet to be publicly disclosed. The rare warning from the NSA makes clear that AI-driven cryptographic [...] # NSA urges faster encryption upgrades as AI discovery raises security risks\n\nOn Wednesday, the NSA urged organizations to speed up the move to post-quantum encryption, citing AI-driven discoveries that Axios says frontier AI companies privately disclosed, while The Hill describes them as risks found by the ag\n\nWritten by CRAYON from the outlets' reports below.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:41.911Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_f71b020abacd",
+        "sourceDocumentId": "doc_e609cab62c3b",
+        "text": "On December 2, the NSA told operators of U.S. national security systems to \"immediately accelerate\" the move to post-quantum cryptography, after frontier AI companies privately disclosed discoveries affecting some cryptography currently in use. Eight tech giants backed the warning, NIST promised a more aggressive deprecation timeline, Cloudflare moved its full post-quantum target to 2027, and Bitcoin fell as much as 11%. In this briefing we separate what is confirmed from what is speculation,",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:44.029Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_6481e6b99f6a",
+        "sourceDocumentId": "doc_caf749b2d3c5",
+        "text": "On December 2, 2026, the National Security Agency (NSA) urged owners, operators and vendors of national security systems to “immediately” accelerate the move to post-quantum cryptography (PQC), citing discoveries that AI companies (in the NSA’s words, “frontier SI companies”) had disclosed to the US government.",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:44.029Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      },
+      {
+        "id": "ex_4cab3f71cd11",
+        "sourceDocumentId": "doc_3a1b5b6f5b26",
+        "text": "- Author: @axios (Axios)\n- Posted: 2026-12-02T18:45:12+00:00\n- Views: 24840\n- Likes: 34\n- Reposts: 15\n- Replies: 5\n- Quotes: 5\n- Bookmarks: 10\n- Links: \n- Card: NSA calls for immediate encryption upgrade after private warnings from frontier AI companies — www.axios.com — Adversaries are already harvesting data to unlock once AI breakthroughs mature, NSA says\n\n## People\n\n- @axios (Axios) — Smart Brevity worthy of people's time, attention and trust. Subscribe to our newsletters: [...] # Axios on X: \"NSA calls for immediate encryption upgrade after private warnings from frontier AI companies https:/…\"\n\nNSA calls for immediate encryption upgrade after private warnings from frontier AI companies",
+        "location": "snippet",
+        "retrievedAt": "2026-12-05T02:15:45.129Z",
+        "supportsClaimIds": [],
+        "conflictsClaimIds": []
+      }
+    ],
+    "independenceNotes": [
+      "Publisher count reflects coverage diversity, not verified factual corroboration.",
+      "11 articles collapse to 10 source group(s); same-publisher and syndicated copies do not inflate corroboration.",
+      "Detected 1 syndicated/shared-reporting group(s) — outlet count (11) ≠ independence.",
+      "Only 9 of 10 group(s) claimed as verified independent reporting; others are conservatively collapsed or same-publisher.",
+      "9 verified independent sources present — diversity available; do not manufacture disagreement."
+    ],
+    "supportingEvidence": [
+      "seimless.com: On December 2, 2026, the NSA told operators, owners and vendors of national security systems to accelerate their transition to post-quantum cryptography immediately. It said frontier AI companies had privately disclosed discoveries affectin",
+      "ctrlai.com: > “The National Security Agency on Wednesday called for an immediate acceleration in efforts to upgrade modern encryption, saying AI companies have privately disclosed discoveries that put existing systems at risk.”\n\nAxiosAxios's opening ac",
+      "linkedin.com: The National Security Agency on Wednesday called for an immediate acceleration in efforts to upgrade modern encryption, saying AI companies have privately disclosed discoveries that put existing systems at risk. While previous viral rumors ",
+      "nacionale.com: The NSA told the owners, operators and vendors of national security systems on Wednesday, December 2, to “immediately accelerate” their move to post-quantum cryptography, a newer kind of encryption designed to resist future attacks, Gizmodo",
+      "flamesnova.name.ng: The warning, announced on December 2, 2026, follows research published by Anthropic, the company behind Claude AI. Its researchers used unreleased AI models to identify a theoretical mathematical technique that could affect the long-term se",
+      "axios.com: The National Security Agency on Wednesday called for an immediate acceleration in efforts to upgrade modern encryption, saying AI companies have privately disclosed discoveries that put existing systems at risk.\n\nWhy it matters: While previ",
+      "aol.com: In a press release, the NSA advised owners, operators, and vendors of National Security Systems (NSS) to “immediately accelerate the transition to post-quantum cryptography (PQC),” warning that delaying modernization exposes sensitive infor",
+      "crayon.net: Axios, The Hill and CNBC center on the NSA's call to speed up encryption upgrades after private disclosures from frontier AI companies, with Axios noting that earlier viral rumors of AI-driven encryption discoveries \"proved overblown\" and T",
+      "x.com: - Author: @axios (Axios)\n- Posted: 2026-12-02T18:45:12+00:00\n- Views: 24840\n- Likes: 34\n- Reposts: 15\n- Replies: 5\n- Quotes: 5\n- Bookmarks: 10\n- Links: \n- Card: NSA calls for immediate encryption upgrade after private warnings from frontier"
+    ],
+    "conflictingEvidence": [],
+    "historicalContext": [
+      "youtube.com: On December 2, the NSA told operators of U.S. national security systems to \"immediately accelerate\" the move to post-quantum cryptography, after frontier AI companies privately disclosed discoveries affecting some cryptography currently in ",
+      "blog.adtran.com: On December 2, 2026, the National Security Agency (NSA) urged owners, operators and vendors of national security systems to “immediately” accelerate the move to post-quantum cryptography (PQC), citing discoveries that AI companies (in the N"
+    ],
+    "statistics": [],
+    "unresolvedQuestions": [
+      "Primary-source document not retrieved.",
+      "Counterevidence queries ran but no textual disagreement markers were found; disagreement may still exist.",
+      "Coverage completeness is not factual verification — claims require claim-verification workflow."
+    ],
+    "sufficiency": "partial",
+    "primarySourceCoverage": false,
+    "independentSourceCount": 10,
+    "researchCostUsd": 0.05,
+    "researchLatencyMs": 8038,
+    "cacheHit": false,
+    "workflowVersion": "phase4-v1",
+    "createdAt": "2026-12-05T02:15:47.008Z",
+    "coverageLabel": "partial_research"
+  },
+  "contentFingerprints": [
+    "ba457c5ba41ea5cc",
+    "15a14e695e94a61d",
+    "db5bed3e68b94ced",
+    "6c59d5a58dbd3e8a",
+    "5a617ad8bbd83cb7",
+    "ef09085e00f25ea6",
+    "753f295a37e6ad49",
+    "d29a32d36173ebf3",
+    "2a85def00ab128a2",
+    "f28fe5a26c40bb33",
+    "e1ef66bab239f5ec"
+  ],
+  "createdAt": "2026-12-05T02:15:47.012Z"
+}

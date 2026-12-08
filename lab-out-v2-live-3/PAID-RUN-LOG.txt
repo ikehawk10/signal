@@ -1,0 +1,20 @@
+
+> signal@0.1.0 briefing:lab /Users/ihawkins/Projects/signal
+> pnpm --filter @signal/llm briefing:lab "--" "--research-engine=v2" "--experiment" "fresh" "--in" "/Users/ihawkins/Projects/signal/packages/db/edition-export.json" "--slate-from" "/Users/ihawkins/Projects/signal/lab-out-v2-live-3/slate-from-v1.json" "--compare-with" "/Users/ihawkins/Projects/signal/lab-out-fresh-v31/lab-result.json" "--combined-limit" "0.75" "--allow-paid-search" "--allow-paid-inference" "--out" "/Users/ihawkins/Projects/signal/lab-out-v2-live-3"
+
+
+> @signal/llm@0.1.0 briefing:lab /Users/ihawkins/Projects/signal/packages/llm
+> tsx src/cli-briefing-lab.ts "--" "--research-engine=v2" "--experiment" "fresh" "--in" "/Users/ihawkins/Projects/signal/packages/db/edition-export.json" "--slate-from" "/Users/ihawkins/Projects/signal/lab-out-v2-live-3/slate-from-v1.json" "--compare-with" "/Users/ihawkins/Projects/signal/lab-out-fresh-v31/lab-result.json" "--combined-limit" "0.75" "--allow-paid-search" "--allow-paid-inference" "--out" "/Users/ihawkins/Projects/signal/lab-out-v2-live-3"
+
+[briefing-lab] Research engine V2 (bounded investigative agent) — Lab-only opt-in.
+[briefing-lab] Locked slate from /Users/ihawkins/Projects/signal/lab-out-v2-live-3/slate-from-v1.json (3 stories)
+[briefing-lab] Will compare research quality against /Users/ihawkins/Projects/signal/lab-out-fresh-v31/lab-result.json (normalized)
+[briefing-lab] Paid flags set — requires founder-authorized env (SIGNAL_LLM_PROVIDER=openai / search opt-ins). Agents must not use these flags.
+[briefing-lab] Loaded production DrizzleCostLedgerStore as authoritative unified search ledger.
+[briefing-lab:research] Paid fresh research produced no usable evidence for any selected story; refusing further paid inference (edition review). See lab-failure.json / checkpoints.
+[briefing-lab] diagnostics: {"kind":"provider_error","providerError":"all_stories_insufficient_evidence","provider":"tavily"}
+[briefing-lab] failure artifact (includes token/cost usage): /Users/ihawkins/Projects/signal/lab-out-v2-live-3/lab-failure.json
+/Users/ihawkins/Projects/signal/packages/llm:
+ ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @signal/llm@0.1.0 briefing:lab: `tsx src/cli-briefing-lab.ts "--" "--research-engine=v2" "--experiment" "fresh" "--in" "/Users/ihawkins/Projects/signal/packages/db/edition-export.json" "--slate-from" "/Users/ihawkins/Projects/signal/lab-out-v2-live-3/slate-from-v1.json" "--compare-with" "/Users/ihawkins/Projects/signal/lab-out-fresh-v31/lab-result.json" "--combined-limit" "0.75" "--allow-paid-search" "--allow-paid-inference" "--out" "/Users/ihawkins/Projects/signal/lab-out-v2-live-3"`
+Exit status 1
+ ELIFECYCLE  Command failed with exit code 1.

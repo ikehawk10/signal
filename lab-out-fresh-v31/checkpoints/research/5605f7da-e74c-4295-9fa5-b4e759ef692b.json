@@ -1,0 +1,54 @@
+{
+  "storyId": "5605f7da-e74c-4295-9fa5-b4e759ef692b",
+  "fingerprint": "dd828cb71299c212",
+  "packetFingerprint": "6488a99515a2b21f",
+  "savedAt": "2026-12-08T17:01:29.669Z",
+  "originalSearchCostUsd": 0,
+  "outcome": {
+    "storyId": "5605f7da-e74c-4295-9fa5-b4e759ef692b",
+    "dispatchMode": "budget_skip",
+    "providerId": "tavily",
+    "cacheHit": true,
+    "searchCostUsd": 0,
+    "extractCostUsd": 0,
+    "documentCount": 0,
+    "sufficiency": "degraded",
+    "usableEvidence": false,
+    "warnings": [
+      "edition_or_cumulative_budget"
+    ],
+    "packetId": "pkt_8199eca20259d6f9",
+    "synthesisSkipped": false,
+    "researchEngine": "v1"
+  },
+  "packet": {
+    "packetId": "pkt_8199eca20259d6f9",
+    "eventId": "0a1210ec4c604143",
+    "researchObjectives": [
+      "Locate primary or authoritative reporting on the event",
+      "Retrieve independent reporting from distinct publishers",
+      "Identify relevant historical context"
+    ],
+    "queriesExecuted": [],
+    "documents": [],
+    "excerpts": [],
+    "independenceNotes": [],
+    "supportingEvidence": [],
+    "conflictingEvidence": [],
+    "historicalContext": [],
+    "statistics": [],
+    "unresolvedQuestions": [
+      "Research produced no permitted documents."
+    ],
+    "sufficiency": "degraded",
+    "primarySourceCoverage": false,
+    "independentSourceCount": 0,
+    "researchCostUsd": 0,
+    "researchLatencyMs": 46,
+    "cacheHit": false,
+    "workflowVersion": "phase4-v1",
+    "createdAt": "2026-12-04T05:14:42.069Z",
+    "coverageLabel": "discovery_only"
+  },
+  "recoveryScope": "per_story_research"
+}

@@ -1,0 +1,693 @@
+{
+  "_meta": {
+    "label": "briefing-lab",
+    "experiment": "fresh",
+    "provider": "openai:gpt-6.2-sol",
+    "noPaidCalls": false,
+    "synthetic": false,
+    "candidatePoolSize": 150,
+    "generatedAt": "2026-12-05T01:46:34.613Z",
+    "costEstimateUsd": {
+      "inference": 0.12559,
+      "search": 0,
+      "total": 0.12559
+    },
+    "costs": {
+      "inference": {
+        "authorized": true,
+        "actualUsd": 0.12559,
+        "reservedUsd": 0,
+        "cacheSavingsUsd": 0,
+        "inputTokens": 30510,
+        "outputTokens": 6457,
+        "calls": 10,
+        "cacheHits": 0
+      },
+      "search": {
+        "authorized": true,
+        "editionCapUsd": 0.45,
+        "cumulativeLimitUsd": 1.85,
+        "historicalSpentUsd": 1.4,
+        "actualUsd": 0,
+        "ledgerSpentUsd": 1.4,
+        "skippedDueToBudget": 0,
+        "editionOverageUsd": 0,
+        "cumulativeOverageUsd": 0,
+        "budgetViolations": [],
+        "ledgerSource": "unified:production_db+file"
+      },
+      "totalActualUsd": 0.12559
+    },
+    "corpusProvenance": {
+      "editionSnapshot": {
+        "editionId": "574dcb50-1d1f-4997-ba32-b6ecfbcd4162",
+        "editionDate": "2026-12-03",
+        "version": 7,
+        "publishedClusterCount": 13
+      },
+      "corpusKind": "live_db_at_export",
+      "corpusScope": "full_preselection",
+      "corpusClusterCount": 819,
+      "exportCutoffAt": "2026-12-05T01:42:42.682Z",
+      "mayIncludePostEditionMaterial": true,
+      "faithfulSameDayReplay": false,
+      "note": "Offline evaluation artifact. Horizon: edition:replay-horizon. Briefing Lab: briefing:lab. Edition snapshot = stories/briefingIds; corpus.* = current DB clusters (may post-date the edition)."
+    },
+    "stageMethods": {
+      "slate": {
+        "method": "llm",
+        "model": "openai:gpt-6.2-sol",
+        "promptVersion": "signal-briefing-lab-v3"
+      },
+      "synthesis": {
+        "407c7bcd-1fb5-4c03-9eda-92ed4451eabd": {
+          "method": "llm",
+          "model": "gpt-6.2-sol",
+          "promptVersion": "signal-briefing-lab-v3"
+        },
+        "6460cbf4-cef3-43c5-82ff-f691c1e5849c": {
+          "method": "llm",
+          "model": "gpt-6.2-sol",
+          "promptVersion": "signal-briefing-lab-v3"
+        },
+        "cd3d14db-9a24-4677-b0dd-962c917ee446": {
+          "method": "llm",
+          "model": "gpt-6.2-sol",
+          "promptVersion": "signal-briefing-lab-v3"
+        },
+        "89f519bd-1c4e-4f44-aa51-dfe8d3514fce": {
+          "method": "llm",
+          "model": "gpt-6.2-sol",
+          "promptVersion": "signal-briefing-lab-v3"
+        },
+        "a5b96e85-da3b-4429-80af-6acabf6471ce": {
+          "method": "llm",
+          "model": "gpt-6.2-sol",
+          "promptVersion": "signal-briefing-lab-v3"
+        },
+        "4c212095-78a2-48e0-8c4e-86a9f0f92165": {
+          "method": "llm",
+          "model": "gpt-6.2-sol",
+          "promptVersion": "signal-briefing-lab-v3"
+        },
+        "35471907-d72e-4f1c-9bb4-ae40cc1241c5": {
+          "method": "llm",
+          "model": "gpt-6.2-sol",
+          "promptVersion": "signal-briefing-lab-v3"
+        },
+        "c130cbb9-e5f3-4232-a0a0-0eb87fbe76b9": {
+          "method": "llm",
+          "model": "gpt-6.2-sol",
+          "promptVersion": "signal-briefing-lab-v3"
+        }
+      },
+      "review": {
+        "method": "llm",
+        "model": "gpt-6.2-sol",
+        "promptVersion": "signal-briefing-lab-v3"
+      }
+    }
+  },
+  "slate": {
+    "selected": [
+      {
+        "id": "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+        "rank": 1,
+        "groupId": "conflict-and-civilians",
+        "theme": "Kyiv strikes and diplomatic fallout",
+        "whySelected": "Damage to the British ambassador’s residence turns a deadly strike into a diplomatic incident. Verify the civilian toll and distinguish confirmed damage from claims about intent.",
+        "personalVsGlobal": "global",
+        "researchObjectives": [
+          "development",
+          "primary_source",
+          "evidence_gaps"
+        ]
+      },
+      {
+        "id": "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+        "rank": 2,
+        "groupId": "technology-policy",
+        "theme": "AI chip exports and congressional oversight",
+        "whySelected": "The Senate hearing puts the effectiveness of U.S. chip export controls under scrutiny. Compare Huang’s testimony with the evidence cited by lawmakers and separate documented diversions from allegations.",
+        "personalVsGlobal": "both",
+        "researchObjectives": [
+          "primary_source",
+          "competing_perspectives",
+          "evidence_gaps"
+        ]
+      },
+      {
+        "id": "cd3d14db-9a24-4677-b0dd-962c917ee446",
+        "rank": 3,
+        "groupId": "technology-policy",
+        "theme": "Encryption warnings and defensive migration",
+        "whySelected": "The reported NSA call to accelerate upgrades is more consequential than the market reaction. Check the agency’s exact guidance, what evidence is public, and what defenders should prioritize.",
+        "personalVsGlobal": "both",
+        "researchObjectives": [
+          "primary_source",
+          "evidence_gaps",
+          "development"
+        ]
+      },
+      {
+        "id": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+        "rank": 4,
+        "groupId": "representation",
+        "theme": "India’s parliamentary map",
+        "whySelected": "The revised bill could shift political influence among states for years. The bill text is the starting point for distinguishing proposed seat changes from unresolved questions about how districts would be drawn.",
+        "personalVsGlobal": "global",
+        "researchObjectives": [
+          "primary_source",
+          "historical_context",
+          "competing_perspectives"
+        ]
+      },
+      {
+        "id": "a5b96e85-da3b-4429-80af-6acabf6471ce",
+        "rank": 5,
+        "groupId": "conflict-and-civilians",
+        "theme": "Flooding in Gaza’s shelters and hospitals",
+        "whySelected": "Flooded shelters and hospital wards are an immediate humanitarian concern. Verify how many facilities lost capacity and what relief is reaching displaced people.",
+        "personalVsGlobal": "global",
+        "researchObjectives": [
+          "development",
+          "primary_source",
+          "evidence_gaps"
+        ]
+      },
+      {
+        "id": "4c212095-78a2-48e0-8c4e-86a9f0f92165",
+        "rank": 6,
+        "groupId": "climate-policy-and-impacts",
+        "theme": "Canada’s emissions targets and project approvals",
+        "whySelected": "The reported retreat from the 2030 target and the push to speed up approvals raise distinct policy questions. Check what the vote actually changed and what emissions commitments remain in force.",
+        "personalVsGlobal": "global",
+        "researchObjectives": [
+          "primary_source",
+          "development",
+          "competing_perspectives"
+        ]
+      },
+      {
+        "id": "35471907-d72e-4f1c-9bb4-ae40cc1241c5",
+        "rank": 7,
+        "groupId": "market-structure",
+        "theme": "Near-round-the-clock U.S. stock trading",
+        "whySelected": "Longer trading hours could widen access while worsening execution when liquidity is thin. Exchange filings can clarify which plans are approved and what protections apply to overnight orders.",
+        "personalVsGlobal": "both",
+        "researchObjectives": [
+          "primary_source",
+          "development",
+          "competing_perspectives"
+        ]
+      },
+      {
+        "id": "c130cbb9-e5f3-4232-a0a0-0eb87fbe76b9",
+        "rank": 8,
+        "groupId": "climate-policy-and-impacts",
+        "theme": "El Niño and Southern California coastal water levels",
+        "whySelected": "NASA’s observations explain a local source of coastal flood risk: a moving pulse of higher sea level. Compare the satellite measurements with tide gauges to establish where the rise was observed and how long it lasted.",
+        "personalVsGlobal": "both",
+        "researchObjectives": [
+          "primary_source",
+          "historical_context",
+          "evidence_gaps"
+        ]
+      }
+    ],
+    "deferred": [
+      {
+        "id": "9948d153-05f1-4ff2-9a69-c4aa48184d32",
+        "reason": "Major business story; confirm the death report with Berkshire before building a legacy brief."
+      },
+      {
+        "id": "090d35ab-9e88-4872-9573-59be2bcdd9da",
+        "reason": "Consequential case; the oral-argument transcript would give a clearer account of the issues before the Court."
+      },
+      {
+        "id": "155c51fe-c157-4de0-bed8-523e1c5ade26",
+        "reason": "Coalition talks matter, but a confirmed agreement or verified vote count would make the development clearer."
+      },
+      {
+        "id": "8e8f8f12-e191-4496-a6d0-8a371c1cf87f",
+        "reason": "Useful implementation example for the encryption brief, not a separate slot."
+      },
+      {
+        "id": "bba11fa0-9aba-4824-ad37-15263d2c0e60",
+        "reason": "Important supply-chain angle; carrier schedules would show whether stated caution is changing routes."
+      },
+      {
+        "id": "6c49dd5e-709a-4c7d-8ca5-be56cea4b7cf",
+        "reason": "High humanitarian stakes; verify the report date and update the displacement estimate with UN sources."
+      }
+    ],
+    "groups": [
+      {
+        "id": "conflict-and-civilians",
+        "label": "Civilian harm and essential services in conflict",
+        "memberIds": [
+          "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+          "a5b96e85-da3b-4429-80af-6acabf6471ce"
+        ]
+      },
+      {
+        "id": "technology-policy",
+        "label": "AI infrastructure, oversight and digital security",
+        "memberIds": [
+          "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+          "cd3d14db-9a24-4677-b0dd-962c917ee446"
+        ]
+      },
+      {
+        "id": "representation",
+        "label": "Electoral rules and political power",
+        "memberIds": [
+          "89f519bd-1c4e-4f44-aa51-dfe8d3514fce"
+        ]
+      },
+      {
+        "id": "climate-policy-and-impacts",
+        "label": "Emissions policy and coastal risk",
+        "memberIds": [
+          "4c212095-78a2-48e0-8c4e-86a9f0f92165",
+          "c130cbb9-e5f3-4232-a0a0-0eb87fbe76b9"
+        ]
+      },
+      {
+        "id": "market-structure",
+        "label": "Trading access and liquidity",
+        "memberIds": [
+          "35471907-d72e-4f1c-9bb4-ae40cc1241c5"
+        ]
+      }
+    ],
+    "omissionsNote": "Duplicate coverage, commentary, and cards without a clear current development were generally left out. The regional climate story was selected for its primary-source evidence, not an assumed reader location."
+  },
+  "stories": [
+    {
+      "id": "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+      "rank": 1,
+      "headline": "UK reportedly summoned Russia’s top diplomat after Kyiv strike damaged ambassador’s residence",
+      "facts": "The story summary says the UK summoned Russia’s top diplomat after a strike in Kyiv damaged the British ambassador’s residence. It also describes the strike as deadly and says Moscow warned diplomats to leave Kyiv. The evidence packet contains no documents to verify those reports or establish when the strike, summons or warning occurred.",
+      "interpretation": "If confirmed, the summons would show that the reported damage prompted a formal diplomatic response. Damage to the residence would not, by itself, establish that it was deliberately targeted, and the reported warning does not settle that question.",
+      "uncertainty": "The civilian death and injury toll is unverified. No primary source in the packet confirms the damage or the summons, gives the wording or timing of Moscow’s warning, or establishes what the strike was aimed at.",
+      "implications": "A UK government statement could confirm the damage and the summons. A dated casualty update from Kyiv authorities could establish the civilian toll, while the original Russian warning could clarify who was told to leave and when.",
+      "theme": "Kyiv strikes and diplomatic fallout",
+      "groupId": "conflict-and-civilians",
+      "whyIncluded": "The reported damage and summons raise a diplomatic issue distinct from two unresolved questions: how many civilians were killed or injured, and whether the residence was targeted.",
+      "sourcesUsed": [],
+      "factualClaims": [],
+      "citations": [],
+      "packetId": "pkt_bef70954f71a2607",
+      "evidenceStatus": "insufficient_evidence",
+      "accuracyGate": "fail",
+      "accuracyGateReasons": [
+        "INSUFFICIENT_EVIDENCE"
+      ],
+      "plausibility": "fail",
+      "plausibilityReasons": [
+        "NO_EVIDENCE_FOR_PLAUSIBILITY"
+      ],
+      "removedByEditionReview": true,
+      "removalReason": "The packet contains no documents verifying the reported UK summons or damage to the ambassador’s residence."
+    },
+    {
+      "id": "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+      "rank": 2,
+      "headline": "Huang and Warren clash over reported Nvidia chip diversions to China",
+      "facts": "At a public Senate hearing whose date is not established in the available material, Nvidia CEO Jensen Huang said he believed computers containing the company’s chips were being smuggled, according to the candidate summary. The summary says Sen. Elizabeth Warren accused Huang of misleading the public about reported diversions to China and that Huang maintained he had answered truthfully.",
+      "interpretation": "Huang’s reported statement expresses a belief that smuggling is occurring; it does not establish that a particular shipment reached China. Warren’s accusation raises a separate question about whether Huang’s public answers were consistent with the evidence available to him. Neither point, on its own, shows how effective U.S. chip export controls have been.",
+      "uncertainty": "The packet contains no hearing transcript or video, no record of the evidence Warren cited, and no independently documented diversion. It therefore cannot establish the exact wording or date of the exchange, verify specific shipments, or resolve Warren’s accusation.",
+      "implications": "The hearing record would clarify what Huang acknowledged and what evidence Warren put forward. Shipment records or enforcement findings could then show whether specific systems reached China and whether those shipments violated U.S. export controls.",
+      "theme": "AI chip exports and congressional oversight",
+      "groupId": "technology-policy",
+      "whyIncluded": "The exchange puts congressional oversight of chip export controls in focus while distinguishing a reported belief about smuggling from proof of a diversion.",
+      "sourcesUsed": [],
+      "factualClaims": [
+        {
+          "text": "The candidate summary reports that Jensen Huang told a public Senate hearing he believed computers containing Nvidia chips were being smuggled.",
+          "sourceIds": []
+        },
+        {
+          "text": "The candidate summary reports that Sen. Elizabeth Warren accused Huang of misleading the public about reported diversions to China and that Huang maintained he had answered truthfully.",
+          "sourceIds": []
+        }
+      ],
+      "citations": [],
+      "packetId": "pkt_b9f63b4b2f87c72f",
+      "evidenceStatus": "insufficient_evidence",
+      "accuracyGate": "fail",
+      "accuracyGateReasons": [
+        "INSUFFICIENT_EVIDENCE"
+      ],
+      "plausibility": "fail",
+      "plausibilityReasons": [
+        "NO_EVIDENCE_FOR_PLAUSIBILITY"
+      ],
+      "removedByEditionReview": true,
+      "removalReason": "The packet does not verify the hearing date or the reported exchange. Huang’s reported belief does not establish that any shipment reached China."
+    },
+    {
+      "id": "cd3d14db-9a24-4677-b0dd-962c917ee446",
+      "rank": 3,
+      "headline": "Reported NSA push to speed up encryption upgrades lacks a primary source in the packet",
+      "facts": "The candidate card says the National Security Agency called on a Wednesday for faster encryption upgrades after private warnings from AI companies. It gives no calendar date, and the evidence packet contains no agency statement or underlying reporting to verify the account.",
+      "interpretation": "If confirmed, the key question for defenders is whether the NSA is asking them to move up an existing migration or to change which systems they upgrade first. The reported warning alone is not evidence that any particular encryption system has been broken.",
+      "uncertainty": "The date, the NSA’s exact wording, the affected systems, and the requested timeline are unverified. The packet also does not establish what the companies reported or whether any technical evidence has been made public.",
+      "implications": "Watch for dated NSA guidance that names affected systems and gives a migration timeline. Until then, the packet does not support changing which upgrades take priority on the strength of this report alone.",
+      "theme": "Encryption warnings and defensive migration",
+      "groupId": "technology-policy",
+      "whyIncluded": "A verified change in NSA guidance could affect when defenders upgrade encryption and which systems they tackle first.",
+      "sourcesUsed": [],
+      "factualClaims": [],
+      "citations": [],
+      "packetId": "pkt_e07a5c69df036654",
+      "evidenceStatus": "insufficient_evidence",
+      "accuracyGate": "fail",
+      "accuracyGateReasons": [
+        "INSUFFICIENT_EVIDENCE"
+      ],
+      "plausibility": "fail",
+      "plausibilityReasons": [
+        "NO_EVIDENCE_FOR_PLAUSIBILITY"
+      ],
+      "removedByEditionReview": true,
+      "removalReason": "No dated NSA statement or underlying report verifies the call to accelerate encryption upgrades."
+    },
+    {
+      "id": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+      "rank": 4,
+      "headline": "India’s government reportedly tables revised bill to add seats and redraw electoral",
+      "facts": "The candidate summary lists BBC, CNBC and NPR in connection with a report that India’s government tabled a revised bill to increase the number of seats in Parliament and redraw electoral boundaries. The available material does not say when the bill was tabled.",
+      "interpretation": "A larger Parliament and a new electoral map are distinct changes. How seats are distributed among states could shift their relative weight in Parliament; where district lines are drawn could change which voters are grouped together within each state. The summary does not establish how the bill would handle either decision.",
+      "uncertainty": "The bill text and original reporting were unavailable. The proposed seat totals, allocation rules, boundary-drawing process, parliamentary status, changes from the earlier version and competing political positions could not be verified.",
+      "implications": "The first thing to check in the bill text is whether it fixes how additional seats would be shared among states or leaves that decision for later. Then look for who would draw the districts and what rules they would have to follow.",
+      "theme": "India’s parliamentary map",
+      "groupId": "representation",
+      "whyIncluded": "The proposal could change states’ relative influence in Parliament, but the headline alone cannot tell readers which states would gain weight or how districts would change.",
+      "sourcesUsed": [
+        "BBC",
+        "CNBC",
+        "NPR"
+      ],
+      "factualClaims": [
+        {
+          "text": "The candidate summary reports that India’s government tabled a revised bill to increase the number of seats in Parliament and redraw electoral boundaries.",
+          "sourceIds": [
+            "BBC",
+            "CNBC",
+            "NPR"
+          ]
+        }
+      ],
+      "citations": [],
+      "packetId": "pkt_950f654df215afcd",
+      "evidenceStatus": "insufficient_evidence",
+      "accuracyGate": "fail",
+      "accuracyGateReasons": [
+        "INSUFFICIENT_EVIDENCE"
+      ],
+      "plausibility": "fail",
+      "plausibilityReasons": [
+        "NO_EVIDENCE_FOR_PLAUSIBILITY"
+      ],
+      "removedByEditionReview": true,
+      "removalReason": "The listed outlets do not establish when the revised bill was tabled or verify its provisions."
+    },
+    {
+      "id": "a5b96e85-da3b-4429-80af-6acabf6471ce",
+      "rank": 5,
+      "headline": "Heavy rain reportedly floods tents and hospital wards in Gaza",
+      "facts": "A report listed under France 24 and Al Jazeera says displaced Palestinians in Gaza spent Tuesday night reinforcing worn tents with sandbags. Citing witnesses and officials, the report says heavy rain still flooded thousands of tents and sent muddy water into some hospital wards. The calendar date of that Tuesday is not established in the available material.",
+      "interpretation": "The reported flooding raises two distinct concerns: whether displaced families still have dry shelter and whether hospitals can keep treating patients in affected wards. Floodwater entering a ward does not, by itself, establish that the hospital lost capacity.",
+      "uncertainty": "The packet contains no original article, direct witness account or official statement to verify the reported scale or timing. It does not establish how many facilities lost capacity, how many beds or services were affected, or what relief reached displaced people.",
+      "implications": "The most useful follow-up would be a facility-by-facility account of which wards remained usable, alongside delivery records showing whether dry shelter and supplies reached families whose tents flooded.",
+      "theme": "Flooding in Gaza’s shelters and hospitals",
+      "groupId": "conflict-and-civilians",
+      "whyIncluded": "The report points to possible disruption of shelter and hospital care at the same time, but the extent of service losses and the relief delivered remain unverified.",
+      "sourcesUsed": [
+        "France 24",
+        "Al Jazeera"
+      ],
+      "factualClaims": [
+        {
+          "text": "The report listed under France 24 and Al Jazeera says displaced Palestinians in Gaza reinforced worn tents with sandbags on Tuesday night.",
+          "sourceIds": [
+            "France 24",
+            "Al Jazeera"
+          ]
+        },
+        {
+          "text": "The report, citing witnesses and officials, says heavy rain flooded thousands of tents and sent muddy water into some hospital wards.",
+          "sourceIds": [
+            "France 24",
+            "Al Jazeera"
+          ]
+        }
+      ],
+      "citations": [],
+      "packetId": "pkt_8bd10ad068981b0c",
+      "evidenceStatus": "insufficient_evidence",
+      "accuracyGate": "fail",
+      "accuracyGateReasons": [
+        "INSUFFICIENT_EVIDENCE"
+      ],
+      "plausibility": "fail",
+      "plausibilityReasons": [
+        "NO_EVIDENCE_FOR_PLAUSIBILITY"
+      ],
+      "removedByEditionReview": true,
+      "removalReason": "The available summary is insufficient to verify the scale of tent flooding or the reported flooding in hospital wards."
+    },
+    {
+      "id": "4c212095-78a2-48e0-8c4e-86a9f0f92165",
+      "rank": 6,
+      "headline": "Carney questions Canada’s climate goals as major-projects bill advances, BBC report summary says",
+      "facts": "The undated summary of BBC reporting says Mark Carney argued that Canada’s previous climate goals no longer fit the challenges the country faces. It also says a bill aimed at speeding up major-project approvals cleared a House of Commons vote, but does not identify the stage of the vote.",
+      "interpretation": "questioning the 2030 emissions target does not establish that it was formally dropped, and advancing an approvals bill through one vote does not establish that approval rules changed.",
+      "uncertainty": "The packet contains no primary records or competing accounts. It does not establish when the remarks or vote occurred, what the vote changed, or which emissions commitments remain in force.",
+      "implications": "the parliamentary vote and bill text, which would show what advanced and what approval changes were proposed, and an official climate policy statement clarifying whether the 2030 target still stands.",
+      "theme": "Canada’s emissions targets and project approvals",
+      "groupId": "climate-policy-and-impacts",
+      "whyIncluded": "The reported shift in climate policy and the push for faster project approvals raise distinct questions about what the government has said and what has formally changed.",
+      "sourcesUsed": [
+        "BBC"
+      ],
+      "factualClaims": [
+        {
+          "text": "The BBC report summary says Carney argued that Canada’s previous climate goals no longer fit the challenges the country faces.",
+          "sourceIds": [
+            "BBC"
+          ]
+        },
+        {
+          "text": "The BBC report summary says a bill aimed at speeding up major-project approvals cleared a House of Commons vote.",
+          "sourceIds": [
+            "BBC"
+          ]
+        }
+      ],
+      "citations": [],
+      "packetId": "pkt_04bea572ffb91e96",
+      "evidenceStatus": "insufficient_evidence",
+      "accuracyGate": "fail",
+      "accuracyGateReasons": [
+        "INSUFFICIENT_EVIDENCE"
+      ],
+      "plausibility": "fail",
+      "plausibilityReasons": [
+        "NO_EVIDENCE_FOR_PLAUSIBILITY"
+      ],
+      "removedByEditionReview": true,
+      "removalReason": "The undated summary does not adequately substantiate Carney’s remarks or identify which legislative stage the bill cleared."
+    },
+    {
+      "id": "35471907-d72e-4f1c-9bb4-ae40cc1241c5",
+      "rank": 7,
+      "headline": "U.S. exchanges eye 23-hour stock trading, but thin liquidity is a concern",
+      "facts": "Bloomberg reports that U.S. stock exchanges are preparing for 23-hour trading, citing interest from Asian and American day traders and the example of always-open crypto markets. Critics cited in the report warn that thin liquidity could make prices more volatile. The available Bloomberg summary is undated.",
+      "interpretation": "longer hours could give investors more convenient times to trade, but if few buyers and sellers are active overnight, placing an order may be easier than getting a good price.",
+      "uncertainty": "The packet contains no exchange filings or regulatory decisions, so it cannot establish which plans are proposed or approved, when longer sessions might begin, or what protections would apply to overnight orders. It also does not establish whether the volatility concerns have materialized.",
+      "implications": "Watch for exchange filings and regulatory decisions that specify start dates, eligible order types and safeguards for thin trading. If longer sessions launch, overnight spreads and execution prices will help show whether the added access comes at a cost.",
+      "theme": "Near-round-the-clock U.S. stock trading",
+      "groupId": "market-structure",
+      "whyIncluded": "The story highlights a practical question for investors: whether more time to trade comes with worse execution when fewer buyers and sellers are active.",
+      "sourcesUsed": [
+        "Bloomberg"
+      ],
+      "factualClaims": [
+        {
+          "text": "Bloomberg reports that U.S. stock exchanges are preparing for 23-hour trading, citing Asian and American day traders and the example of always-open crypto markets.",
+          "sourceIds": [
+            "Bloomberg"
+          ]
+        },
+        {
+          "text": "Critics cited by Bloomberg warn that thin liquidity could make prices more volatile.",
+          "sourceIds": [
+            "Bloomberg"
+          ]
+        }
+      ],
+      "citations": [],
+      "packetId": "pkt_28f3dbef05f9b9b4",
+      "evidenceStatus": "insufficient_evidence",
+      "accuracyGate": "fail",
+      "accuracyGateReasons": [
+        "INSUFFICIENT_EVIDENCE"
+      ],
+      "plausibility": "fail",
+      "plausibilityReasons": [
+        "NO_EVIDENCE_FOR_PLAUSIBILITY"
+      ],
+      "removedByEditionReview": true,
+      "removalReason": "The available material does not verify which exchanges are preparing for 23-hour trading or how far their plans have advanced."
+    },
+    {
+      "id": "c130cbb9-e5f3-4232-a0a0-0eb87fbe76b9",
+      "rank": 8,
+      "headline": "NASA reports an El Niño wave raised Southern California coastal waters by 12 to 16 inches",
+      "facts": "A NASA summary says a Kelvin wave—a slow-moving pulse of higher sea level associated with El Niño—lifted coastal waters by 12 to 16 inches (30 to 40 centimeters) in Southern California in November. The materials do not identify the year. NASA says the rise increased the likelihood of high-tide flooding; the summary does not say whether flooding occurred.",
+      "interpretation": "The flood-risk significance is that high tide can arrive on top of already elevated water, leaving less room before it spills onto low-lying land. The reported rise describes water levels, not flood depth.",
+      "uncertainty": "The packet contains no underlying satellite data or tide-gauge records. It does not establish which locations recorded the rise, how long it lasted, whether gauges corroborated the satellite estimate, or how the event compared with previous El Niño episodes.",
+      "implications": "The key check is whether dated satellite observations and local tide-gauge records show the same rise, and whether the peak coincided with high tides at specific locations. That would clarify where and for how long the pulse increased flood risk.",
+      "theme": "El Niño and Southern California coastal water levels",
+      "groupId": "climate-policy-and-impacts",
+      "whyIncluded": "The report illustrates how a moving pulse of higher sea level can increase local flood risk. The available evidence gives a reported magnitude but cannot verify the rise at individual gauges.",
+      "sourcesUsed": [
+        "NASA"
+      ],
+      "factualClaims": [
+        {
+          "text": "NASA reports that an El Niño-associated Kelvin wave raised Southern California coastal waters by 12 to 16 inches (30 to 40 centimeters) in November, increasing the likelihood of high-tide flooding.",
+          "sourceIds": [
+            "NASA"
+          ]
+        }
+      ],
+      "citations": [],
+      "packetId": "pkt_46f969333f48afee",
+      "evidenceStatus": "insufficient_evidence",
+      "accuracyGate": "fail",
+      "accuracyGateReasons": [
+        "INSUFFICIENT_EVIDENCE"
+      ],
+      "plausibility": "fail",
+      "plausibilityReasons": [
+        "NO_EVIDENCE_FOR_PLAUSIBILITY"
+      ],
+      "removedByEditionReview": true,
+      "removalReason": "The materials omit the year of the reported November event and do not adequately substantiate the cited sea-level measurements."
+    }
+  ],
+  "publishedStories": [],
+  "editionReview": {
+    "keptIds": [],
+    "removed": [
+      {
+        "id": "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+        "reason": "The packet contains no documents verifying the reported UK summons or damage to the ambassador’s residence."
+      },
+      {
+        "id": "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+        "reason": "The packet does not verify the hearing date or the reported exchange. Huang’s reported belief does not establish that any shipment reached China."
+      },
+      {
+        "id": "cd3d14db-9a24-4677-b0dd-962c917ee446",
+        "reason": "No dated NSA statement or underlying report verifies the call to accelerate encryption upgrades."
+      },
+      {
+        "id": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+        "reason": "The listed outlets do not establish when the revised bill was tabled or verify its provisions."
+      },
+      {
+        "id": "a5b96e85-da3b-4429-80af-6acabf6471ce",
+        "reason": "The available summary is insufficient to verify the scale of tent flooding or the reported flooding in hospital wards."
+      },
+      {
+        "id": "4c212095-78a2-48e0-8c4e-86a9f0f92165",
+        "reason": "The undated summary does not adequately substantiate Carney’s remarks or identify which legislative stage the bill cleared."
+      },
+      {
+        "id": "35471907-d72e-4f1c-9bb4-ae40cc1241c5",
+        "reason": "The available material does not verify which exchanges are preparing for 23-hour trading or how far their plans have advanced."
+      },
+      {
+        "id": "c130cbb9-e5f3-4232-a0a0-0eb87fbe76b9",
+        "reason": "The materials omit the year of the reported November event and do not adequately substantiate the cited sea-level measurements."
+      }
+    ],
+    "redundancyNotes": [
+      "No material duplication drove the cuts. The Gaza and Southern California stories share a flooding theme but cover distinct events and consequences."
+    ],
+    "balanceNotes": [
+      "The draft spans diplomacy, humanitarian conditions, governance, technology, markets, and climate. That breadth does not justify retaining unverified stories."
+    ],
+    "coherenceNotes": [
+      "There is no publishable sequence after verification review. Rebuild the slate from verified stories before selecting a lead."
+    ],
+    "significanceNotes": [
+      "Prioritize verification of the Gaza flooding and Kyiv diplomatic response because of their potential humanitarian and diplomatic consequences."
+    ],
+    "overallNote": "Hold the edition. All eight candidates are marked insufficient_evidence, so none qualifies for publication."
+  },
+  "compare": {
+    "productionBriefingIds": [
+      "9948d153-05f1-4ff2-9a69-c4aa48184d32",
+      "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+      "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+      "090d35ab-9e88-4872-9573-59be2bcdd9da",
+      "ff7bdd11-663b-420e-a31d-8382deee61c7",
+      "b38220b4-ccde-42e8-aa29-d0df6f1d323f",
+      "5f7e3b46-b5fc-4854-927b-acdae931d8d6",
+      "54eb1533-249d-4b0d-aed7-87172ee0186f"
+    ],
+    "labBriefingIds": [],
+    "sharedIds": [],
+    "labOnlyIds": [],
+    "productionOnlyIds": [
+      "9948d153-05f1-4ff2-9a69-c4aa48184d32",
+      "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+      "407c7bcd-1fb5-4c03-9eda-92ed4451eabd",
+      "090d35ab-9e88-4872-9573-59be2bcdd9da",
+      "ff7bdd11-663b-420e-a31d-8382deee61c7",
+      "b38220b4-ccde-42e8-aa29-d0df6f1d323f",
+      "5f7e3b46-b5fc-4854-927b-acdae931d8d6",
+      "54eb1533-249d-4b0d-aed7-87172ee0186f"
+    ],
+    "sharedCount": 0,
+    "labCount": 0,
+    "productionCount": 8
+  },
+  "rubric": {
+    "stories": {}
+  },
+  "evaluations": {
+    "structural": [
+      "corpusKind:live_db_at_export",
+      "CORPUS_MAY_INCLUDE_POST_EDITION_MATERIAL — not a faithful same-day replay.",
+      "search_ledger:unified:production_db+file:historical_spent=1.4",
+      "unified_ledger:primary_entries=140:secondary_entries=40:imported=0:shared=40",
+      "unified_ledger:authoritative=production:drizzle_cost_stage_ledger:mode=paid_import",
+      "search_history:production:drizzle_cost_stage_ledger=1.400000",
+      "search_history:file:SIGNAL_DATA_DIR/cost-ledger/cost-stage-ledger.json=0.400000",
+      "search_ledger_sum_divergence:file=$0.4000:db=$1.4000:using_unified_union_by_id",
+      "search_history:unified_union=1.400000",
+      "combined_lab_limit_usd:0.75"
+    ],
+    "llm": [
+      "slate:llm:gpt-6.2-sol",
+      "synth:llm:407c7bcd-1fb5-4c03-9eda-92ed4451eabd:gpt-6.2-sol",
+      "synth:llm:6460cbf4-cef3-43c5-82ff-f691c1e5849c:gpt-6.2-sol",
+      "synth:llm:cd3d14db-9a24-4677-b0dd-962c917ee446:gpt-6.2-sol",
+      "synth:llm:89f519bd-1c4e-4f44-aa51-dfe8d3514fce:gpt-6.2-sol",
+      "synth:llm:a5b96e85-da3b-4429-80af-6acabf6471ce:gpt-6.2-sol",
+      "synth:llm:4c212095-78a2-48e0-8c4e-86a9f0f92165:gpt-6.2-sol",
+      "synth:llm:35471907-d72e-4f1c-9bb4-ae40cc1241c5:gpt-6.2-sol",
+      "synth:llm:c130cbb9-e5f3-4232-a0a0-0eb87fbe76b9:gpt-6.2-sol",
+      "review:llm:gpt-6.2-sol"
+    ],
+    "human": []
+  },
+  "markdown": "# Briefing Lab — 2026-12-03\n\nExperiment: **fresh** · Stories: **0** · Shared with production: **0/8**\n\n_Editorial review: Hold the edition. All eight candidates are marked insufficient_evidence, so none qualifies for publication._\n\n---\n\n## Comparison vs production Briefing\n\n- Production-only: 9948d153-05f1-4ff2-9a69-c4aa48184d32, 6460cbf4-cef3-43c5-82ff-f691c1e5849c, 407c7bcd-1fb5-4c03-9eda-92ed4451eabd, 090d35ab-9e88-4872-9573-59be2bcdd9da, ff7bdd11-663b-420e-a31d-8382deee61c7, b38220b4-ccde-42e8-aa29-d0df6f1d323f, 5f7e3b46-b5fc-4854-927b-acdae931d8d6, 54eb1533-249d-4b0d-aed7-87172ee0186f\n\n## Removed in edition review\n\n- 407c7bcd-1fb5-4c03-9eda-92ed4451eabd: The packet contains no documents verifying the reported UK summons or damage to the ambassador’s residence.\n- 6460cbf4-cef3-43c5-82ff-f691c1e5849c: The packet does not verify the hearing date or the reported exchange. Huang’s reported belief does not establish that any shipment reached China.\n- cd3d14db-9a24-4677-b0dd-962c917ee446: No dated NSA statement or underlying report verifies the call to accelerate encryption upgrades.\n- 89f519bd-1c4e-4f44-aa51-dfe8d3514fce: The listed outlets do not establish when the revised bill was tabled or verify its provisions.\n- a5b96e85-da3b-4429-80af-6acabf6471ce: The available summary is insufficient to verify the scale of tent flooding or the reported flooding in hospital wards.\n- 4c212095-78a2-48e0-8c4e-86a9f0f92165: The undated summary does not adequately substantiate Carney’s remarks or identify which legislative stage the bill cleared.\n- 35471907-d72e-4f1c-9bb4-ae40cc1241c5: The available material does not verify which exchanges are preparing for 23-hour trading or how far their plans have advanced.\n- c130cbb9-e5f3-4232-a0a0-0eb87fbe76b9: The materials omit the year of the reported November event and do not adequately substantiate the cited sea-level measurements.\n\n_Slate note: Duplicate coverage, commentary, and cards without a clear current development were generally left out. The regional climate story was selected for its primary-source evidence, not an assumed reader location._\n"
+}

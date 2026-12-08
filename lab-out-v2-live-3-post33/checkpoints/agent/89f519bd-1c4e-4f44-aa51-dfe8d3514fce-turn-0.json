@@ -1,0 +1,204 @@
+{
+  "stage": "agent_turn",
+  "storyId": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+  "turn": 0,
+  "fingerprint": "02cc859cfa471a01cc597b03c87325f46d2547e45af3a3af78a6a75b3d4e6386",
+  "packetFingerprint": "",
+  "promptVersion": "signal-briefing-lab-v2-agent-1",
+  "model": "openai:gpt-6.2-sol",
+  "stateSummary": "open=[] docs=[] q=0 x=0 $s=0 $x=0",
+  "inputFingerprint": "fc573f697ffd6daba004e4a7bb04be9c768a98392d07a30c35c23e575e3d8e2f",
+  "decision": {
+    "tool": "propose_questions",
+    "args": {
+      "questions": [
+        {
+          "id": "q1",
+          "text": "What bill or package did the government introduce, when was it tabled, and what is its official legislative status?",
+          "intent": "primary_document",
+          "successCriteria": "Identify the official bill title and number, introduction date, and latest recorded action from parliamentary records; distinguish introduction from passage or enactment.",
+          "domainHints": [
+            "sansad.in",
+            "prsindia.org"
+          ],
+          "weight": 1
+        },
+        {
+          "id": "q2",
+          "text": "How would the revised proposal change Lok Sabha size and the rules for allocating seats among states and redrawing constituencies, and what changed from the earlier proposal?",
+          "intent": "primary_document",
+          "successCriteria": "Compare the official texts or explanatory materials and distinguish any seat ceiling from a mandated increase, interstate seat allocation from boundary changes, and any specified census or implementation triggers from unresolved decisions.",
+          "domainHints": [
+            "sansad.in",
+            "legislative.gov.in",
+            "prsindia.org"
+          ],
+          "weight": 1
+        },
+        {
+          "id": "q3",
+          "text": "Why does the government say it revived the proposal, and how do critics assess its potential effect on states' relative representation?",
+          "intent": "independent_corroboration",
+          "successCriteria": "Corroborate the government's stated rationale and report attributed objections; distinguish changes in absolute seat counts from changes in seat shares, and label any projections with their assumptions.",
+          "domainHints": [
+            "reuters.com",
+            "thehindu.com",
+            "indianexpress.com"
+          ],
+          "weight": 0.8
+        }
+      ]
+    }
+  },
+  "executionComplete": true,
+  "postState": {
+    "storyId": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+    "title": "Modi revives bill to dramatically redraw India's political map",
+    "summary": "The government has tabled a revised bill to increase the number of seats in parliament and redraw India's electoral map.",
+    "topics": [
+      "world",
+      "politics",
+      "health",
+      "business"
+    ],
+    "slateObjectives": [
+      "primary_source",
+      "historical_context",
+      "competing_perspectives"
+    ],
+    "ledger": {
+      "storyId": "89f519bd-1c4e-4f44-aa51-dfe8d3514fce",
+      "questions": [
+        {
+          "id": "q1",
+          "text": "What bill or package did the government introduce, when was it tabled, and what is its official legislative status?",
+          "intent": "primary_document",
+          "successCriteria": "Identify the official bill title and number, introduction date, and latest recorded action from parliamentary records; distinguish introduction from passage or enactment.",
+          "domainHints": [
+            "sansad.in",
+            "prsindia.org"
+          ],
+          "weight": 1,
+          "status": "open",
+          "supportingDocIds": []
+        },
+        {
+          "id": "q2",
+          "text": "How would the revised proposal change Lok Sabha size and the rules for allocating seats among states and redrawing constituencies, and what changed from the earlier proposal?",
+          "intent": "primary_document",
+          "successCriteria": "Compare the official texts or explanatory materials and distinguish any seat ceiling from a mandated increase, interstate seat allocation from boundary changes, and any specified census or implementation triggers from unresolved decisions.",
+          "domainHints": [
+            "sansad.in",
+            "legislative.gov.in",
+            "prsindia.org"
+          ],
+          "weight": 1,
+          "status": "open",
+          "supportingDocIds": []
+        },
+        {
+          "id": "q_dated_host",
+          "text": "What dated factual outcome occurred regarding \"Modi revives bill to dramatically redraw India's political map\"?",
+          "intent": "dated_fact",
+          "successCriteria": "Identify the dated action or figure with a citable excerpt.",
+          "domainHints": [],
+          "weight": 0.9,
+          "status": "open",
+          "supportingDocIds": []
+        },
+        {
+          "id": "q3",
+          "text": "Why does the government say it revived the proposal, and how do critics assess its potential effect on states' relative representation?",
+          "intent": "independent_corroboration",
+          "successCriteria": "Corroborate the government's stated rationale and report attributed objections; distinguish changes in absolute seat counts from changes in seat shares, and label any projections with their assumptions.",
+          "domainHints": [
+            "reuters.com",
+            "thehindu.com",
+            "indianexpress.com"
+          ],
+          "weight": 0.8,
+          "status": "open",
+          "supportingDocIds": []
+        },
+        {
+          "id": "q_counter_host",
+          "text": "What conflicting accounts or disputed claims exist about \"Modi revives bill to dramatically redraw India's political map\"?",
+          "intent": "counterevidence",
+          "successCriteria": "Locate disagreement markers or opposing attributions.",
+          "domainHints": [],
+          "weight": 0.55,
+          "status": "open",
+          "supportingDocIds": []
+        },
+        {
+          "id": "q_hist_host",
+          "text": "What prior analogue helps contextualize \"Modi revives bill to dramatically redraw India's political map\"?",
+          "intent": "historical_analogue",
+          "successCriteria": "Cite a dated historical parallel with source.",
+          "domainHints": [],
+          "weight": 0.35,
+          "status": "open",
+          "supportingDocIds": []
+        }
+      ],
+      "mandatoryIntentsFromSlate": [
+        "dated_fact",
+        "primary_document",
+        "historical_analogue",
+        "counterevidence"
+      ]
+    },
+    "candidates": [],
+    "intakenIds": [],
+    "packet": null,
+    "toolTrace": [
+      {
+        "turn": 0,
+        "tool": "propose_questions",
+        "ok": true,
+        "costUsd": 0,
+        "billed": false,
+        "costKind": "none",
+        "summary": "questions=6",
+        "diagnostics": {
+          "questionCount": 6,
+          "intents": [
+            "primary_document",
+            "primary_document",
+            "dated_fact",
+            "independent_corroboration",
+            "counterevidence",
+            "historical_analogue"
+          ]
+        }
+      }
+    ],
+    "costs": {
+      "searchCostUsd": 0,
+      "extractCostUsd": 0,
+      "agentInferenceUsd": 0,
+      "narrativeUsd": 0,
+      "verificationUsd": 0,
+      "editionReviewUsd": 0
+    },
+    "queriesExecuted": 0,
+    "extractsExecuted": 0,
+    "toolCalls": 1,
+    "startedAtMs": 1796753120615,
+    "claimLedger": [],
+    "narrative": {
+      "uncertaintyNotes": []
+    },
+    "stopped": false,
+    "verified": false,
+    "lastTool": "propose_questions"
+  },
+  "toolResult": {
+    "ok": true,
+    "costUsd": 0,
+    "billed": false,
+    "costKind": "none"
+  },
+  "savedAt": "2026-12-08T18:05:28.796Z",
+  "recoveryScope": "per_story_agent_turn"
+}

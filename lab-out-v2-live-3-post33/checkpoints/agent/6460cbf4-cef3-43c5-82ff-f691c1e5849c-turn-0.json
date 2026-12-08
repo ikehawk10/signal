@@ -1,0 +1,181 @@
+{
+  "stage": "agent_turn",
+  "storyId": "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+  "turn": 0,
+  "fingerprint": "f8679a38e7be8ba6549ddabaa797a5839d529d78f6aa6200f673b03fc2bfb040",
+  "packetFingerprint": "",
+  "promptVersion": "signal-briefing-lab-v2-agent-1",
+  "model": "openai:gpt-6.2-sol",
+  "stateSummary": "open=[] docs=[] q=0 x=0 $s=0 $x=0",
+  "inputFingerprint": "2d32e03d110cd5051c1544214277e824dbad843c664dd53e535709361b69e5d7",
+  "decision": {
+    "tool": "propose_questions",
+    "args": {
+      "questions": [
+        {
+          "id": "q1",
+          "text": "When and before which Senate committee did the reported exchange between Elizabeth Warren and Jensen Huang occur, and what did each say?",
+          "intent": "primary_document",
+          "successCriteria": "Locate an official hearing video, transcript, or committee record that identifies the date and speakers and establishes the wording and context of Huang’s smuggling statement, Warren’s accusation, and Huang’s response.",
+          "domainHints": [
+            "senate.gov",
+            "congress.gov"
+          ],
+          "weight": 1
+        },
+        {
+          "id": "q2",
+          "text": "Does independent reporting corroborate the exchange, and what evidence does it cite for reported diversions of Nvidia chips or systems containing them to China?",
+          "intent": "independent_corroboration",
+          "successCriteria": "Find independent reporting that identifies the hearing and distinguishes documented findings, allegations of diversion, and Huang’s stated belief.",
+          "domainHints": [
+            "reuters.com",
+            "apnews.com"
+          ],
+          "weight": 0.9
+        },
+        {
+          "id": "q3",
+          "text": "Which earlier public remarks by Huang did Warren challenge, and did those remarks address standalone chips, complete computers, or both?",
+          "intent": "counterevidence",
+          "successCriteria": "Locate the earlier remarks in context and compare them with the hearing exchange without treating Warren’s accusation as an established finding.",
+          "domainHints": [
+            "senate.gov",
+            "nvidia.com",
+            "reuters.com"
+          ],
+          "weight": 0.8
+        }
+      ]
+    }
+  },
+  "executionComplete": true,
+  "postState": {
+    "storyId": "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+    "title": "Nvidia chips 'are being smuggled,' Jensen Huang tells Senate hearing",
+    "summary": "At a public Senate hearing, Nvidia CEO Jensen Huang said he believes computers containing the company’s chips are being smuggled. Senator Elizabeth Warren accused him of misleading the public about reported diversions to China; Huang maintained that he had answered truthfully.",
+    "topics": [
+      "world",
+      "business",
+      "technology",
+      "politics",
+      "security",
+      "health"
+    ],
+    "slateObjectives": [
+      "primary_source",
+      "competing_perspectives",
+      "evidence_gaps"
+    ],
+    "ledger": {
+      "storyId": "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+      "questions": [
+        {
+          "id": "q1",
+          "text": "When and before which Senate committee did the reported exchange between Elizabeth Warren and Jensen Huang occur, and what did each say?",
+          "intent": "primary_document",
+          "successCriteria": "Locate an official hearing video, transcript, or committee record that identifies the date and speakers and establishes the wording and context of Huang’s smuggling statement, Warren’s accusation, and Huang’s response.",
+          "domainHints": [
+            "senate.gov",
+            "congress.gov"
+          ],
+          "weight": 1,
+          "status": "open",
+          "supportingDocIds": []
+        },
+        {
+          "id": "q2",
+          "text": "Does independent reporting corroborate the exchange, and what evidence does it cite for reported diversions of Nvidia chips or systems containing them to China?",
+          "intent": "independent_corroboration",
+          "successCriteria": "Find independent reporting that identifies the hearing and distinguishes documented findings, allegations of diversion, and Huang’s stated belief.",
+          "domainHints": [
+            "reuters.com",
+            "apnews.com"
+          ],
+          "weight": 0.9,
+          "status": "open",
+          "supportingDocIds": []
+        },
+        {
+          "id": "q_dated_host",
+          "text": "What dated factual outcome occurred regarding \"Nvidia chips 'are being smuggled,' Jensen Huang tells Senate hearing\"?",
+          "intent": "dated_fact",
+          "successCriteria": "Identify the dated action or figure with a citable excerpt.",
+          "domainHints": [],
+          "weight": 0.9,
+          "status": "open",
+          "supportingDocIds": []
+        },
+        {
+          "id": "q3",
+          "text": "Which earlier public remarks by Huang did Warren challenge, and did those remarks address standalone chips, complete computers, or both?",
+          "intent": "counterevidence",
+          "successCriteria": "Locate the earlier remarks in context and compare them with the hearing exchange without treating Warren’s accusation as an established finding.",
+          "domainHints": [
+            "senate.gov",
+            "nvidia.com",
+            "reuters.com"
+          ],
+          "weight": 0.8,
+          "status": "open",
+          "supportingDocIds": []
+        }
+      ],
+      "mandatoryIntentsFromSlate": [
+        "primary_document",
+        "counterevidence",
+        "dated_fact"
+      ]
+    },
+    "candidates": [],
+    "intakenIds": [],
+    "packet": null,
+    "toolTrace": [
+      {
+        "turn": 0,
+        "tool": "propose_questions",
+        "ok": true,
+        "costUsd": 0,
+        "billed": false,
+        "costKind": "none",
+        "summary": "questions=4",
+        "diagnostics": {
+          "questionCount": 4,
+          "intents": [
+            "primary_document",
+            "independent_corroboration",
+            "dated_fact",
+            "counterevidence"
+          ]
+        }
+      }
+    ],
+    "costs": {
+      "searchCostUsd": 0,
+      "extractCostUsd": 0,
+      "agentInferenceUsd": 0,
+      "narrativeUsd": 0,
+      "verificationUsd": 0,
+      "editionReviewUsd": 0
+    },
+    "queriesExecuted": 0,
+    "extractsExecuted": 0,
+    "toolCalls": 1,
+    "startedAtMs": 1796753110987,
+    "claimLedger": [],
+    "narrative": {
+      "uncertaintyNotes": []
+    },
+    "stopped": false,
+    "verified": false,
+    "lastTool": "propose_questions"
+  },
+  "toolResult": {
+    "ok": true,
+    "costUsd": 0,
+    "billed": false,
+    "costKind": "none"
+  },
+  "savedAt": "2026-12-08T18:05:17.785Z",
+  "recoveryScope": "per_story_agent_turn"
+}

@@ -1,0 +1,107 @@
+{
+  "stage": "synthesis",
+  "storyId": "4c212095-78a2-48e0-8c4e-86a9f0f92165",
+  "fingerprint": "3effe2d77f728c28",
+  "packetFingerprint": "f193b9bf5443c427",
+  "promptVersion": "signal-briefing-lab-v3",
+  "model": "openai:gpt-6.2-sol",
+  "savedAt": "2026-12-08T17:01:08.849Z",
+  "story": {
+    "id": "4c212095-78a2-48e0-8c4e-86a9f0f92165",
+    "rank": 6,
+    "headline": "Carney says Canada will miss its 2030 emissions target as projects bill clears the House",
+    "facts": "On Dec. 3, 2026, Prime Minister Mark Carney said in a YouTube address that Canada would miss its 2030 emissions target. He called the previous goals well-intentioned but ill-suited to current challenges, arguing that restrictions on gasoline-powered cars and higher costs for households and businesses would not get Canada where it needed to be. His approach puts more weight on infrastructure investment and incentives than on regulation. NewsCord’s summary of Guardian coverage puts the projected emissions cut at about 25% below 2005 levels, against the previous goal of 40–45%. Separately, MLQ.ai reported that the House of Commons passed Bill C-39 that day, sending the measure to speed approvals for major projects to the Senate. House passage did not make it law.",
+    "interpretation": "Carney’s case is that investment can advance the energy transition without relying as heavily on rules that raise costs. The Sri Lanka Guardian points to the tension in that approach: the government is backing cleaner energy investment alongside expanded oil and gas development. Faster approvals could serve both aims, so the speed of approvals alone will tell readers little about whether emissions are falling. An admission that Canada will miss its target is also distinct from a formal change to its commitments.",
+    "uncertainty": "The packet contains reported quotations but not the original address, an official climate plan or a parliamentary record. It therefore does not establish whether the 2030 target was formally withdrawn or which other emissions commitments remain in force, and it does not independently verify the bill’s reported status. It also does not provide a substantive response from opposition parties or climate groups.",
+    "implications": "Watch the Senate’s handling of Bill C-39 separately from any official update to Canada’s emissions commitments. MLQ.ai reported that the government plans to judge progress using annual indicators; what those indicators measure, and whether they show absolute emissions falling as projects advance, will be a test of the investment-led approach.",
+    "uncertaintyNotes": [],
+    "theme": "Canada’s emissions target and major-project approvals",
+    "groupId": "climate-policy",
+    "whyIncluded": "The story separates Carney’s admission that Canada will miss its target from the reported House vote and from the still-unverified question of which emissions commitments remain in force.",
+    "sourcesUsed": [
+      "doc_8d260b21d8ab",
+      "doc_43252e6d59dc",
+      "doc_f9b8e8c307a8",
+      "doc_7110026d0b68",
+      "doc_c96c9c13f761"
+    ],
+    "factualClaims": [
+      {
+        "text": "On Dec. 3, 2026, Carney said in a YouTube address that Canada would miss its 2030 emissions target.",
+        "sourceIds": [
+          "doc_8d260b21d8ab",
+          "doc_f9b8e8c307a8"
+        ]
+      },
+      {
+        "text": "Carney described the previous goals as well-intentioned but unsuited to current challenges and argued that restrictions on gasoline-powered cars and higher costs for households and businesses would not get Canada where it needed to be.",
+        "sourceIds": [
+          "doc_8d260b21d8ab"
+        ]
+      },
+      {
+        "text": "Carney’s approach emphasizes infrastructure investment and incentives over regulation.",
+        "sourceIds": [
+          "doc_c96c9c13f761",
+          "doc_43252e6d59dc"
+        ]
+      },
+      {
+        "text": "NewsCord’s summary of Guardian coverage reports a projected emissions cut of about 25% below 2005 levels, compared with the previous goal of 40–45%.",
+        "sourceIds": [
+          "doc_43252e6d59dc"
+        ]
+      },
+      {
+        "text": "MLQ.ai reported that the House passed Bill C-39 on Dec. 3 and that the bill to speed major-project approvals was headed to the Senate, not yet law.",
+        "sourceIds": [
+          "doc_f9b8e8c307a8",
+          "doc_43252e6d59dc"
+        ]
+      },
+      {
+        "text": "The Sri Lanka Guardian reported that the approach combines expanded oil and gas development with cleaner energy investment.",
+        "sourceIds": [
+          "doc_7110026d0b68"
+        ]
+      },
+      {
+        "text": "MLQ.ai reported that the government would use annual indicators to judge climate progress.",
+        "sourceIds": [
+          "doc_f9b8e8c307a8"
+        ]
+      }
+    ],
+    "citations": [
+      {
+        "label": "Yahoo News Canada — Carney’s address",
+        "url": "https://ca.news.yahoo.com/carney-abandons-2030-climate-target-220137658.html"
+      },
+      {
+        "label": "NewsCord — summary of Guardian coverage",
+        "url": "https://newscord.org/watchdog/article/8d04de4c-ced5-4684-bf76-9cc5ae632984"
+      },
+      {
+        "label": "MLQ.ai — House vote and annual indicators",
+        "url": "https://mlq.ai/news/carney-drops-canadas-2030-climate-target-as-projects-bill-advances"
+      },
+      {
+        "label": "Sri Lanka Guardian — energy development and climate policy",
+        "url": "https://slguardian.org/canada-abandons-earlier-climate-ambitions-as-carney-prioritises-energy-expansion"
+      },
+      {
+        "label": "Crayon — shift toward investment and incentives",
+        "url": "https://crayon.net/story/70997/carney-abandons-2030-climate-target-as-his-major-projects-bi"
+      }
+    ],
+    "packetId": "pkt_04bea572ffb91e96",
+    "evidenceStatus": "insufficient_evidence",
+    "accuracyGate": "fail",
+    "accuracyGateReasons": [],
+    "plausibility": "fail",
+    "plausibilityReasons": [],
+    "removedByEditionReview": false,
+    "researchEngine": "v1"
+  },
+  "recoveryScope": "per_story_synthesis"
+}
