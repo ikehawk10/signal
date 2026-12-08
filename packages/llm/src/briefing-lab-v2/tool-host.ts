@@ -33,7 +33,6 @@ import {
   type ResearchResult,
   type SlotPolicy,
   RETRIEVED_CONTENT_HARD_RULES,
-  PrimaryConnectorIdSchema,
 } from "@signal/domain";
 import { z } from "zod";
 import type { ResearchBudgetTracker } from "../research/budgets.js";
@@ -45,6 +44,7 @@ import {
   worstCaseSearchReserveForV2,
 } from "./cost-estimates.js";
 import type { LabV2ExtractFixture } from "./fixtures.js";
+import { LAB_V2_BOUNDS } from "./constants.js";
 import {
   createContentExtractAdapter,
   type ContentExtractPort,
@@ -54,17 +54,19 @@ import {
   MockSemanticClaimAssessor,
   type SemanticClaimAssessor,
 } from "./semantic.js";
+import {
+  DiscoverPrimaryArgsSchema,
+  EvaluateEvidenceArgsSchema,
+  ExtractContentArgsSchema,
+  ProposeQuestionsArgsSchema,
+  RankAndIntakeArgsSchema,
+  SearchWebArgsSchema,
+  StopArgsSchema,
+  VerifyClaimsArgsSchema,
+  WriteNarrativeArgsSchema,
+} from "./tool-args.js";
 
-export const LAB_V2_BOUNDS = {
-  maxToolCalls: 10,
-  maxIterations: 4,
-  maxQueries: 6,
-  maxExtracts: 3,
-  maxDocuments: 12,
-  maxQuestions: 6,
-  maxExtractChars: 12_000,
-  maxDurationMs: 120_000,
-} as const;
+export { LAB_V2_BOUNDS } from "./constants.js";
 
 export type LabV2Candidate = {
   id: string;
@@ -149,117 +151,15 @@ export type LabV2ToolHostOptions = {
   ) => "supported" | "contradicted" | "insufficient" | null;
 };
 
-const ProposeArgs = z.object({
-  questions: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        text: z.string().min(8),
-        intent: z.enum([
-          "primary_document",
-          "dated_fact",
-          "independent_corroboration",
-          "counterevidence",
-          "historical_analogue",
-          "entity_clarify",
-        ]),
-        successCriteria: z.string().min(8),
-        domainHints: z.array(z.string()).default([]),
-        weight: z.number().min(0).max(1).default(0.5),
-      }),
-    )
-    .min(1)
-    .max(LAB_V2_BOUNDS.maxQuestions),
-});
-
-const SearchArgs = z.object({
-  query: z.string().min(3),
-  questionIds: z.array(z.string()).min(1),
-  includeDomains: z.array(z.string()).default([]),
-  excludeDomains: z.array(z.string()).default([]),
-  recencyDays: z.number().int().positive().optional(),
-  maxResults: z.number().int().min(1).max(5).default(5),
-});
-
-const DiscoverArgs = z.object({
-  connectorId: PrimaryConnectorIdSchema,
-  questionIds: z.array(z.string()).min(1),
-  eventHints: z
-    .object({
-      titles: z.array(z.string()).optional(),
-      entities: z.array(z.string()).optional(),
-      tickers: z.array(z.string()).optional(),
-    })
-    .default({}),
-});
-
-const ExtractArgs = z.object({
-  url: z.string().url(),
-  questionIds: z.array(z.string()).min(1),
-  maxChars: z.number().int().positive().max(LAB_V2_BOUNDS.maxExtractChars).default(8000),
-});
-
-const RankArgs = z.object({
-  candidateIds: z.array(z.string()).min(1),
-  slotPolicy: SlotPolicySchema.default({
-    reservePrimary: 1,
-    reserveIndependent: 2,
-    maxTotal: 12,
-  }),
-});
-
-const EvaluateArgs = z.object({
-  questionId: z.string().min(1),
-  status: z.enum(["answered", "partial", "blocked", "unanswerable"]),
-  supportingDocIds: z.array(z.string()).default([]),
-  rationale: z.string().default(""),
-  nextHint: z
-    .object({
-      tool: z.string().optional(),
-      domains: z.array(z.string()).optional(),
-      queryFragment: z.string().optional(),
-    })
-    .optional(),
-});
-
-const VerifyArgs = z.object({
-  claims: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        text: z.string().min(1),
-        kind: z
-          .enum(["fact", "attribution", "interpretation", "forecast"])
-          .default("fact"),
-        consequential: z.boolean().default(true),
-        sourceIds: z.array(z.string()).default([]),
-        allowAuthoritativePrimary: z.boolean().default(true),
-      }),
-    )
-    .min(1),
-});
-
-const NarrativeArgs = z.object({
-  headline: z.string().min(1),
-  body: z.string().min(24),
-  claimLedger: z
-    .array(
-      z.object({
-        id: z.string(),
-        text: z.string(),
-        sourceIds: z.array(z.string()).default([]),
-        epistemic: z
-          .enum(["fact", "attribution", "interpretation", "forecast", "dispute"])
-          .default("fact"),
-      }),
-    )
-    .default([]),
-  uncertaintyNotes: z.array(z.string()).default([]),
-});
-
-const StopArgs = z.object({
-  rationale: z.string().min(1),
-});
+const ProposeArgs = ProposeQuestionsArgsSchema;
+const SearchArgs = SearchWebArgsSchema;
+const DiscoverArgs = DiscoverPrimaryArgsSchema;
+const ExtractArgs = ExtractContentArgsSchema;
+const RankArgs = RankAndIntakeArgsSchema;
+const EvaluateArgs = EvaluateEvidenceArgsSchema;
+const VerifyArgs = VerifyClaimsArgsSchema;
+const NarrativeArgs = WriteNarrativeArgsSchema;
+const StopArgs = StopArgsSchema;
 
 function classifyFromUrl(
   url: string,

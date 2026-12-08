@@ -27,9 +27,25 @@ export {
   buildLabV2DirectorPrompts,
   labV2DirectorModelId,
   LabV2DirectorDecisionSchema,
+  LAB_V2_DIRECTOR_FORMAT,
   type CreateLlmDirectorOptions,
   type LabV2DirectorDecision,
 } from "./llm-director.js";
+export {
+  assertLabV2DirectorFormatOpenAiCompatible,
+  LAB_V2_DIRECTOR_ARGS_FORMATS,
+} from "./director-schema.js";
+export {
+  ProposeQuestionsArgsSchema,
+  SearchWebArgsSchema,
+  DiscoverPrimaryArgsSchema,
+  ExtractContentArgsSchema,
+  RankAndIntakeArgsSchema,
+  EvaluateEvidenceArgsSchema,
+  VerifyClaimsArgsSchema,
+  WriteNarrativeArgsSchema,
+  StopArgsSchema,
+} from "./tool-args.js";
 export {
   MockContentExtractAdapter,
   TavilyExtractAdapter,

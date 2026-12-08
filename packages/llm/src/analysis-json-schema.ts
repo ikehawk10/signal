@@ -201,6 +201,8 @@ export const CHAT_REPLY_OLLAMA_FORMAT = {
  * OpenAI Structured Outputs (strict:true) requires every `properties` key
  * to appear in `required`, and `additionalProperties: false` on all objects.
  * Optional Signal fields become required empty strings/arrays instead of omitted.
+ * Nested `anyOf` / `oneOf` branches are strictified recursively (root must stay
+ * an object — OpenAI rejects top-level anyOf).
  */
 export function toOpenAiStrictSchema(
   schema: Record<string, unknown>,
@@ -211,7 +213,16 @@ export function toOpenAiStrictSchema(
 function strictify(node: unknown): unknown {
   if (!node || typeof node !== "object" || Array.isArray(node)) return node;
   const obj = node as Record<string, unknown>;
-  if (obj.type === "object" && obj.properties && typeof obj.properties === "object") {
+  if (Array.isArray(obj.anyOf)) {
+    obj.anyOf = obj.anyOf.map((branch) => strictify(branch));
+  }
+  if (Array.isArray(obj.oneOf)) {
+    obj.oneOf = obj.oneOf.map((branch) => strictify(branch));
+  }
+  if (obj.type === "object") {
+    if (!obj.properties || typeof obj.properties !== "object") {
+      obj.properties = {};
+    }
     const props = obj.properties as Record<string, unknown>;
     for (const key of Object.keys(props)) {
       props[key] = strictify(props[key]);
@@ -223,6 +234,77 @@ function strictify(node: unknown): unknown {
     obj.items = strictify(obj.items);
   }
   return obj;
+}
+
+/**
+ * Offline assertion of OpenAI strict structured-output rules.
+ * Does not call the network — use in unit tests and fail-closed preflight.
+ */
+export function assertOpenAiStrictCompatible(
+  schema: unknown,
+  path = "$",
+): void {
+  if (schema == null || typeof schema !== "object") {
+    throw new Error(`OpenAI strict: ${path} must be an object schema`);
+  }
+  if (Array.isArray(schema)) {
+    throw new Error(`OpenAI strict: ${path} must not be a bare array`);
+  }
+  const obj = schema as Record<string, unknown>;
+
+  if (path === "$") {
+    if (obj.type !== "object") {
+      throw new Error(
+        `OpenAI strict: root schema must have type:"object" (not anyOf/oneOf)`,
+      );
+    }
+    if (obj.anyOf != null || obj.oneOf != null) {
+      throw new Error(
+        `OpenAI strict: root schema must not be anyOf/oneOf — nest unions under a property`,
+      );
+    }
+  }
+
+  if (Array.isArray(obj.anyOf)) {
+    obj.anyOf.forEach((branch, i) =>
+      assertOpenAiStrictCompatible(branch, `${path}.anyOf[${i}]`),
+    );
+  }
+  if (Array.isArray(obj.oneOf)) {
+    obj.oneOf.forEach((branch, i) =>
+      assertOpenAiStrictCompatible(branch, `${path}.oneOf[${i}]`),
+    );
+  }
+
+  const isObjectSchema =
+    obj.type === "object" ||
+    (obj.properties != null && typeof obj.properties === "object");
+  if (isObjectSchema) {
+    if (obj.additionalProperties !== false) {
+      throw new Error(
+        `OpenAI strict: ${path} must set additionalProperties:false (got ${JSON.stringify(obj.additionalProperties)})`,
+      );
+    }
+    const props =
+      obj.properties && typeof obj.properties === "object"
+        ? (obj.properties as Record<string, unknown>)
+        : {};
+    const required = new Set(
+      Array.isArray(obj.required) ? (obj.required as string[]) : [],
+    );
+    for (const key of Object.keys(props)) {
+      if (!required.has(key)) {
+        throw new Error(
+          `OpenAI strict: ${path}.properties.${key} must be listed in required`,
+        );
+      }
+      assertOpenAiStrictCompatible(props[key], `${path}.${key}`);
+    }
+  }
+
+  if (obj.type === "array" && obj.items != null) {
+    assertOpenAiStrictCompatible(obj.items, `${path}.items`);
+  }
 }
 
 /** Strict schema for Responses API story analysis. */

@@ -278,6 +278,21 @@ describe("Lab V2 model-directed + live adapter integration (mocked)", () => {
         directorCalls += 1;
         expect(operation).toBe("lab_v2_agent_director");
         expect(formatSchema).toBeTruthy();
+        // Regression: prior tests only checked truthiness and missed
+        // args.additionalProperties:true (OpenAI HTTP 400 on live-3).
+        const { assertOpenAiStrictCompatible } = await import(
+          "../analysis-json-schema.js"
+        );
+        expect(() =>
+          assertOpenAiStrictCompatible(formatSchema),
+        ).not.toThrow();
+        const argsNode = (
+          formatSchema as {
+            properties?: { args?: { additionalProperties?: unknown; anyOf?: unknown } };
+          }
+        ).properties?.args;
+        expect(argsNode?.additionalProperties).not.toBe(true);
+        expect(Array.isArray(argsNode?.anyOf)).toBe(true);
         const turn = scriptedTurns[directorCalls - 1];
         if (!turn) {
           return {
