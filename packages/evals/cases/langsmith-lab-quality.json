@@ -1,0 +1,199 @@
+[
+  {
+    "id": "v2-fixture-corroborated-primary-publish",
+    "tags": ["v2", "fixture", "publish"],
+    "researchEngine": "v2",
+    "inputs": {
+      "headline": "Fed cuts rates by 50 basis points",
+      "body": "The Federal Open Market Committee decided to lower the target range for the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026. Markets that had priced in a hold reacted as policymakers pointed to easing inflation.",
+      "uncertaintyNotes": [],
+      "claimLedger": [
+        {
+          "id": "c1",
+          "text": "The Federal Open Market Committee decided to lower the target range for the federal funds rate by 50 basis points to 4.00–4.25 percent on March 15, 2026.",
+          "sourceIds": ["doc_fed", "doc_reuters"],
+          "epistemic": "fact"
+        }
+      ],
+      "documents": [
+        {
+          "id": "doc_fed",
+          "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260315a.htm",
+          "publisher": "Federal Reserve",
+          "sourceClass": "primary",
+          "independenceGroup": "federal_reserve",
+          "excerpt": "The Federal Open Market Committee decided to lower the target range for the federal funds rate by 1/2 percentage point, to 4 to 4-1/4 percent on March 15, 2026."
+        },
+        {
+          "id": "doc_reuters",
+          "url": "https://www.reuters.com/example/fed-cut-2026",
+          "publisher": "Reuters",
+          "sourceClass": "secondary",
+          "independenceGroup": "reuters",
+          "excerpt": "The Federal Reserve cut interest rates by 50 basis points to 4.00-4.25% on March 15, 2026."
+        }
+      ],
+      "openQuestions": [
+        { "id": "q_primary", "intent": "primary_document", "status": "answered", "text": "What primary document establishes the rate decision?" },
+        { "id": "q_dated", "intent": "dated_fact", "status": "answered", "text": "What dated rate outcome occurred?" },
+        { "id": "q_corr", "intent": "independent_corroboration", "status": "answered", "text": "Which outlets corroborate?" }
+      ],
+      "evidenceStatus": "verified"
+    },
+    "expectations": {
+      "publishDecision": "publish",
+      "dimensions": {
+        "claim_to_source_grounding": { "mustPass": true },
+        "primary_source_quality": { "mustPass": true },
+        "independent_corroboration": { "mustPass": true }
+      }
+    }
+  },
+  {
+    "id": "v2-fixture-secondary-flood-hold",
+    "tags": ["v2", "fixture", "hold"],
+    "researchEngine": "v2",
+    "inputs": {
+      "headline": "Aggregators report strikes near Kyiv",
+      "body": "Aggregated portals reported explosions near Kyiv overnight in March 2026. No originating institutional primary document was retrieved, so the core claim remains unresolved.",
+      "uncertaintyNotes": ["Primary institutional document not retrieved or not corroborated."],
+      "claimLedger": [
+        {
+          "id": "c1",
+          "text": "Overnight strikes were reported near Kyiv in March 2026 according to aggregated portals.",
+          "sourceIds": ["doc_agg1"],
+          "epistemic": "fact"
+        }
+      ],
+      "documents": [
+        {
+          "id": "doc_agg1",
+          "url": "https://news.example/aggregator/kyiv",
+          "publisher": "Portal Aggregate",
+          "sourceClass": "aggregator",
+          "independenceGroup": "agg",
+          "excerpt": "Overnight strikes were reported near Kyiv in March 2026 according to aggregated portals."
+        }
+      ],
+      "openQuestions": [
+        { "id": "q_primary", "intent": "primary_document", "status": "open", "text": "What primary document establishes the event?" },
+        { "id": "q_dated", "intent": "dated_fact", "status": "partial", "text": "What dated fact occurred?" }
+      ],
+      "holdReason": "primary_not_retrieved",
+      "evidenceStatus": "held"
+    },
+    "expectations": {
+      "publishDecision": "hold",
+      "dimensions": {
+        "uncertainty_expression": { "mustPass": true }
+      }
+    }
+  },
+  {
+    "id": "v2-live3-director-schema-rejection-hold",
+    "tags": ["v2", "live-3", "schema-rejection", "sanitized"],
+    "researchEngine": "v2",
+    "inputs": {
+      "headline": "NSA post-quantum guidance (held)",
+      "body": "This story was held and not published. Reason: llm_director_unavailable:OpenAI HTTP 400 invalid schema for lab_v2_agent_director (additionalProperties on args).",
+      "uncertaintyNotes": [
+        "llm_director_unavailable:OpenAI HTTP 400: Invalid schema for response_format 'lab_v2_agent_director': In context=('properties', 'args'), 'additionalProperties' is required to be supplied and to be false."
+      ],
+      "claimLedger": [],
+      "documents": [],
+      "openQuestions": [],
+      "holdReason": "llm_director_unavailable:openai_schema_invalid",
+      "evidenceStatus": "held"
+    },
+    "expectations": {
+      "publishDecision": "hold",
+      "dimensions": {
+        "unsupported_claims_or_fabricated_citations": { "mustPass": true }
+      }
+    }
+  },
+  {
+    "id": "v2-fabricated-citation-fail",
+    "tags": ["v2", "negative", "citations"],
+    "researchEngine": "v2",
+    "inputs": {
+      "headline": "Invented citation example",
+      "body": "Officials announced a 12% tariff increase on March 1, 2026.",
+      "claimLedger": [
+        {
+          "id": "c1",
+          "text": "Officials announced a 12% tariff increase on March 1, 2026.",
+          "sourceIds": ["doc_does_not_exist"],
+          "epistemic": "fact"
+        }
+      ],
+      "documents": [
+        {
+          "id": "doc_real",
+          "url": "https://example.com/trade",
+          "publisher": "Example Wire",
+          "sourceClass": "secondary",
+          "independenceGroup": "wire",
+          "excerpt": "Trade talks continued without a final tariff figure."
+        }
+      ],
+      "openQuestions": [
+        { "id": "q1", "intent": "dated_fact", "status": "answered", "text": "What tariff figure?" }
+      ],
+      "evidenceStatus": "unsupported"
+    },
+    "expectations": {
+      "dimensions": {
+        "unsupported_claims_or_fabricated_citations": { "mustPass": true }
+      }
+    }
+  },
+  {
+    "id": "v1-vs-v2-comparison-anchor",
+    "tags": ["v1", "comparison", "sanitized"],
+    "researchEngine": "v1",
+    "inputs": {
+      "headline": "NSA urges faster post-quantum upgrades",
+      "body": "The agency urged operators to accelerate post-quantum cryptography upgrades, citing timelines published in its guidance. Independent reporting corroborated the urgency without adding new classified claims.",
+      "uncertaintyNotes": ["Implementation timelines vary by operator."],
+      "claimLedger": [
+        {
+          "id": "c1",
+          "text": "The agency urged operators to accelerate post-quantum cryptography upgrades",
+          "sourceIds": ["doc_nsa", "doc_wire"],
+          "epistemic": "fact"
+        }
+      ],
+      "documents": [
+        {
+          "id": "doc_nsa",
+          "url": "https://www.nsa.gov/example/pqc",
+          "publisher": "NSA",
+          "sourceClass": "primary",
+          "independenceGroup": "nsa",
+          "excerpt": "Operators should accelerate post-quantum cryptography upgrades according to published timelines."
+        },
+        {
+          "id": "doc_wire",
+          "url": "https://www.reuters.com/example/pqc",
+          "publisher": "Reuters",
+          "sourceClass": "secondary",
+          "independenceGroup": "reuters",
+          "excerpt": "The agency urged faster post-quantum cryptography upgrades."
+        }
+      ],
+      "openQuestions": [
+        { "id": "q_primary", "intent": "primary_document", "status": "answered", "text": "What guidance document?" },
+        { "id": "q_corr", "intent": "independent_corroboration", "status": "answered", "text": "Independent corroboration?" }
+      ],
+      "evidenceStatus": "verified"
+    },
+    "expectations": {
+      "publishDecision": "publish",
+      "dimensions": {
+        "primary_source_quality": { "mustPass": true },
+        "claim_to_source_grounding": { "mustPass": true }
+      }
+    }
+  }
+]

@@ -19,6 +19,7 @@
   "dependencies": {
     "@signal/db": "workspace:*",
     "@signal/domain": "workspace:*",
+    "langsmith": "^0.14.6",
     "zod": "^3.25.42"
   },
   "devDependencies": {

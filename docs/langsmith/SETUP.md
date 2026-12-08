@@ -1,0 +1,89 @@
+# LangSmith setup guide (Signal)
+
+Tracing is **disabled by default**. Do **not** send real Signal edition/story content to LangSmith until the founder explicitly authorizes it.
+
+## 1. Create a LangSmith account
+
+1. Sign up at [smith.langchain.com](https://smith.langchain.com)
+2. Verify email if prompted
+3. Open **Settings → API Keys** and create a key
+4. Store the key in your local secrets manager / `.env` — **never commit it**
+
+## 2. Environment variables
+
+Add to root `.env` / `.env.local` (see also `.env.example`):
+
+```bash
+# Required to enable (both):
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=lsv-...
+
+# Project base (env suffix is derived):
+LANGSMITH_PROJECT=signal
+
+# Deployment environment → project name
+# lab         → signal-lab
+# development → signal-development
+# production  → signal-production
+SIGNAL_ENV=lab
+
+# Optional:
+# LANGSMITH_ENDPOINT=https://api.smith.langchain.com
+# LANGSMITH_TIMEOUT_MS=2500
+# LANGSMITH_MAX_PAYLOAD_CHARS=24000
+# LANGSMITH_ALLOW_MODEL_IO=true          # redacted prompts/completions
+# LANGSMITH_ALLOW_SOURCE_CONTENT=false   # keep source bodies off
+# SIGNAL_GIT_COMMIT=$(git rev-parse HEAD)
+```
+
+### Rules
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `LANGSMITH_TRACING` | off | Must be `true` to enable |
+| `LANGSMITH_API_KEY` | unset | Required when tracing is on |
+| `LANGSMITH_PROJECT` | `signal` | Base name; env suffix appended |
+| `SIGNAL_ENV` | `lab` | Separates Lab / dev / prod projects |
+
+Presence of an API key alone **does not** enable tracing.
+
+## 3. Install
+
+```bash
+pnpm install
+# langsmith is a dependency of @signal/llm
+```
+
+## 4. Verify offline (no live export)
+
+```bash
+pnpm exec vitest run packages/llm/src/langsmith packages/evals/src/langsmith
+pnpm typecheck
+```
+
+These suites use a **mocked transport** and must never call LangSmith’s API.
+
+## 5. Founder-authorized live smoke (optional)
+
+Only after explicit authorization:
+
+```bash
+export LANGSMITH_TRACING=true
+export LANGSMITH_API_KEY=...   # local only
+export SIGNAL_ENV=lab
+export LANGSMITH_ALLOW_MODEL_IO=true   # optional
+# Run an unpaid Lab fixture path or a founder-authorized Lab run
+```
+
+Confirm runs appear under project **`signal-lab`** in the LangSmith UI.
+
+## 6. LLM-as-judge evals (separate switch)
+
+Judge evaluators are **off by default** and require **both**:
+
+```bash
+SIGNAL_LANGSMITH_JUDGE_EVALS=true
+SIGNAL_LANGSMITH_JUDGE_AUTHORIZED=true
+```
+
+CI never sets these. Even when authorized, a runner must be injected — Signal will not auto-dispatch paid judge inference from env alone.
