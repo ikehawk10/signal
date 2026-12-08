@@ -1,17 +1,26 @@
 /**
  * Lab V2 investigative director structured-output schemas.
  *
+ * Single registry drives:
+ * - OpenAI-strict provider schema (nested discriminated union: tool literal + args)
+ * - Zod runtime decision schema (same tool↔args pairing)
+ *
  * OpenAI Responses `strict:true` requires:
  * - root type object (not top-level anyOf)
  * - additionalProperties:false on every object
  * - every properties key listed in required
- * - nested anyOf for tool-specific args (not open dictionaries)
+ * - nested anyOf for discriminated unions (not open dictionaries)
  */
+import { AgentToolNameSchema, type AgentToolName } from "@signal/domain";
 import { z } from "zod";
 import {
   assertOpenAiStrictCompatible,
   toOpenAiStrictSchema,
 } from "../analysis-json-schema.js";
+import {
+  LAB_V2_BOUNDS,
+  LAB_V2_DIRECTOR_CONSTRAINTS as C,
+} from "./constants.js";
 import {
   DiscoverPrimaryArgsSchema,
   EvaluateEvidenceArgsSchema,
@@ -42,6 +51,17 @@ const CONNECTOR_ENUM = [
 
 const stringArray = { type: "array", items: { type: "string" } } as const;
 
+const stringArrayMin = (minItems: number, maxItems?: number) => {
+  const schema: Record<string, unknown> = {
+    type: "array",
+    items: { type: "string" },
+    minItems,
+  };
+  if (maxItems != null) schema.maxItems = maxItems;
+  return schema;
+};
+
+/** OpenAI-facing args formats — constraints aligned with Zod where supported. */
 const proposeQuestionsArgsFormat = {
   type: "object",
   additionalProperties: false,
@@ -49,6 +69,8 @@ const proposeQuestionsArgsFormat = {
   properties: {
     questions: {
       type: "array",
+      minItems: C.questionsMinItems,
+      maxItems: LAB_V2_BOUNDS.maxQuestions,
       items: {
         type: "object",
         additionalProperties: false,
@@ -61,12 +83,19 @@ const proposeQuestionsArgsFormat = {
           "weight",
         ],
         properties: {
-          id: { type: "string" },
-          text: { type: "string" },
+          id: { type: "string", minLength: C.questionIdMinLength },
+          text: { type: "string", minLength: C.questionTextMinLength },
           intent: { type: "string", enum: [...QUESTION_INTENT_ENUM] },
-          successCriteria: { type: "string" },
+          successCriteria: {
+            type: "string",
+            minLength: C.successCriteriaMinLength,
+          },
           domainHints: stringArray,
-          weight: { type: "number" },
+          weight: {
+            type: "number",
+            minimum: C.weightMin,
+            maximum: C.weightMax,
+          },
         },
       },
     },
@@ -85,12 +114,24 @@ const searchWebArgsFormat = {
     "maxResults",
   ],
   properties: {
-    query: { type: "string" },
-    questionIds: stringArray,
+    query: { type: "string", minLength: C.queryMinLength },
+    questionIds: stringArrayMin(C.questionIdsMinItems),
     includeDomains: stringArray,
     excludeDomains: stringArray,
-    recencyDays: { type: ["integer", "null"] },
-    maxResults: { type: "integer" },
+    recencyDays: {
+      anyOf: [
+        {
+          type: "integer",
+          exclusiveMinimum: C.recencyDaysExclusiveMinimum,
+        },
+        { type: "null" },
+      ],
+    },
+    maxResults: {
+      type: "integer",
+      minimum: C.maxResultsMin,
+      maximum: C.maxResultsMax,
+    },
   },
 } as const;
 
@@ -100,7 +141,7 @@ const discoverPrimaryArgsFormat = {
   required: ["connectorId", "questionIds", "eventHints"],
   properties: {
     connectorId: { type: "string", enum: [...CONNECTOR_ENUM] },
-    questionIds: stringArray,
+    questionIds: stringArrayMin(C.questionIdsMinItems),
     eventHints: {
       type: "object",
       additionalProperties: false,
@@ -119,9 +160,14 @@ const extractContentArgsFormat = {
   additionalProperties: false,
   required: ["url", "questionIds", "maxChars"],
   properties: {
-    url: { type: "string" },
-    questionIds: stringArray,
-    maxChars: { type: "integer" },
+    // URL shape enforced at runtime (Zod .url()); OpenAI format enum has no uri.
+    url: { type: "string", minLength: 1 },
+    questionIds: stringArrayMin(C.questionIdsMinItems),
+    maxChars: {
+      type: "integer",
+      exclusiveMinimum: C.maxCharsExclusiveMinimum,
+      maximum: LAB_V2_BOUNDS.maxExtractChars,
+    },
   },
 } as const;
 
@@ -130,15 +176,25 @@ const rankAndIntakeArgsFormat = {
   additionalProperties: false,
   required: ["candidateIds", "slotPolicy"],
   properties: {
-    candidateIds: stringArray,
+    candidateIds: stringArrayMin(C.candidateIdsMinItems),
     slotPolicy: {
       type: "object",
       additionalProperties: false,
       required: ["reservePrimary", "reserveIndependent", "maxTotal"],
       properties: {
-        reservePrimary: { type: "integer" },
-        reserveIndependent: { type: "integer" },
-        maxTotal: { type: "integer" },
+        reservePrimary: {
+          type: "integer",
+          minimum: C.slotReserveMin,
+        },
+        reserveIndependent: {
+          type: "integer",
+          minimum: C.slotReserveMin,
+        },
+        maxTotal: {
+          type: "integer",
+          minimum: C.slotMaxTotalMin,
+          maximum: C.slotMaxTotalMax,
+        },
       },
     },
   },
@@ -155,7 +211,7 @@ const evaluateEvidenceArgsFormat = {
     "nextHint",
   ],
   properties: {
-    questionId: { type: "string" },
+    questionId: { type: "string", minLength: C.questionIdMinLength },
     status: {
       type: "string",
       enum: ["answered", "partial", "blocked", "unanswerable"],
@@ -187,6 +243,7 @@ const verifyClaimsArgsFormat = {
   properties: {
     claims: {
       type: "array",
+      minItems: C.claimsMinItems,
       items: {
         type: "object",
         additionalProperties: false,
@@ -199,8 +256,8 @@ const verifyClaimsArgsFormat = {
           "allowAuthoritativePrimary",
         ],
         properties: {
-          id: { type: "string" },
-          text: { type: "string" },
+          id: { type: "string", minLength: C.claimIdMinLength },
+          text: { type: "string", minLength: C.claimTextMinLength },
           kind: {
             type: "string",
             enum: ["fact", "attribution", "interpretation", "forecast"],
@@ -219,8 +276,8 @@ const writeNarrativeArgsFormat = {
   additionalProperties: false,
   required: ["headline", "body", "claimLedger", "uncertaintyNotes"],
   properties: {
-    headline: { type: "string" },
-    body: { type: "string" },
+    headline: { type: "string", minLength: C.headlineMinLength },
+    body: { type: "string", minLength: C.bodyMinLength },
     claimLedger: {
       type: "array",
       items: {
@@ -253,52 +310,106 @@ const stopArgsFormat = {
   additionalProperties: false,
   required: ["rationale"],
   properties: {
-    rationale: { type: "string" },
+    rationale: { type: "string", minLength: C.stopRationaleMinLength },
   },
 } as const;
 
-/** Per-tool args formats (OpenAI nested anyOf branches). */
-export const LAB_V2_DIRECTOR_ARGS_FORMATS = {
-  propose_questions: proposeQuestionsArgsFormat,
-  search_web: searchWebArgsFormat,
-  discover_primary: discoverPrimaryArgsFormat,
-  extract_content: extractContentArgsFormat,
-  rank_and_intake: rankAndIntakeArgsFormat,
-  evaluate_evidence: evaluateEvidenceArgsFormat,
-  verify_claims: verifyClaimsArgsFormat,
-  write_narrative: writeNarrativeArgsFormat,
-  stop: stopArgsFormat,
-} as const;
+type DirectorToolContract = {
+  tool: AgentToolName;
+  argsFormat: Record<string, unknown>;
+  argsZod: z.ZodTypeAny;
+};
 
+/**
+ * Single registry: tool name ↔ OpenAI args format ↔ Zod args schema.
+ * Provider schema and runtime parse both derive from this list.
+ */
+export const LAB_V2_DIRECTOR_TOOL_CONTRACTS: readonly DirectorToolContract[] = [
+  {
+    tool: "propose_questions",
+    argsFormat: proposeQuestionsArgsFormat as unknown as Record<string, unknown>,
+    argsZod: ProposeQuestionsArgsSchema,
+  },
+  {
+    tool: "search_web",
+    argsFormat: searchWebArgsFormat as unknown as Record<string, unknown>,
+    argsZod: SearchWebArgsSchema,
+  },
+  {
+    tool: "discover_primary",
+    argsFormat: discoverPrimaryArgsFormat as unknown as Record<string, unknown>,
+    argsZod: DiscoverPrimaryArgsSchema,
+  },
+  {
+    tool: "extract_content",
+    argsFormat: extractContentArgsFormat as unknown as Record<string, unknown>,
+    argsZod: ExtractContentArgsSchema,
+  },
+  {
+    tool: "rank_and_intake",
+    argsFormat: rankAndIntakeArgsFormat as unknown as Record<string, unknown>,
+    argsZod: RankAndIntakeArgsSchema,
+  },
+  {
+    tool: "evaluate_evidence",
+    argsFormat: evaluateEvidenceArgsFormat as unknown as Record<string, unknown>,
+    argsZod: EvaluateEvidenceArgsSchema,
+  },
+  {
+    tool: "verify_claims",
+    argsFormat: verifyClaimsArgsFormat as unknown as Record<string, unknown>,
+    argsZod: VerifyClaimsArgsSchema,
+  },
+  {
+    tool: "write_narrative",
+    argsFormat: writeNarrativeArgsFormat as unknown as Record<string, unknown>,
+    argsZod: WriteNarrativeArgsSchema,
+  },
+  {
+    tool: "stop",
+    argsFormat: stopArgsFormat as unknown as Record<string, unknown>,
+    argsZod: StopArgsSchema,
+  },
+] as const;
+
+/** Per-tool args formats (OpenAI nested branches) — keyed for tests / diagnostics. */
+export const LAB_V2_DIRECTOR_ARGS_FORMATS = Object.fromEntries(
+  LAB_V2_DIRECTOR_TOOL_CONTRACTS.map((c) => [c.tool, c.argsFormat]),
+) as Record<AgentToolName, Record<string, unknown>>;
+
+const rationaleField = z.string().default("");
+
+function decisionBranchFormat(contract: DirectorToolContract) {
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: ["tool", "args", "rationale"],
+    properties: {
+      tool: { type: "string", enum: [contract.tool] },
+      args: contract.argsFormat,
+      rationale: { type: "string" },
+    },
+  };
+}
+
+/**
+ * Provider envelope: root object with nested discriminated union.
+ * OpenAI rejects top-level anyOf; each branch pairs tool literal with matching args.
+ */
 const DIRECTOR_FORMAT_BASE = {
   type: "object",
   additionalProperties: false,
-  required: ["tool", "args", "rationale"],
+  required: ["decision"],
   properties: {
-    tool: {
-      type: "string",
-      enum: [
-        "propose_questions",
-        "search_web",
-        "discover_primary",
-        "extract_content",
-        "rank_and_intake",
-        "evaluate_evidence",
-        "verify_claims",
-        "write_narrative",
-        "stop",
-      ],
+    decision: {
+      anyOf: LAB_V2_DIRECTOR_TOOL_CONTRACTS.map(decisionBranchFormat),
     },
-    args: {
-      anyOf: Object.values(LAB_V2_DIRECTOR_ARGS_FORMATS),
-    },
-    rationale: { type: "string" },
   },
 } as const;
 
 /**
  * Provider-facing director schema (OpenAI strict-compatible).
- * Root remains an object; tool-specific args use nested anyOf.
+ * Shape: `{ decision: { tool, args, rationale } }` with tool↔args correlated.
  */
 export const LAB_V2_DIRECTOR_FORMAT = toOpenAiStrictSchema(
   DIRECTOR_FORMAT_BASE as unknown as Record<string, unknown>,
@@ -312,54 +423,83 @@ export function assertLabV2DirectorFormatOpenAiCompatible(
 }
 
 /** Typed director decision — args validated per tool (not open records). */
-const rationaleField = z.string().default("");
-
-export const LabV2DirectorDecisionSchema = z.discriminatedUnion("tool", [
-  z.object({
-    tool: z.literal("propose_questions"),
-    args: ProposeQuestionsArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("search_web"),
-    args: SearchWebArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("discover_primary"),
-    args: DiscoverPrimaryArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("extract_content"),
-    args: ExtractContentArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("rank_and_intake"),
-    args: RankAndIntakeArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("evaluate_evidence"),
-    args: EvaluateEvidenceArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("verify_claims"),
-    args: VerifyClaimsArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("write_narrative"),
-    args: WriteNarrativeArgsSchema,
-    rationale: rationaleField,
-  }),
-  z.object({
-    tool: z.literal("stop"),
-    args: StopArgsSchema,
-    rationale: rationaleField,
-  }),
-]);
+export const LabV2DirectorDecisionSchema = z.discriminatedUnion(
+  "tool",
+  LAB_V2_DIRECTOR_TOOL_CONTRACTS.map((contract) =>
+    z.object({
+      tool: z.literal(contract.tool),
+      args: contract.argsZod,
+      rationale: rationaleField,
+    }),
+  ) as [
+    z.ZodObject<{
+      tool: z.ZodLiteral<AgentToolName>;
+      args: z.ZodTypeAny;
+      rationale: z.ZodDefault<z.ZodString>;
+    }>,
+    ...z.ZodObject<{
+      tool: z.ZodLiteral<AgentToolName>;
+      args: z.ZodTypeAny;
+      rationale: z.ZodDefault<z.ZodString>;
+    }>[],
+  ],
+);
 
 export type LabV2DirectorDecision = z.infer<typeof LabV2DirectorDecisionSchema>;
+
+/** Provider envelope Zod — unwrap `.decision` after parse. */
+export const LabV2DirectorResponseSchema = z.object({
+  decision: LabV2DirectorDecisionSchema,
+});
+
+export type LabV2DirectorResponse = z.infer<typeof LabV2DirectorResponseSchema>;
+
+export const LAB_V2_DIRECTOR_TOOL_NAMES = AgentToolNameSchema.options;
+
+export function formatZodIssues(
+  issues: z.ZodIssue[],
+  maxChars = C.zodIssuesMaxChars,
+): string[] {
+  return issues.map((i) => {
+    const path = i.path.length > 0 ? i.path.join(".") : "(root)";
+    const line = `${path}: ${i.message}`;
+    return line.length > maxChars ? `${line.slice(0, maxChars)}…` : line;
+  });
+}
+
+/** Redact / bound invalid model JSON for diagnostics and repair prompts. */
+export function redactDirectorPayload(
+  content: string,
+  maxChars = C.redactedContentMaxChars,
+): string {
+  const collapsed = content
+    .replace(/sk-[A-Za-z0-9_-]{10,}/g, "[redacted-key]")
+    .replace(/Bearer\s+[A-Za-z0-9._\-]+/gi, "Bearer [redacted]")
+    .replace(/https?:\/\/[^\s"'\\]+/gi, (url) => {
+      try {
+        const u = new URL(url);
+        return `${u.protocol}//${u.host}/[path-redacted]`;
+      } catch {
+        return "[redacted-url]";
+      }
+    });
+  if (collapsed.length <= maxChars) return collapsed;
+  return `${collapsed.slice(0, maxChars)}…[truncated]`;
+}
+
+/** Raw tool field from envelope or flat payload (may be invalid). */
+export function peekDirectorToolRaw(parsed: unknown): string | undefined {
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const root = parsed as Record<string, unknown>;
+  const decision =
+    root.decision && typeof root.decision === "object"
+      ? (root.decision as Record<string, unknown>)
+      : root;
+  return typeof decision.tool === "string" ? decision.tool : undefined;
+}
+
+export function peekDirectorToolName(parsed: unknown): AgentToolName | undefined {
+  const raw = peekDirectorToolRaw(parsed);
+  const checked = AgentToolNameSchema.safeParse(raw);
+  return checked.success ? checked.data : undefined;
+}

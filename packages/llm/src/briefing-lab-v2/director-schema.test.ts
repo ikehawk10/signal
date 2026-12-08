@@ -1,6 +1,6 @@
 /**
- * Unpaid regression: Lab V2 director schema must satisfy OpenAI strict rules.
- * Live failure (2026-12-08): args.additionalProperties:true → HTTP 400.
+ * Unpaid regression: Lab V2 director schema must satisfy OpenAI strict rules,
+ * correlate tool↔args, and align shared constraints.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -8,12 +8,26 @@ import {
   toOpenAiStrictSchema,
 } from "../analysis-json-schema.js";
 import {
+  LAB_V2_DIRECTOR_CONSTRAINTS,
+  LAB_V2_DIRECTOR_SCHEMA_VERSION,
+} from "./constants.js";
+import {
   assertLabV2DirectorFormatOpenAiCompatible,
+  formatZodIssues,
   LAB_V2_DIRECTOR_ARGS_FORMATS,
   LAB_V2_DIRECTOR_FORMAT,
+  LAB_V2_DIRECTOR_TOOL_CONTRACTS,
+  LAB_V2_DIRECTOR_TOOL_NAMES,
   LabV2DirectorDecisionSchema,
+  LabV2DirectorResponseSchema,
+  peekDirectorToolName,
+  redactDirectorPayload,
 } from "./director-schema.js";
 import { createLlmDirector } from "./llm-director.js";
+
+function envelope(decision: Record<string, unknown>) {
+  return { decision };
+}
 
 describe("Lab V2 director OpenAI strict schema", () => {
   it("LAB_V2_DIRECTOR_FORMAT passes OpenAI strict compatibility", () => {
@@ -23,11 +37,9 @@ describe("Lab V2 director OpenAI strict schema", () => {
     expect(LAB_V2_DIRECTOR_FORMAT.type).toBe("object");
     expect(LAB_V2_DIRECTOR_FORMAT.additionalProperties).toBe(false);
     const props = LAB_V2_DIRECTOR_FORMAT.properties as Record<string, unknown>;
-    expect(props).toHaveProperty("tool");
-    expect(props).toHaveProperty("args");
-    expect(props).toHaveProperty("rationale");
+    expect(props).toHaveProperty("decision");
     expect(LAB_V2_DIRECTOR_FORMAT.required).toEqual(
-      expect.arrayContaining(["tool", "args", "rationale"]),
+      expect.arrayContaining(["decision"]),
     );
   });
 
@@ -47,9 +59,6 @@ describe("Lab V2 director OpenAI strict schema", () => {
   });
 
   it("toOpenAiStrictSchema still cannot invent typed args from an open object", () => {
-    // Documents why a naive strictify of the old schema was insufficient:
-    // without properties, open args stay free-form unless additionalProperties
-    // is forced false — and false with empty properties forbids all tool args.
     const naive = toOpenAiStrictSchema({
       type: "object",
       properties: {
@@ -63,22 +72,66 @@ describe("Lab V2 director OpenAI strict schema", () => {
     expect(args.properties).toEqual({});
   });
 
-  it("each tool args branch is strict and present in args.anyOf", () => {
-    const argsSchema = (
+  it("nested decision.anyOf correlates tool literal with matching args", () => {
+    const decision = (
       LAB_V2_DIRECTOR_FORMAT.properties as {
-        args: { anyOf: Record<string, unknown>[] };
+        decision: { anyOf: Array<Record<string, unknown>> };
       }
-    ).args;
-    expect(Array.isArray(argsSchema.anyOf)).toBe(true);
-    expect(argsSchema.anyOf.length).toBe(
-      Object.keys(LAB_V2_DIRECTOR_ARGS_FORMATS).length,
-    );
-    for (const branch of argsSchema.anyOf) {
+    ).decision;
+    expect(Array.isArray(decision.anyOf)).toBe(true);
+    expect(decision.anyOf.length).toBe(LAB_V2_DIRECTOR_TOOL_CONTRACTS.length);
+    expect(decision.anyOf.length).toBe(9);
+
+    for (const branch of decision.anyOf) {
       expect(() =>
-        assertOpenAiStrictCompatible(branch, "$.args.branch"),
+        assertOpenAiStrictCompatible(branch, "$.decision.branch"),
       ).not.toThrow();
       expect(branch.additionalProperties).toBe(false);
+      const props = branch.properties as {
+        tool: { enum: string[] };
+        args: Record<string, unknown>;
+        rationale: Record<string, unknown>;
+      };
+      expect(props.tool.enum).toHaveLength(1);
+      const toolName = props.tool.enum[0]!;
+      expect(LAB_V2_DIRECTOR_TOOL_NAMES).toContain(toolName);
+      expect(props.args.type).toBe("object");
+      expect(props.args.additionalProperties).toBe(false);
+      const expectedKeys = Object.keys(
+        (
+          LAB_V2_DIRECTOR_ARGS_FORMATS[
+            toolName as keyof typeof LAB_V2_DIRECTOR_ARGS_FORMATS
+          ] as { properties: Record<string, unknown> }
+        ).properties,
+      );
+      expect(
+        Object.keys(
+          (props.args.properties ?? {}) as Record<string, unknown>,
+        ).sort(),
+      ).toEqual(expectedKeys.sort());
     }
+  });
+
+  it("provider args encode shared minItems / bounds from the contract registry", () => {
+    const search = LAB_V2_DIRECTOR_ARGS_FORMATS.search_web as {
+      properties: {
+        query: { minLength?: number };
+        questionIds: { minItems?: number };
+        maxResults: { minimum?: number; maximum?: number };
+      };
+    };
+    expect(search.properties.query.minLength).toBe(
+      LAB_V2_DIRECTOR_CONSTRAINTS.queryMinLength,
+    );
+    expect(search.properties.questionIds.minItems).toBe(
+      LAB_V2_DIRECTOR_CONSTRAINTS.questionIdsMinItems,
+    );
+    expect(search.properties.maxResults.minimum).toBe(
+      LAB_V2_DIRECTOR_CONSTRAINTS.maxResultsMin,
+    );
+    expect(search.properties.maxResults.maximum).toBe(
+      LAB_V2_DIRECTOR_CONSTRAINTS.maxResultsMax,
+    );
   });
 
   it("Zod decision schema validates typed args and rejects wrong tool args", () => {
@@ -100,7 +153,6 @@ describe("Lab V2 director OpenAI strict schema", () => {
       tool: "search_web",
       rationale: "",
       args: {
-        // propose_questions shape — must not validate as search_web
         questions: [
           {
             id: "q1",
@@ -116,18 +168,32 @@ describe("Lab V2 director OpenAI strict schema", () => {
     expect(mismatch.success).toBe(false);
   });
 
-  it("createLlmDirector ships the strict schema on every completeJson call", async () => {
+  it("response envelope unwraps decision", () => {
+    const parsed = LabV2DirectorResponseSchema.safeParse(
+      envelope({
+        tool: "stop",
+        rationale: "done",
+        args: { rationale: "done" },
+      }),
+    );
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.decision.tool).toBe("stop");
+  });
+
+  it("createLlmDirector ships the correlated strict schema on every completeJson call", async () => {
     let seen: Record<string, unknown> | undefined;
     const director = createLlmDirector({
       completeJsonImpl: async ({ formatSchema, schemaName }) => {
         seen = formatSchema;
         expect(schemaName).toBe("lab_v2_agent_director");
         return {
-          content: JSON.stringify({
-            tool: "stop",
-            rationale: "done",
-            args: { rationale: "done" },
-          }),
+          content: JSON.stringify(
+            envelope({
+              tool: "stop",
+              rationale: "done",
+              args: { rationale: "done" },
+            }),
+          ),
           provider: "heuristic",
           model: "mock",
           latencyMs: 0,
@@ -149,15 +215,46 @@ describe("Lab V2 director OpenAI strict schema", () => {
     expect(turn?.tool).toBe("stop");
     expect(seen).toBeTruthy();
     expect(() => assertOpenAiStrictCompatible(seen)).not.toThrow();
-    const args = (
+    const decision = (
       seen!.properties as {
-        args: { additionalProperties?: unknown; anyOf?: unknown[] };
+        decision: { anyOf?: unknown[]; additionalProperties?: unknown };
       }
-    ).args;
-    // Must not be an open dictionary (the live-3 failure mode).
+    ).decision;
+    expect(Array.isArray(decision.anyOf)).toBe(true);
     expect(JSON.stringify(seen)).not.toMatch(
       /"args":\{"type":"object","additionalProperties":true\}/,
     );
-    expect(Array.isArray(args.anyOf)).toBe(true);
+  });
+
+  it("bumps director schema version for cache isolation", () => {
+    expect(LAB_V2_DIRECTOR_SCHEMA_VERSION).toBe("lab-v2-director-tool-3");
+  });
+
+  it("redacts secrets and bounds invalid payloads", () => {
+    const redacted = redactDirectorPayload(
+      'Bearer sk-abcdefghijklmnopqrstuvwxyz {"url":"https://example.com/secret/path"}',
+    );
+    expect(redacted).not.toMatch(/sk-abcdef/);
+    expect(redacted).toMatch(/\[redacted/);
+    expect(redacted).toMatch(/example\.com\/\[path-redacted\]/);
+  });
+
+  it("formatZodIssues and peekDirectorToolName support diagnostics", () => {
+    const failed = LabV2DirectorDecisionSchema.safeParse({
+      tool: "search_web",
+      args: { query: "ab", questionIds: [] },
+      rationale: "",
+    });
+    expect(failed.success).toBe(false);
+    if (failed.success) return;
+    const issues = formatZodIssues(failed.error.issues);
+    expect(issues.some((i) => i.includes("query") || i.includes("questionIds"))).toBe(
+      true,
+    );
+    expect(
+      peekDirectorToolName(
+        envelope({ tool: "search_web", args: {}, rationale: "" }),
+      ),
+    ).toBe("search_web");
   });
 });

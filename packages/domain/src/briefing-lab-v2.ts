@@ -207,7 +207,11 @@ export type LabV2BudgetPlan = z.infer<typeof LabV2BudgetPlanSchema>;
 
 export const LabV2ToolTraceEntrySchema = z.object({
   turn: z.number().int().nonnegative(),
-  tool: AgentToolNameSchema,
+  /**
+   * Optional: director validation / malformed-response diagnostics may omit a
+   * concrete tool when the model payload had no usable tool name.
+   */
+  tool: AgentToolNameSchema.optional(),
   ok: z.boolean(),
   costUsd: z.number().nonnegative().default(0),
   billed: z.boolean().default(false),

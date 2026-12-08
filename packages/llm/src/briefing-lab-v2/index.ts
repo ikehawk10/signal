@@ -27,14 +27,25 @@ export {
   buildLabV2DirectorPrompts,
   labV2DirectorModelId,
   LabV2DirectorDecisionSchema,
+  LabV2DirectorResponseSchema,
   LAB_V2_DIRECTOR_FORMAT,
   type CreateLlmDirectorOptions,
+  type DirectorInferenceReserveInput,
+  type DirectorUnavailableDetails,
+  type DirectorValidationEvent,
   type LabV2DirectorDecision,
 } from "./llm-director.js";
 export {
   assertLabV2DirectorFormatOpenAiCompatible,
+  formatZodIssues,
   LAB_V2_DIRECTOR_ARGS_FORMATS,
+  LAB_V2_DIRECTOR_TOOL_CONTRACTS,
+  LAB_V2_DIRECTOR_TOOL_NAMES,
+  peekDirectorToolName,
+  peekDirectorToolRaw,
+  redactDirectorPayload,
 } from "./director-schema.js";
+export { LAB_V2_DIRECTOR_CONSTRAINTS } from "./constants.js";
 export {
   ProposeQuestionsArgsSchema,
   SearchWebArgsSchema,
