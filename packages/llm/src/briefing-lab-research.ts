@@ -733,7 +733,7 @@ export function outcomeFromPacket(input: {
   warnings?: string[];
   providerError?: string;
   cacheHit?: boolean;
-  researchEngine?: "v1" | "v2";
+  researchEngine?: "v1" | "v2" | "v3";
   holdReason?: string;
 }): LabStoryResearchOutcome {
   const packet = input.packet;

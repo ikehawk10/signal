@@ -1,0 +1,46 @@
+/**
+ * Lab V3 staged research / journalism — Lab-only opt-in (--research-engine=v3).
+ * Does not alter V1/V2 behavior.
+ */
+export { LAB_V3_PIPELINE_VERSION, LAB_V3_PROMPT_VERSION } from "./constants.js";
+export { buildLabV3ResearchBrief } from "./scope.js";
+export {
+  assessResearchExitGate,
+  recordDiversityAttemptFromSearchArgs,
+  type DiversitySnapshot,
+} from "./diversity.js";
+export {
+  buildLabV3EvidenceDossier,
+  dossierDocIds,
+  type RetainedExtract,
+} from "./dossier.js";
+export {
+  assertDraftGroundedInDossier,
+  buildLabV3JournalistPrompts,
+  createStructuralJournalist,
+  type LabV3Journalist,
+} from "./journalist.js";
+export {
+  createScriptedV3Researcher,
+  runLabV3ResearchStage,
+  type LabV3ResearchStageResult,
+} from "./research-stage.js";
+export {
+  runLabV3Pipeline,
+  type LabV3PipelineResult,
+  type RunLabV3PipelineInput,
+} from "./pipeline.js";
+export {
+  createOllamaLabV3Journalist,
+  runOllamaJournalistOnDossier,
+} from "./ollama-journalist.js";
+export {
+  nvidiaCardAndSlate,
+  nvidiaExtractFixtures,
+  nvidiaFixtureDocuments,
+  NVIDIA_STORY_ID,
+  WARREN_QUESTIONING_URL,
+  WARREN_OPENING_URL,
+  BANKS_RELEASE_URL,
+  REUTERS_CORR_URL,
+} from "./fixtures.js";

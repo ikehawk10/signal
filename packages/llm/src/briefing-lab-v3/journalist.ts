@@ -1,0 +1,169 @@
+/**
+ * V3 Journalism stage — dedicated write after research is frozen.
+ * Never invents dossier-absent source ids. Narrows/rewrites headline when needed.
+ * Uncertainty notes are allowed for open gaps but NEVER substitute for claim evidence.
+ */
+import {
+  LabV3StoryDraftSchema,
+  type LabV3EvidenceDossier,
+  type LabV3ResearchBrief,
+  type LabV3StoryDraft,
+} from "@signal/domain";
+import { dossierDocIds } from "./dossier.js";
+
+export type LabV3Journalist = (input: {
+  brief: LabV3ResearchBrief;
+  dossier: LabV3EvidenceDossier;
+}) => Promise<LabV3StoryDraft>;
+
+function pickPrimaryDocs(dossier: LabV3EvidenceDossier) {
+  return dossier.documents.filter(
+    (d) =>
+      d.provenance === "packet_intake" ||
+      d.provenance === "extracted_retained",
+  );
+}
+
+/**
+ * Deterministic / offline journalist — structural attribution-honest draft.
+ * This is NOT an editorial-quality evaluation; tests must label it STRUCTURAL.
+ */
+export function createStructuralJournalist(): LabV3Journalist {
+  return async ({ brief, dossier }) => {
+    const docs = pickPrimaryDocs(dossier);
+    if (docs.length === 0 || !dossier.meaningfulSupportedEvidence) {
+      throw new Error("journalist_refused_no_meaningful_evidence");
+    }
+    const ids = dossierDocIds(dossier);
+    const leadDoc = docs[0]!;
+    const second = docs[1];
+
+    const canSupportOriginalHeadline =
+      leadDoc.excerpt.toLowerCase().includes("smuggl") ||
+      leadDoc.title.toLowerCase().includes("huang") ||
+      dossier.documents.some((d) =>
+        `${d.title} ${d.excerpt}`.toLowerCase().includes("smuggl"),
+      );
+
+    const headlineRewritten = !canSupportOriginalHeadline;
+    const headline = headlineRewritten
+      ? `Primary records available on Senate hearing materials related to ${brief.headlineSeed.slice(0, 80)}`
+      : brief.headlineSeed;
+
+    const attributionBits = docs.map(
+      (d) =>
+        `According to ${d.publisher || d.domainFamily || "a primary source"} (${d.id}), ${(d.excerpt || d.title).replace(/\s+/g, " ").trim().slice(0, 220)}`,
+    );
+
+    const gapNotes = dossier.gaps.slice(0, 4).map((g) => `Unresolved: ${g}`);
+    const body = [
+      attributionBits.join(" "),
+      second
+        ? `A second primary record (${second.id}) was retained in the evidence dossier and is cited for context.`
+        : "",
+      dossier.diversitySatisfied
+        ? "Source families in the dossier include more than one domain family."
+        : "The dossier remains concentrated in a narrow domain family; independent corroboration is incomplete.",
+      gapNotes.length
+        ? `Material gaps remain and are not treated as proven: ${gapNotes.join("; ")}.`
+        : "No major brief gaps were recorded at dossier freeze.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const claims = [
+      {
+        id: "c_lead_attribution",
+        text: attributionBits[0]!.slice(0, 280),
+        consequential: true,
+        sourceIds: [leadDoc.id].filter((id) => ids.has(id)),
+        uncertain: false,
+      },
+    ];
+    if (claims[0]!.sourceIds.length === 0) {
+      throw new Error("journalist_refused_claim_without_dossier_source");
+    }
+
+    return LabV3StoryDraftSchema.parse({
+      headline,
+      headlineRewritten,
+      body,
+      uncertaintyNotes: [
+        ...gapNotes,
+        ...dossier.unresolvedQuestions
+          .filter((q) => q.status === "open" || q.status === "partial")
+          .map((q) => `${q.intent}:${q.status}:${q.text.slice(0, 100)}`),
+      ],
+      claims,
+      narrowedScope: headlineRewritten || !dossier.diversitySatisfied,
+    });
+  };
+}
+
+/** Validate draft claims map exclusively to dossier ids; uncertain ≠ evidenced. */
+export function assertDraftGroundedInDossier(
+  draft: LabV3StoryDraft,
+  dossier: LabV3EvidenceDossier,
+): { ok: boolean; errors: string[] } {
+  const ids = dossierDocIds(dossier);
+  const errors: string[] = [];
+  for (const c of draft.claims) {
+    if (c.consequential && c.sourceIds.length === 0) {
+      errors.push(`claim_missing_sources:${c.id}`);
+    }
+    for (const sid of c.sourceIds) {
+      if (!ids.has(sid)) errors.push(`claim_unknown_source:${c.id}:${sid}`);
+    }
+    // Uncertainty label cannot replace sources for consequential claims.
+    if (c.consequential && c.uncertain && c.sourceIds.length === 0) {
+      errors.push(`uncertainty_used_as_evidence:${c.id}`);
+    }
+  }
+  if (draft.body.trim().length < 24) errors.push("body_too_short");
+  return { ok: errors.length === 0, errors };
+}
+
+export function buildLabV3JournalistPrompts(input: {
+  brief: LabV3ResearchBrief;
+  dossier: LabV3EvidenceDossier;
+}): { system: string; user: string } {
+  const system = [
+    "You are Signal Briefing Lab V3 journalist.",
+    "Write an attribution-honest article ONLY from the frozen evidence dossier.",
+    "You may narrow scope and rewrite the headline if the card framing is unsubstantiated.",
+    "Every consequential claim must cite dossier document ids.",
+    "Open gaps go in uncertaintyNotes — never invent facts, dates, or quotes.",
+    "Uncertainty labels are not evidence.",
+    "Return JSON: { headline, headlineRewritten, body, uncertaintyNotes, claims[{id,text,consequential,sourceIds,uncertain}], narrowedScope }.",
+  ].join(" ");
+  const user = JSON.stringify(
+    {
+      brief: {
+        storyId: input.brief.storyId,
+        headlineSeed: input.brief.headlineSeed,
+        objectives: input.brief.objectives.map((o) => ({
+          id: o.questionId,
+          intent: o.intent,
+        })),
+      },
+      dossier: {
+        usableEvidence: input.dossier.usableEvidence,
+        meaningfulSupportedEvidence: input.dossier.meaningfulSupportedEvidence,
+        diversitySatisfied: input.dossier.diversitySatisfied,
+        gaps: input.dossier.gaps,
+        documents: input.dossier.documents.map((d) => ({
+          id: d.id,
+          title: d.title,
+          url: d.url,
+          sourceClass: d.sourceClass,
+          domainFamily: d.domainFamily,
+          provenance: d.provenance,
+          excerpt: d.excerpt.slice(0, 1500),
+        })),
+      },
+    },
+    null,
+    2,
+  );
+  return { system, user };
+}

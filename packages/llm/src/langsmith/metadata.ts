@@ -10,7 +10,7 @@ export type SignalTraceMetadata = {
   promptVersion?: string;
   schemaVersion?: string;
   gitCommit?: string;
-  researchEngine?: "v1" | "v2";
+  researchEngine?: "v1" | "v2" | "v3";
   deploymentEnv?: string;
   model?: string;
   provider?: string;
