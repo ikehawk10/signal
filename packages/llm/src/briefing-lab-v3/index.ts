@@ -49,6 +49,12 @@ export {
   type LexicalDraftDiagnostics,
 } from "./verify.js";
 export {
+  createBudgetAwareSemanticAssessor,
+  type BudgetAwareSemanticAssessor,
+  type BudgetAwareAssessorStats,
+  type CreateBudgetAwareSemanticAssessorOptions,
+} from "./budget-aware-assessor.js";
+export {
   LabV3StageBudgetTracker,
   type StageBudgetSnapshot,
 } from "./stage-budget.js";

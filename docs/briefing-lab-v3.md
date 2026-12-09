@@ -43,7 +43,7 @@ Two specialized AI roles only (authorized live / unpaid model path):
 - Independent gates: narrative↔ledger coverage AND claim↔cited-evidence semantic assessment (neither upgrades the other). Headline/body acceptance is semantic; lexical overlap is diagnostic only.
 - Claim assessment uses **only that claim’s cited excerpts** (wrong citation cannot borrow support elsewhere). Corroboration counts independently supported sources/groups — not raw citation counts.
 - Full-article body verification via chunking (no silent 1,200-char truncation). Narrative assessment matches by claimId only (no positional fallback).
-- Stage + combined inference reservations before research director, journalism, and verification provider calls; actuals from the usage ledger (`reserved ≠ spent`).
+- Stage + combined inference reservations before research director, journalism, and **every** verification assess call (claim-evidence, narrative, headline/body, corroboration) via `createBudgetAwareSemanticAssessor` (`reserved ≠ spent`).
 
 ## Migration / coexistence
 
@@ -62,6 +62,7 @@ First **paid** V3 experiment would need: founder-authorized `--allow-paid-search
 | **STRUCTURAL** | `packages/llm/src/briefing-lab-v3/structural.test.ts` | Pipeline mechanics; frozen post37/38 artifact replay; stage budgets |
 | **ADVERSARIAL** | `packages/llm/src/briefing-lab-v3/adversarial-verify.test.ts` | Fabricated/reversed/overstated claims; irrelevant primary; stage budget exhaustion |
 | **ISOLATION** | `packages/llm/src/briefing-lab-v3/verify-isolation.test.ts` | Wrong citation isolation; independent-source corroboration; full-body tail; fail-closed IDs; request construction |
+| **BUDGET-AWARE ASSESSOR** | `packages/llm/src/briefing-lab-v3/budget-aware-assessor.test.ts` | Per-call reserve/settle/record; multi-call exhaustion blocks before provider |
 | **ENTRYPOINT** | `packages/llm/src/briefing-lab-v3/briefing-lab-v3-entrypoint.test.ts` | Real `runBriefingLab` V3 wiring; fail-closed live adapters; budget exhaustion |
 | **EDITORIAL-EVAL** | `packages/llm/src/briefing-lab-v3/editorial-eval.ollama.test.ts` | Unpaid local-model draft attempt; **not** editorial quality proof |
 

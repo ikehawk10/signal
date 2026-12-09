@@ -63,6 +63,41 @@ Assumptions for a future **single-story paid V3** under combined ≤ **$0.50** a
 
 **Target first paid V3 single-story envelope:** ≈ **$0.25–0.35** actual (under $0.50), with cumulative search delta ≤ **$0.06** if health+2 search+3 extract. Compare against corrected post37 **$0.181574**, not the under-counted $0.161575 ledger total.
 
+## Unpaid cost projection — representative V3 article (7 consequential claims)
+
+Offline projection only (no paid calls). Assumes one story, 7 consequential claims, ~2 cited sources/claim, ~3 body semantic chunks, 6 research director turns, 2 searches, 2 extracts.
+
+### Provider / inference call counts by stage
+
+| Stage | Call kind | Count | Notes |
+| --- | --- | ---: | --- |
+| Scope | — | 0 | Deterministic brief |
+| Research | Director `completeJson` | **6** | Bounded turns; each turn budget-reserved |
+| Research | Search (Tavily) | **2** | Primary + diversity |
+| Research | Extract (Tavily) | **2** | URL dedupe assumed |
+| Dossier | — | 0 | Deterministic freeze |
+| Journalism | Journalist `completeJson` | **1** | Single dedicated write |
+| Verification | Claim↔cited-evidence assess | **7** | One isolated assess per claim |
+| Verification | Narrative↔ledger assess | **1** | One batch for extracted assertions |
+| Verification | Headline + body chunks | **4** | 1 headline + 3 body chunks (full article) |
+| Verification | Per-source corroboration | **14** | 7 claims × 2 sources (independent) |
+| Edition | Review (existing) | **1** | Host edition review |
+| **Total inference-shaped calls** | | **≈33** | 6 dir + 1 journ + 26 verify + 1 edition |
+| **Total retrieval calls** | | **4** | 2 search + 2 extract |
+
+### Dollar projection (illustrative mid-tier rates; unpaid / not a live quote)
+
+| Bucket | Assumed unit | Projected USD |
+| --- | --- | ---: |
+| Research director (6 × ~$0.012) | mid model | **0.072** |
+| Journalism (1 × ~$0.025) | mid-high | **0.025** |
+| Verification assess (26 × ~$0.004) | mid/small | **0.104** |
+| Edition review (1 × ~$0.015) | cheap/mid | **0.015** |
+| Search+extract (4 × $0.01) | Tavily | **0.040** |
+| **Projected total** | | **≈ $0.256** |
+
+Fits under combined **$0.50** with headroom for one schema-repair director call. Verification is now the largest inference surface because corroboration is per-source and every assess is budget-reserved (including corroboration — no settle-before-corroboration hole).
+
 ## Remaining limitations
 
 - Offline STRUCTURAL + entrypoint tests prove mechanics / fail-closed wiring, not live Tavily ranking or OpenAI director quality.

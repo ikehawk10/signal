@@ -46,6 +46,7 @@ import {
   verifyClaimsAgainstCitedEvidence,
   verifyHeadlineBodySemantically,
 } from "./verify.js";
+import { createBudgetAwareSemanticAssessor } from "./budget-aware-assessor.js";
 import { LabV3StageBudgetTracker } from "./stage-budget.js";
 import { LAB_V3_PIPELINE_VERSION, LAB_V3_PROMPT_VERSION } from "./constants.js";
 
@@ -605,88 +606,41 @@ export async function runLabV3Pipeline(
       })),
   });
 
-  const verifySnap = stageBudgets.snapshot("verification");
-  const verifyEst = input.combinedBudget
-    ? input.combinedBudget.estimateInferenceReserve({
-        system: "lab_v3_semantic_verify",
-        user: JSON.stringify({
-          claims: draft.claims.length,
-          excerpts: packet.excerpts.length,
-        }),
-        numPredict: 800,
-      })
-    : Math.min(0.01, verifySnap.remInferenceUsd);
-  const verifyReserve = reserveStageInference({
+  // Shared budget-aware assessor: every assess() (claim-evidence, narrative,
+  // headline/body, corroboration) reserves → executes → settles → records.
+  const budgetAssessor = createBudgetAwareSemanticAssessor({
+    inner: assessor,
     stage: "verification",
     stageBudgets,
     combinedBudget: input.combinedBudget,
-    estimatedUsd: verifyEst,
-    label: `lab_v3_verify:${input.card.id}`,
+    labelPrefix: `lab_v3_verify:${input.card.id}`,
   });
-  if (!verifyReserve.ok) {
-    stageTrace.push({
-      stage: "verification",
-      ok: false,
-      durationMs: Date.now() - t4,
-      notes: [`budget_blocked:${verifyReserve.reason}`],
-      spentUsd: 0,
-    });
-    const totals = stageBudgets.totals();
-    return {
-      story: heldStory(
-        input,
-        `v3_hold:verification_budget_exhausted:${verifyReserve.reason}`,
-        {
-          headline: draft.headline,
-          body: draft.body,
-          uncertaintyNotes: draft.uncertaintyNotes,
-        },
-      ),
-      held: true,
-      packet,
-      brief,
-      dossier,
-      draft,
-      stageTrace,
-      diagnostics: {
-        pipelineVersion: LAB_V3_PIPELINE_VERSION,
-        promptVersion: LAB_V3_PROMPT_VERSION,
-        researchEngine: "v3",
-        costs: {
-          searchCostUsd,
-          extractCostUsd,
-          agentInferenceUsd,
-          reservedUsd: totals.reservedUsd,
-          spentUsd: totals.spentUsd,
-        },
-        notes: [...notes, verifyReserve.reason],
-      },
-      budgetPlan,
-    };
-  }
 
   let verificationInferenceUsd = 0;
   let claimEvidence: Awaited<
     ReturnType<typeof verifyClaimsAgainstCitedEvidence>
-  >;
+  > | null = null;
   let headlineBody: Awaited<
     ReturnType<typeof verifyHeadlineBodySemantically>
-  >;
-  let coverage: Awaited<ReturnType<typeof assessNarrativeLedgerCoverage>>;
-  const usageBeforeVerify = getUsageTotals().spentUsd;
+  > | null = null;
+  let coverage: Awaited<ReturnType<typeof assessNarrativeLedgerCoverage>> | null =
+    null;
+  const claimLedger: ClaimLedgerEntry[] = [];
+  const corroborationHolds: string[] = [];
+
   try {
     // Gate A — claim-to-cited-evidence semantic (independent of narrative coverage).
     claimEvidence = await runStage(LANGSMITH_SPAN.verifyClaims, async () =>
       verifyClaimsAgainstCitedEvidence({
         draft: draft!,
         dossier: dossier!,
-        assessor,
+        assessor: budgetAssessor,
       }),
     );
 
     // Gate B — narrative-to-ledger coverage (does NOT upgrade claim semantic).
     const provisionalLedger: ClaimLedgerEntry[] = draft.claims.map((c) => {
-      const assessment = claimEvidence.assessments.find(
+      const assessment = claimEvidence!.assessments.find(
         (a) => a.claimId === c.id,
       );
       return ClaimLedgerEntrySchema.parse({
@@ -717,7 +671,7 @@ export async function runLabV3Pipeline(
     coverage = await assessNarrativeLedgerCoverage({
       body: `${draft.headline}\n\n${draft.body}`,
       claimLedger: provisionalLedger,
-      assessor,
+      assessor: budgetAssessor,
       requireAssessor: Boolean(input.allowPaidSearch),
     });
 
@@ -725,107 +679,161 @@ export async function runLabV3Pipeline(
     headlineBody = await verifyHeadlineBodySemantically({
       draft,
       dossier,
-      assessor,
+      assessor: budgetAssessor,
     });
 
-    verificationInferenceUsd = Number(
-      Math.max(0, getUsageTotals().spentUsd - usageBeforeVerify).toFixed(6),
-    );
-    stageBudgets.record("verification", {
-      kind: "inference",
-      usd: verificationInferenceUsd,
-      toolCall: true,
-    });
+    // Gate D — corroboration via independently supported sources (SAME budget wrapper).
+    for (const c of draft.claims) {
+      const assessment = claimEvidence.assessments.find(
+        (a) => a.claimId === c.id,
+      );
+      const semanticOk =
+        assessment == null
+          ? null
+          : assessment.outcome === "supported"
+            ? true
+            : false;
+      const lexicalOk = assessment?.lexicalOk ?? false;
+      const corr = c.consequential
+        ? await assessCorroborationFromIndependentSources({
+            claim: {
+              id: c.id,
+              text: c.text,
+              sourceIds: c.sourceIds,
+              consequential: c.consequential,
+            },
+            dossier,
+            packet,
+            assessor: budgetAssessor,
+          })
+        : {
+            mode: "none" as const,
+            independentGroupIds: [] as string[],
+            primaryDocIds: [] as string[],
+            supportingSourceIds: [] as string[],
+            perSource: [],
+          };
+      if (c.consequential && semanticOk === true && corr.mode === "none") {
+        corroborationHolds.push(
+          `corroboration_none:${c.id}:supporting=${corr.supportingSourceIds.length}`,
+        );
+      }
+      const supported =
+        c.consequential
+          ? semanticOk === true &&
+            c.sourceIds.length > 0 &&
+            corr.mode !== "none"
+          : lexicalOk && c.sourceIds.length > 0;
+      claimLedger.push(
+        ClaimLedgerEntrySchema.parse({
+          id: c.id,
+          text: c.text,
+          epistemic: "attribution",
+          consequential: c.consequential,
+          sourceIds: c.sourceIds,
+          corroboration: {
+            mode: corr.mode,
+            independentGroupIds: corr.independentGroupIds,
+            primaryDocIds: corr.primaryDocIds,
+          },
+          verification: {
+            lexicalOk,
+            semanticOk,
+            class: supported ? "attributed_statement" : "unsupported",
+            disposition: supported ? "keep" : "flag",
+          },
+        }),
+      );
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    verificationInferenceUsd = budgetAssessor.stats.actualUsdTotal;
     agentInferenceUsd = Number(
       (agentInferenceUsd + verificationInferenceUsd).toFixed(6),
     );
     notes.push(
       `verification_inference_actualUsd=${verificationInferenceUsd}`,
-      `verification_inference_reservedEstUsd=${verifyEst}`,
+      `verification_assessor_calls=${budgetAssessor.stats.callsCompleted}`,
+      `verification_assessor_blocked=${budgetAssessor.stats.callsBlocked}`,
+      message,
     );
-  } finally {
-    if (verifyReserve.reservedCombined > 0) {
-      input.combinedBudget?.release(verifyReserve.reservedCombined);
-    }
+    stageTrace.push({
+      stage: "verification",
+      ok: false,
+      durationMs: Date.now() - t4,
+      notes: [
+        budgetAssessor.blocked
+          ? `budget_blocked:${budgetAssessor.blockReason}`
+          : `verify_error:${message}`,
+        `spentUsd=${stageBudgets.snapshot("verification").spentUsd}`,
+        `inferenceActualUsd=${verificationInferenceUsd}`,
+      ],
+      spentUsd: stageBudgets.snapshot("verification").spentUsd,
+    });
+    const totals = stageBudgets.totals();
+    return {
+      story: heldStory(
+        input,
+        budgetAssessor.blocked
+          ? `v3_hold:verification_budget_exhausted:${budgetAssessor.blockReason}`
+          : `v3_hold:verification_error:${message.slice(0, 160)}`,
+        {
+          headline: draft.headline,
+          body: draft.body,
+          uncertaintyNotes: draft.uncertaintyNotes,
+        },
+      ),
+      held: true,
+      packet,
+      brief,
+      dossier,
+      draft,
+      stageTrace,
+      diagnostics: {
+        pipelineVersion: LAB_V3_PIPELINE_VERSION,
+        promptVersion: LAB_V3_PROMPT_VERSION,
+        researchEngine: "v3",
+        costs: {
+          searchCostUsd,
+          extractCostUsd,
+          agentInferenceUsd,
+          reservedUsd: totals.reservedUsd,
+          spentUsd: totals.spentUsd,
+        },
+        notes,
+      },
+      budgetPlan,
+    };
   }
 
-  // Corroboration from independently supported sources (not citation counts).
-  const claimLedger: ClaimLedgerEntry[] = [];
-  const corroborationHolds: string[] = [];
-  for (const c of draft.claims) {
-    const assessment = claimEvidence.assessments.find((a) => a.claimId === c.id);
-    const semanticOk =
-      assessment == null
-        ? null
-        : assessment.outcome === "supported"
-          ? true
-          : false;
-    const lexicalOk = assessment?.lexicalOk ?? false;
-    const corr = c.consequential
-      ? await assessCorroborationFromIndependentSources({
-          claim: {
-            id: c.id,
-            text: c.text,
-            sourceIds: c.sourceIds,
-            consequential: c.consequential,
-          },
-          dossier,
-          packet,
-          assessor,
-        })
-      : {
-          mode: "none" as const,
-          independentGroupIds: [] as string[],
-          primaryDocIds: [] as string[],
-          supportingSourceIds: [] as string[],
-          perSource: [],
-        };
-    if (c.consequential && semanticOk === true && corr.mode === "none") {
-      corroborationHolds.push(
-        `corroboration_none:${c.id}:supporting=${corr.supportingSourceIds.length}`,
-      );
-    }
-    const supported =
-      c.consequential
-        ? semanticOk === true &&
-          c.sourceIds.length > 0 &&
-          corr.mode !== "none"
-        : lexicalOk && c.sourceIds.length > 0;
-    claimLedger.push(
-      ClaimLedgerEntrySchema.parse({
-        id: c.id,
-        text: c.text,
-        epistemic: "attribution",
-        consequential: c.consequential,
-        sourceIds: c.sourceIds,
-        corroboration: {
-          mode: corr.mode,
-          independentGroupIds: corr.independentGroupIds,
-          primaryDocIds: corr.primaryDocIds,
-        },
-        verification: {
-          lexicalOk,
-          semanticOk,
-          class: supported ? "attributed_statement" : "unsupported",
-          disposition: supported ? "keep" : "flag",
-        },
-      }),
-    );
-  }
+  verificationInferenceUsd = budgetAssessor.stats.actualUsdTotal;
+  agentInferenceUsd = Number(
+    (agentInferenceUsd + verificationInferenceUsd).toFixed(6),
+  );
+  notes.push(
+    `verification_inference_actualUsd=${verificationInferenceUsd}`,
+    `verification_assessor_calls=${budgetAssessor.stats.callsCompleted}`,
+    `verification_assessor_reservedUsd=${budgetAssessor.stats.reservedUsdTotal}`,
+  );
+
+  // Successful path always assigned these inside the try.
+  const claimEvidenceOk = claimEvidence!;
+  const coverageOk = coverage!;
+  const headlineBodyOk = headlineBody!;
 
   const holdParts: string[] = [...corroborationHolds];
-  if (!claimEvidence.ok) {
-    holdParts.push(...claimEvidence.errors.map((e) => `claim_evidence:${e}`));
+  if (!claimEvidenceOk.ok) {
+    holdParts.push(...claimEvidenceOk.errors.map((e) => `claim_evidence:${e}`));
   }
-  if (!coverage.covered) {
+  if (!coverageOk.covered) {
     holdParts.push(
-      ...coverage.contradicted.map((m) => `narrative_contradicted:${m.slice(0, 48)}`),
-      ...coverage.missing.map((m) => `narrative_missing:${m.slice(0, 48)}`),
-      ...coverage.unsupported.map((m) => `narrative_unsupported:${m.slice(0, 48)}`),
+      ...coverageOk.contradicted.map((m) => `narrative_contradicted:${m.slice(0, 48)}`),
+      ...coverageOk.missing.map((m) => `narrative_missing:${m.slice(0, 48)}`),
+      ...coverageOk.unsupported.map((m) => `narrative_unsupported:${m.slice(0, 48)}`),
     );
   }
-  if (!headlineBody.ok) {
-    holdParts.push(...headlineBody.errors.map((e) => `headline_body:${e}`));
+  if (!headlineBodyOk.ok) {
+    holdParts.push(...headlineBodyOk.errors.map((e) => `headline_body:${e}`));
   }
 
   // primaryQuestionAnswered from actual primary evidence + semantic-backed claims —
@@ -860,9 +868,9 @@ export async function runLabV3Pipeline(
       labels.verified &&
       completeness.pass &&
       grounded.ok &&
-      claimEvidence.ok &&
-      coverage.covered &&
-      headlineBody.ok,
+      claimEvidenceOk.ok &&
+      coverageOk.covered &&
+      headlineBodyOk.ok,
   );
 
   stageTrace.push({
@@ -872,11 +880,12 @@ export async function runLabV3Pipeline(
     notes: [
       `verified=${labels.verified}`,
       `completeness=${completeness.pass}`,
-      `narrative_coverage=${coverage.covered}`,
-      `claim_evidence_semantic=${claimEvidence.ok}`,
-      `headline_semantic=${headlineBody.headlineSupported}`,
-      `body_semantic=${headlineBody.bodySupported}`,
+      `narrative_coverage=${coverageOk.covered}`,
+      `claim_evidence_semantic=${claimEvidenceOk.ok}`,
+      `headline_semantic=${headlineBodyOk.headlineSupported}`,
+      `body_semantic=${headlineBodyOk.bodySupported}`,
       `primaryQuestionAnswered=${primaryQuestionAnswered}`,
+      `assessor_calls=${budgetAssessor.stats.callsCompleted}`,
       ...lexicalDiag.notes,
       ...holdParts.slice(0, 12),
       `spentUsd=${stageBudgets.snapshot("verification").spentUsd}`,
