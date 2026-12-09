@@ -244,4 +244,112 @@ describe("Lab V3 budget-aware semantic assessor", () => {
     ).rejects.toThrow(/v3_assessor_budget_blocked/);
     expect(counting.providerInvocations).toBe(3);
   });
+
+  it("reconciles usage-ledger spend when the underlying provider throws", async () => {
+    const { LabCombinedBudget } = await import("../briefing-lab-budget.js");
+    const {
+      resetCostLedgerForTests,
+      recordSimulatedInferenceForTests,
+      getUsageTotals,
+    } = await import("../provider.js");
+    const { buildSemanticAssessRequest } = await import(
+      "../briefing-lab-v2/semantic.js"
+    );
+    resetCostLedgerForTests();
+
+    const combined = new LabCombinedBudget(0.5);
+    const stageBudgets = new LabV3StageBudgetTracker();
+    stageBudgets.start("verification");
+
+    const payload = {
+      claims: [
+        {
+          id: "c_throw",
+          text: REUTERS_EXCERPT,
+          sourceIds: ["doc_reuters"],
+        },
+      ],
+      excerpts: [
+        { sourceDocumentId: "doc_reuters", text: REUTERS_EXCERPT },
+      ],
+    };
+    const req = buildSemanticAssessRequest(payload);
+    const reservedEst = combined.estimateInferenceReserve(req);
+    expect(reservedEst).toBeGreaterThan(0.001);
+
+    const throwing: SemanticClaimAssessor = {
+      async assess() {
+        recordSimulatedInferenceForTests({
+          operation: "lab_v3_semantic_verify_throw",
+          estimatedCostUsd: Number((reservedEst * 0.4).toFixed(6)),
+          inputTokensEst: 400,
+          outputTokensEst: 120,
+        });
+        throw new Error("provider_boom");
+      },
+    };
+
+    const budgeted = createBudgetAwareSemanticAssessor({
+      inner: throwing,
+      stage: "verification",
+      stageBudgets,
+      combinedBudget: combined,
+      labelPrefix: "throw_verify",
+    });
+
+    const before = getUsageTotals().spentUsd;
+    await expect(budgeted.assess(payload)).rejects.toThrow(/provider_boom/);
+    const after = getUsageTotals().spentUsd;
+    expect(after).toBeGreaterThan(before);
+    expect(budgeted.stats.callsThrown).toBe(1);
+    expect(budgeted.stats.actualUsdTotal).toBeCloseTo(after - before, 6);
+    expect(stageBudgets.snapshot("verification").inferenceUsd).toBeCloseTo(
+      after - before,
+      6,
+    );
+    // Reservation must be released even on throw.
+    expect(combined.reservedUsdTotal()).toBe(0);
+  });
+
+  it("sizes combined reserves from serialized request content, not claim-count stubs", async () => {
+    const { LabCombinedBudget } = await import("../briefing-lab-budget.js");
+    const { resetCostLedgerForTests } = await import("../provider.js");
+    const { buildSemanticAssessRequest } = await import(
+      "../briefing-lab-v2/semantic.js"
+    );
+    resetCostLedgerForTests();
+    const combined = new LabCombinedBudget(0.5);
+    const payload = {
+      claims: [
+        {
+          id: "c1",
+          text: `${REUTERS_EXCERPT} ${WARREN_QUESTIONING_BODY}`,
+          sourceIds: ["doc_reuters", "doc_warren_q"],
+        },
+      ],
+      excerpts: [
+        {
+          sourceDocumentId: "doc_reuters",
+          text: REUTERS_EXCERPT.repeat(3),
+        },
+        {
+          sourceDocumentId: "doc_warren_q",
+          text: WARREN_QUESTIONING_BODY,
+        },
+      ],
+    };
+    const full = combined.estimateInferenceReserve(
+      buildSemanticAssessRequest(payload),
+    );
+    const abbreviated = combined.estimateInferenceReserve({
+      system: "lab_v3_semantic_assess",
+      user: JSON.stringify({
+        claimCount: payload.claims.length,
+        excerptCount: payload.excerpts.length,
+        claimIds: payload.claims.map((c) => c.id),
+      }),
+      numPredict: 800,
+    });
+    expect(full).toBeGreaterThan(abbreviated);
+  });
 });

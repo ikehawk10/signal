@@ -39,8 +39,10 @@ export const LAB_V3_DEFAULT_STAGE_BUDGETS = {
     maxToolCalls: 8,
     maxQueries: 4,
     maxExtracts: 3,
-    maxDurationMs: 90_000,
-    maxInferenceUsd: 0.28,
+    // Duration reallocated toward verification (many per-call assesses).
+    maxDurationMs: 60_000,
+    // Inference headroom moved to verification for ~26 semantic assesses.
+    maxInferenceUsd: 0.16,
     reservedUsd: 0,
   },
   dossier: {
@@ -60,12 +62,16 @@ export const LAB_V3_DEFAULT_STAGE_BUDGETS = {
     reservedUsd: 0.05,
   },
   verification: {
-    maxToolCalls: 1,
+    // One assess() ≈ one tool-shaped call; 7 claims + narrative + chunks +
+    // per-source corroboration ≈ 26 calls, with headroom for retries refused by policy.
+    maxToolCalls: 40,
     maxQueries: 0,
     maxExtracts: 0,
-    maxDurationMs: 20_000,
-    maxInferenceUsd: 0.03,
-    reservedUsd: 0.03,
+    maxDurationMs: 90_000,
+    // Covers projected ~$0.104 actuals plus one conservative content-based
+    // reserve so the final assess is not blocked by estimate > rem.
+    maxInferenceUsd: 0.14,
+    reservedUsd: 0.14,
   },
   edition: {
     maxToolCalls: 0,

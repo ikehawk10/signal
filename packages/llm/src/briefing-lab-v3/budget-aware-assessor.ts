@@ -2,11 +2,13 @@
  * Shared budget-aware semantic assessor wrapper.
  * Every underlying assess() call: reserve → execute → settle → record.
  * Used for claim-evidence, narrative coverage, headline/body, and corroboration.
+ * Settles usage-ledger deltas even when the provider throws.
  */
 import type { LabV3StageName } from "@signal/domain";
-import type {
-  SemanticClaimAssessor,
-  SemanticClaimAssessment,
+import {
+  buildSemanticAssessRequest,
+  type SemanticClaimAssessor,
+  type SemanticClaimAssessment,
 } from "../briefing-lab-v2/semantic.js";
 import type { LabCombinedBudget } from "../briefing-lab-budget.js";
 import { getUsageTotals } from "../provider.js";
@@ -16,6 +18,7 @@ export type BudgetAwareAssessorStats = {
   callsAttempted: number;
   callsCompleted: number;
   callsBlocked: number;
+  callsThrown: number;
   reservedUsdTotal: number;
   actualUsdTotal: number;
   lastBlockReason?: string;
@@ -35,8 +38,8 @@ export type CreateBudgetAwareSemanticAssessorOptions = {
   labelPrefix: string;
   /**
    * Per-call estimated inference $ before provider invocation.
-   * Defaults to combinedBudget.estimateInferenceReserve when available,
-   * otherwise a small offline stub estimate for stage-cap enforcement.
+   * Defaults to content-based reserve (serialized request + schema + numPredict)
+   * when combinedBudget is present; otherwise offlineEstimateUsd.
    */
   estimateCallUsd?: (input: {
     claims: Array<{ id: string; text: string; sourceIds: string[] }>;
@@ -53,12 +56,25 @@ export function createBudgetAwareSemanticAssessor(
     callsAttempted: 0,
     callsCompleted: 0,
     callsBlocked: 0,
+    callsThrown: 0,
     reservedUsdTotal: 0,
     actualUsdTotal: 0,
   };
   let blocked = false;
   let blockReason: string | null = null;
   const offlineEst = opts.offlineEstimateUsd ?? 0.001;
+
+  const estimateUsd = (input: {
+    claims: Array<{ id: string; text: string; sourceIds: string[] }>;
+    excerpts: Array<{ sourceDocumentId: string; text: string }>;
+  }): number => {
+    if (opts.estimateCallUsd) return opts.estimateCallUsd(input);
+    if (opts.combinedBudget) {
+      const req = buildSemanticAssessRequest(input);
+      return opts.combinedBudget.estimateInferenceReserve(req);
+    }
+    return Math.min(offlineEst, opts.stageBudgets.snapshot(opts.stage).remInferenceUsd);
+  };
 
   const assessor: BudgetAwareSemanticAssessor = {
     get stats() {
@@ -73,22 +89,11 @@ export function createBudgetAwareSemanticAssessor(
     async assess(input): Promise<SemanticClaimAssessment[]> {
       stats.callsAttempted += 1;
 
-      const estimatedUsd = opts.estimateCallUsd
-        ? opts.estimateCallUsd(input)
-        : opts.combinedBudget
-          ? opts.combinedBudget.estimateInferenceReserve({
-              system: "lab_v3_semantic_assess",
-              user: JSON.stringify({
-                claimCount: input.claims.length,
-                excerptCount: input.excerpts.length,
-                claimIds: input.claims.map((c) => c.id),
-              }),
-              numPredict: 800,
-            })
-          : Math.min(offlineEst, opts.stageBudgets.snapshot(opts.stage).remInferenceUsd);
+      const estimatedUsd = estimateUsd(input);
 
       const stageBlocked = opts.stageBudgets.assertAllow(opts.stage, "inference", {
         estimatedInferenceUsd: estimatedUsd,
+        toolCall: true,
       });
       if (stageBlocked) {
         stats.callsBlocked += 1;
@@ -116,27 +121,28 @@ export function createBudgetAwareSemanticAssessor(
           throw new Error(`v3_assessor_budget_blocked:${reason}`);
         }
       } else if (estimatedUsd > 0) {
-        // Track estimated reserve against stage accounting even offline.
         stats.reservedUsdTotal = Number(
           (stats.reservedUsdTotal + estimatedUsd).toFixed(6),
         );
       }
 
       const usageBefore = getUsageTotals().spentUsd;
-      try {
-        const result = await opts.inner.assess(input);
+      let settled = false;
+      const settle = (success: boolean) => {
+        if (settled) return;
+        settled = true;
         const ledgerActual = Number(
           Math.max(0, getUsageTotals().spentUsd - usageBefore).toFixed(6),
         );
-        // Paid path: record ledger actual. Offline mock path (no combined budget):
-        // burn the per-call estimate so stage caps enforce across multi-call verify
-        // including corroboration — reserved ≠ reported as if it were unpaid ledger.
+        // Paid / simulated ledger path: always reconcile ledger delta (incl. throws).
+        // Offline mock path (no combined budget): burn estimate only on success so
+        // stage caps still enforce multi-call verify including corroboration.
         const recordedUsd =
           ledgerActual > 0
             ? ledgerActual
-            : opts.combinedBudget
-              ? 0
-              : estimatedUsd;
+            : success && !opts.combinedBudget
+              ? estimatedUsd
+              : 0;
         opts.stageBudgets.record(opts.stage, {
           kind: "inference",
           usd: recordedUsd,
@@ -145,8 +151,17 @@ export function createBudgetAwareSemanticAssessor(
         stats.actualUsdTotal = Number(
           (stats.actualUsdTotal + recordedUsd).toFixed(6),
         );
-        stats.callsCompleted += 1;
+        if (success) stats.callsCompleted += 1;
+        else stats.callsThrown += 1;
+      };
+
+      try {
+        const result = await opts.inner.assess(input);
+        settle(true);
         return result;
+      } catch (err) {
+        settle(false);
+        throw err;
       } finally {
         if (reservedCombined > 0) {
           opts.combinedBudget?.release(reservedCombined);

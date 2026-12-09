@@ -301,6 +301,37 @@ export function resetCostLedgerForTests(): void {
 }
 
 /**
+ * Test-only: append a realistic unpaid inference ledger entry so budget
+ * wrappers can settle usage deltas without paid provider calls.
+ */
+export function recordSimulatedInferenceForTests(input: {
+  operation: string;
+  estimatedCostUsd: number;
+  inputTokensEst?: number;
+  outputTokensEst?: number;
+  model?: string;
+}): void {
+  if (!isTestEnvironment()) {
+    throw new Error(
+      "recordSimulatedInferenceForTests is test-only and must not run from production CLIs",
+    );
+  }
+  const cfg = getLlmConfig();
+  record({
+    provider: "simulated",
+    model: input.model ?? cfg.openaiModel,
+    operation: input.operation,
+    inputTokensEst: input.inputTokensEst ?? 0,
+    outputTokensEst: input.outputTokensEst ?? 0,
+    latencyMs: 0,
+    estimatedCostUsd: Math.max(0, input.estimatedCostUsd),
+    cacheHit: false,
+    at: new Date().toISOString(),
+    failureClass: "none",
+  });
+}
+
+/**
  * Test-only: drop in-memory hydrate state and reload from disk
  * (simulates process restart without wiping the ledger file).
  */

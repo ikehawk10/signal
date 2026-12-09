@@ -55,11 +55,13 @@ Assumptions for a future **single-story paid V3** under combined ≤ **$0.50** a
 | Bucket | Cap (USD) | Notes |
 | --- | ---: | --- |
 | Research search+extract | 0.08 | ≤4 queries × $0.01 + ≤3 extracts × $0.01; prefer 2+1 |
-| Research director inference | 0.20 | Bounded turns; stop after diversity + corroboration attempts or remQ=0 |
-| Journalism inference | 0.08 | One dedicated write on dossier |
-| Verification inference | 0.05 | Semantic assessor only |
+| Research director inference | 0.16 | Stage `maxInferenceUsd` after reallocation to verification |
+| Journalism inference | 0.05 | One dedicated write on dossier |
+| Verification inference | 0.14 | ~26 content-reserved assesses + final-call estimate headroom |
 | Edition / misc | 0.05 | Existing review |
-| Contingency | 0.04 | Health checks, retries refused by policy |
+| Contingency | 0.02 | Health checks, retries refused by policy |
+
+**Stage capacity reconciliation (no combined-ceiling increase):** verification was previously `$0.03` / `1` tool-call / `20s` — incompatible with ~26 assesses @ ~`$0.104`. Reallocated from research: verification now `$0.14` / `40` tool-calls / `90s`; research inference `$0.16` / `60s`. Combined ceiling remains **$0.50**.
 
 **Target first paid V3 single-story envelope:** ≈ **$0.25–0.35** actual (under $0.50), with cumulative search delta ≤ **$0.06** if health+2 search+3 extract. Compare against corrected post37 **$0.181574**, not the under-counted $0.161575 ledger total.
 
@@ -97,6 +99,10 @@ Offline projection only (no paid calls). Assumes one story, 7 consequential clai
 | **Projected total** | | **≈ $0.256** |
 
 Fits under combined **$0.50** with headroom for one schema-repair director call. Verification is now the largest inference surface because corroboration is per-source and every assess is budget-reserved (including corroboration — no settle-before-corroboration hole).
+
+**Reservation sizing:** each verify assess reserves from the full serialized semantic request (`buildSemanticAssessRequest`: system + claims/excerpts JSON + `SEMANTIC_FORMAT` schema + bounded `numPredict`), not claim-count stubs. Usage-ledger deltas are settled even when the underlying provider throws.
+
+**Unpaid integration proof:** `seven-claim-budget.test.ts` runs a representative 7-claim article with realistic simulated usage under intended experiment config (`LabCombinedBudget(0.50)`) and completes verified inside the existing combined ceiling.
 
 ## Remaining limitations
 
