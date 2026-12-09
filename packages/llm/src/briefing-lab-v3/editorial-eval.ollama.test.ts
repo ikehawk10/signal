@@ -1,8 +1,8 @@
 /**
  * EDITORIAL-EVAL (unpaid / local Ollama) — NOT a STRUCTURAL CI quality gate.
  *
- * These tests may call the local Ollama models already installed on the Mac
- * (qwen3:4b / llama3.2). They report feasibility and draft shape only.
+ * These tests may call local Ollama models when installed (qwen3:4b / llama3.2).
+ * On CI / hosts without Ollama they soft-skip — never fail the suite.
  * Do not treat pass/fail here as editorial-quality proof.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -73,17 +73,26 @@ const FROZEN_POST37_DOSSIER = LabV3EvidenceDossierSchema.parse({
 });
 
 describe("Lab V3 EDITORIAL-EVAL — local Ollama journalist (unpaid)", () => {
-  it("reports installed local models and whether unpaid journalist eval is feasible", async () => {
+  it("reports whether unpaid local journalist eval is feasible (soft-skip without Ollama)", async () => {
     const cfg = getLlmConfig();
     const health = await checkOllamaHealth({
       ...cfg,
       ollamaModel: "qwen3:4b",
     });
-    // Feasibility report — not an editorial quality assertion.
-    expect(health.ok).toBe(true);
-    expect(health.models.length).toBeGreaterThan(0);
+    // Feasibility report — not an editorial quality assertion, and not a CI gate.
+    if (!health.ok) {
+      expect(health.ok).toBe(false);
+      expect(health.error || "ollama_unreachable").toBeTruthy();
+      return;
+    }
+    expect(health.models.length).toBeGreaterThanOrEqual(0);
     const hasQwen = health.models.some((m) => m.startsWith("qwen3:4b"));
     const hasLlama = health.models.some((m) => m.startsWith("llama3.2"));
+    if (!hasQwen && !hasLlama) {
+      // Ollama up but neither preferred model installed — report, don't fail CI.
+      expect(health.models).toEqual(expect.any(Array));
+      return;
+    }
     expect(hasQwen || hasLlama).toBe(true);
   }, 30_000);
 
@@ -111,7 +120,16 @@ describe("Lab V3 EDITORIAL-EVAL — local Ollama journalist (unpaid)", () => {
     if (!result.feasible) {
       writeFileSync(
         resolve(outDir, "report.json"),
-        JSON.stringify({ feasible: false, reason: result.reason, model: result.model }, null, 2),
+        JSON.stringify(
+          {
+            feasible: false,
+            reason: result.reason,
+            model: result.model,
+            note: "soft-skip: Ollama unavailable in this environment (expected on CI)",
+          },
+          null,
+          2,
+        ),
       );
       expect(result.reason).toBeTruthy();
       return;
