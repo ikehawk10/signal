@@ -29,4 +29,5 @@ export * from "./packet-synthesis.js";
 export * from "./editorial-synthesis.js";
 export * from "./briefing-lab.js";
 export * from "./briefing-lab-v2.js";
+export * from "./briefing-lab-v3.js";
 export * from "./phase4/index.js";

@@ -413,7 +413,7 @@ export async function startEditionTrace(
   input: {
     editionId?: string;
     experimentId?: string;
-    researchEngine?: "v1" | "v2";
+    researchEngine?: "v1" | "v2" | "v3";
     candidateCount?: number;
   },
 ): Promise<SignalSpan> {

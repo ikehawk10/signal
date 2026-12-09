@@ -18,7 +18,7 @@ import {
 } from "./phase4/claim-verification.js";
 import { LabCitationSchema, LabFactualClaimSchema } from "./briefing-lab.js";
 
-export const LabResearchEngineSchema = z.enum(["v1", "v2"]);
+export const LabResearchEngineSchema = z.enum(["v1", "v2", "v3"]);
 export type LabResearchEngine = z.infer<typeof LabResearchEngineSchema>;
 
 export const QuestionIntentSchema = z.enum([

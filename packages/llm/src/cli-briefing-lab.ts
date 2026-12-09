@@ -100,15 +100,24 @@ async function main() {
   const experiment = experimentRaw as LabExperiment;
 
   const researchEngineRaw = (argValue("--research-engine") ?? "v1").toLowerCase();
-  if (researchEngineRaw !== "v1" && researchEngineRaw !== "v2") {
-    console.error('Invalid --research-engine. Use "v1" or "v2".');
+  if (
+    researchEngineRaw !== "v1" &&
+    researchEngineRaw !== "v2" &&
+    researchEngineRaw !== "v3"
+  ) {
+    console.error('Invalid --research-engine. Use "v1", "v2", or "v3".');
     process.exitCode = 1;
     return;
   }
-  const researchEngine = researchEngineRaw as "v1" | "v2";
+  const researchEngine = researchEngineRaw as "v1" | "v2" | "v3";
   if (researchEngine === "v2") {
     console.log(
       "[briefing-lab] Research engine V2 (bounded investigative agent) — Lab-only opt-in.",
+    );
+  }
+  if (researchEngine === "v3") {
+    console.log(
+      "[briefing-lab] Research engine V3 (staged Scope→Research→Dossier→Journalism→Verify) — Lab-only opt-in. V1/V2 unchanged.",
     );
   }
 

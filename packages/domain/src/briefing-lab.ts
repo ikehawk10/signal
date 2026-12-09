@@ -147,7 +147,7 @@ export const LabStoryResearchOutcomeSchema = z.object({
   packetId: z.string().optional(),
   synthesisSkipped: z.boolean().default(false),
   synthesisSkipReason: z.string().optional(),
-  researchEngine: z.enum(["v1", "v2"]).default("v1"),
+  researchEngine: z.enum(["v1", "v2", "v3"]).default("v1"),
   holdReason: z.string().optional(),
 });
 export type LabStoryResearchOutcome = z.infer<
@@ -268,7 +268,7 @@ export const LabStorySchema = z
     /** Lab V2 hold reason when inference exhausted or gates force hold. */
     holdReason: z.string().optional(),
     /** Lab research engine that produced this story (default v1). */
-    researchEngine: z.enum(["v1", "v2"]).default("v1"),
+    researchEngine: z.enum(["v1", "v2", "v3"]).default("v1"),
     verificationLabels: z
       .object({
         grounded: z.boolean().default(false),
@@ -517,7 +517,7 @@ export const LabResultSchema = z.object({
       })
       .optional(),
     /** Lab research engine used for this run (default v1). */
-    researchEngine: z.enum(["v1", "v2"]).default("v1"),
+    researchEngine: z.enum(["v1", "v2", "v3"]).default("v1"),
   }),
   slate: LabSlateSchema,
   stories: z.array(LabStorySchema),
@@ -1128,8 +1128,11 @@ export function evaluateLabStoryEvidence(
     };
   }
 
-  // Lab V2 stacked labels: publication requires redefined verified.
-  if (story.researchEngine === "v2" && story.verificationLabels) {
+  // Lab V2/V3 stacked labels: publication requires redefined verified.
+  if (
+    (story.researchEngine === "v2" || story.researchEngine === "v3") &&
+    story.verificationLabels
+  ) {
     const labels = story.verificationLabels;
     if (labels.verified) {
       return {
