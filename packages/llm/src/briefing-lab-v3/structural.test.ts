@@ -25,7 +25,9 @@ import {
   loadNvidiaArtifactFixtures,
   runLabV3Pipeline,
   runLabV3ResearchStage,
-  verifyDraftAgainstCitedEvidence,
+  lexicalDraftDiagnostics,
+  verifyClaimsAgainstCitedEvidence,
+  verifyHeadlineBodySemantically,
 } from "./index.js";
 import {
   BANKS_RELEASE_URL,
@@ -441,7 +443,7 @@ describe("Lab V3 STRUCTURAL — evidence scenarios via frozen dossiers", () => {
     );
   });
 
-  it("verifies headline and body independently against cited evidence", () => {
+  it("semantically verifies headline/body/claims; lexical is diagnostic only", async () => {
     const dossier = LabV3EvidenceDossierSchema.parse({
       ...frozenPost38DossierPartial(),
       documents: [
@@ -462,16 +464,17 @@ describe("Lab V3 STRUCTURAL — evidence scenarios via frozen dossiers", () => {
         },
       ],
     });
+    const excerpt =
+      "Reuters: Nvidia CEO Jensen Huang told a U.S. Senate hearing he believes computers with Nvidia chips are being smuggled.";
     const okDraft = {
-      headline:
-        "Huang told Senate hearing he believes Nvidia chips are being smuggled",
+      headline: excerpt.slice(0, 96),
       headlineRewritten: true,
-      body: "Reuters reported that Nvidia CEO Jensen Huang told a U.S. Senate hearing he believes computers with Nvidia chips are being smuggled. Senate Banking materials identify the hearing venue.",
+      body: `${excerpt} Senate Banking materials identify the hearing venue and retain related primary records.`,
       uncertaintyNotes: ["Hearing calendar date not established in dossier"],
       claims: [
         {
           id: "c1",
-          text: "Huang said he believes chips are being smuggled",
+          text: excerpt,
           consequential: true,
           sourceIds: ["doc_reuters"],
           uncertain: false,
@@ -479,10 +482,24 @@ describe("Lab V3 STRUCTURAL — evidence scenarios via frozen dossiers", () => {
       ],
       narrowedScope: true,
     };
-    const ok = verifyDraftAgainstCitedEvidence(okDraft, dossier);
-    expect(ok.ok).toBe(true);
-    expect(ok.headlineSupported).toBe(true);
-    expect(ok.bodySupported).toBe(true);
+    const assessor = new MockSemanticClaimAssessor();
+    const claims = await verifyClaimsAgainstCitedEvidence({
+      draft: okDraft,
+      dossier,
+      assessor,
+    });
+    expect(claims.ok).toBe(true);
+    const hb = await verifyHeadlineBodySemantically({
+      draft: okDraft,
+      dossier,
+      assessor,
+    });
+    expect(hb.ok).toBe(true);
+    expect(hb.headlineSupported).toBe(true);
+    expect(hb.bodySupported).toBe(true);
+
+    const lexical = lexicalDraftDiagnostics(okDraft, dossier);
+    expect(lexical.notes.some((n) => n.startsWith("lexical_diag:"))).toBe(true);
 
     const snippetOnly = LabV3EvidenceDossierSchema.parse({
       ...dossier,
@@ -502,8 +519,8 @@ describe("Lab V3 STRUCTURAL — evidence scenarios via frozen dossiers", () => {
         },
       ],
     });
-    const bypass = verifyDraftAgainstCitedEvidence(
-      {
+    const bypass = await verifyClaimsAgainstCitedEvidence({
+      draft: {
         headline: "Huang smuggling chips Senate hearing Nvidia",
         headlineRewritten: true,
         body: "Huang smuggling chips Senate hearing Nvidia candidate text only.",
@@ -519,8 +536,9 @@ describe("Lab V3 STRUCTURAL — evidence scenarios via frozen dossiers", () => {
         ],
         narrowedScope: true,
       },
-      snippetOnly,
-    );
+      dossier: snippetOnly,
+      assessor,
+    });
     expect(bypass.ok).toBe(false);
     expect(bypass.errors.some((e) => e.startsWith("claim_snippet_only"))).toBe(
       true,

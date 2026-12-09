@@ -36,8 +36,13 @@ export {
   type RunLabV3PipelineInput,
 } from "./pipeline.js";
 export {
+  lexicalDraftDiagnostics,
+  verifyClaimsAgainstCitedEvidence,
+  verifyHeadlineBodySemantically,
   verifyDraftAgainstCitedEvidence,
-  type DraftEvidenceVerification,
+  type ClaimEvidenceVerification,
+  type HeadlineBodySemanticVerification,
+  type LexicalDraftDiagnostics,
 } from "./verify.js";
 export {
   LabV3StageBudgetTracker,

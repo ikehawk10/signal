@@ -40,7 +40,9 @@ Two specialized AI roles only (authorized live / unpaid model path):
 - Diversity / premature-exit gate: refuse research-complete while open primary/corroboration intents lack question-specific investigative attempts; domain-family count ≠ corroboration.
 - Stage budgets via `LAB_V3_DEFAULT_STAGE_BUDGETS` + `LabV3StageBudgetTracker` (reserved fences never counted as actual spend) + shared combined/cumulative budgets.
 - Untrusted-evidence delimiters, extract dedupe, checkpoints, LangSmith spans (model I/O + source-content redaction defaults unchanged).
-- Independent headline/body verification against cited evidence; candidate snippets cannot satisfy consequential claims; publication gates fail closed.
+- Independent gates: narrative↔ledger coverage AND claim↔cited-evidence semantic assessment (neither upgrades the other). Headline/body acceptance is semantic; lexical overlap is diagnostic only.
+- Claim-specific `assessClaimCorroboration` (authoritative_primary only when semantic `supported`); `primaryQuestionAnswered` derived from evidence, never hardcoded.
+- Stage inference reservations before journalism/verification provider calls; actual inference from the unified usage ledger populates stage diagnostics (`reserved ≠ spent`).
 
 ## Migration / coexistence
 
@@ -57,6 +59,7 @@ First **paid** V3 experiment would need: founder-authorized `--allow-paid-search
 | Suite | File | Claims |
 | --- | --- | --- |
 | **STRUCTURAL** | `packages/llm/src/briefing-lab-v3/structural.test.ts` | Pipeline mechanics; frozen post37/38 artifact replay; stage budgets |
+| **ADVERSARIAL** | `packages/llm/src/briefing-lab-v3/adversarial-verify.test.ts` | Fabricated/reversed/overstated claims; irrelevant primary; stage budget exhaustion |
 | **ENTRYPOINT** | `packages/llm/src/briefing-lab-v3/briefing-lab-v3-entrypoint.test.ts` | Real `runBriefingLab` V3 wiring; fail-closed live adapters; budget exhaustion |
 | **EDITORIAL-EVAL** | `packages/llm/src/briefing-lab-v3/editorial-eval.ollama.test.ts` | Unpaid local-model draft attempt; **not** editorial quality proof |
 

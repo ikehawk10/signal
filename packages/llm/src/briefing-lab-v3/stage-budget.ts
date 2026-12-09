@@ -120,7 +120,13 @@ export class LabV3StageBudgetTracker {
   assertAllow(
     stage: LabV3StageName,
     kind: StageSpendKind,
-    opts?: { toolCall?: boolean; query?: boolean; extract?: boolean },
+    opts?: {
+      toolCall?: boolean;
+      query?: boolean;
+      extract?: boolean;
+      /** Estimated inference $ for this call — must fit remaining stage capacity. */
+      estimatedInferenceUsd?: number;
+    },
   ): string | null {
     this.start(stage);
     const snap = this.snapshot(stage);
@@ -139,6 +145,12 @@ export class LabV3StageBudgetTracker {
     }
     if (kind === "inference" && snap.remInferenceUsd <= 0) {
       reasons.push(`${stage}:inference_usd_exhausted`);
+    }
+    const est = Number(opts?.estimatedInferenceUsd ?? 0);
+    if (kind === "inference" && est > 0 && est > snap.remInferenceUsd + 1e-9) {
+      reasons.push(
+        `${stage}:inference_estimate_exceeds_remaining:est=${est}:rem=${snap.remInferenceUsd}`,
+      );
     }
     if (reasons.length) {
       const s = this.state.get(stage)!;

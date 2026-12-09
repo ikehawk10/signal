@@ -38,16 +38,21 @@ export function createStructuralJournalist(): LabV3Journalist {
     const leadDoc = docs[0]!;
     const second = docs[1];
 
-    const canSupportOriginalHeadline =
-      leadDoc.excerpt.toLowerCase().includes("smuggl") ||
-      leadDoc.title.toLowerCase().includes("huang") ||
-      dossier.documents.some((d) =>
-        `${d.title} ${d.excerpt}`.toLowerCase().includes("smuggl"),
-      );
-
-    const headlineRewritten = !canSupportOriginalHeadline;
+    // Structural path: prefer a headline entailed by the lead excerpt so
+    // semantic verification (not lexical) can accept the draft offline.
+    const seedLower = brief.headlineSeed.toLowerCase();
+    const leadCorpus = `${leadDoc.title} ${leadDoc.excerpt}`.toLowerCase();
+    const seedEntailed =
+      seedLower.length >= 24 &&
+      (leadCorpus.includes(seedLower.slice(0, 48)) ||
+        (seedLower.includes("smuggl") && leadCorpus.includes("smuggl") &&
+          seedLower.includes("huang") && leadCorpus.includes("huang")));
+    const headlineRewritten = !seedEntailed;
     const headline = headlineRewritten
-      ? `Primary records available on Senate hearing materials related to ${brief.headlineSeed.slice(0, 80)}`
+      ? (leadDoc.title.trim() || leadDoc.excerpt.replace(/\s+/g, " ").trim()).slice(
+          0,
+          160,
+        )
       : brief.headlineSeed;
 
     const attributionBits = docs.map(
