@@ -181,42 +181,84 @@ export async function runLabV3ResearchStage(input: {
       objectiveAttempts,
     });
 
-    const decision = await input.director({
-      turn,
-      stateSummary: `v3_research remQ=${gate.remQueries} remTools=${gate.remToolCalls} diversityAttempted=${diversityAttempted} domainDiv=${gate.domainDiversitySatisfied} corr=${gate.corroborationSatisfied} ctx=${ctxFp.slice(0, 8)} spentInv=$${investigativeSpentUsd(state).toFixed(4)}`,
-      storyTitle: input.card.title,
-      storySummary: input.card.snippet ?? "",
-      openQuestions: state.ledger.questions
-        .filter((q) => q.status === "open" || q.status === "partial")
-        .map((q) => ({
-          id: q.id,
-          text: q.text,
-          intent: q.intent,
-          status: q.status,
-          domainHints: q.domainHints,
-        })),
-      availableDocuments: [
-        ...(state.packet?.documents ?? []).map((d) => ({
-          id: String((d as { id?: string }).id ?? ""),
-          title: String((d as { title?: string }).title ?? ""),
-          url: String((d as { url?: string }).url ?? ""),
-          publisher: String((d as { publisher?: string }).publisher ?? ""),
-          sourceClass: String((d as { sourceClass?: string }).sourceClass ?? ""),
-        })),
-        ...investigativeContext.candidateSources
-          .filter((c) => !state.intakenIds.includes(c.id))
-          .map((c) => ({
-            id: c.id,
-            title: c.title,
-            url: c.url,
-            publisher: c.publisher,
-            sourceClass: c.sourceClass,
-          })),
-      ],
-      lastTool: state.lastTool,
-      investigativeContext,
-      budgetPolicy,
+    // Enforce stage + combined inference capacity BEFORE every director invocation.
+    const researchSnap = stageBudgets.snapshot("research");
+    const directorEst = input.combinedBudget
+      ? input.combinedBudget.estimateInferenceReserve({
+          system: "lab_v3_research_director",
+          user: JSON.stringify({
+            turn,
+            storyId: input.brief.storyId,
+            remQ: gate.remQueries,
+          }),
+          numPredict: 400,
+        })
+      : Math.min(0.01, researchSnap.remInferenceUsd);
+    const directorBlocked = stageBudgets.assertAllow("research", "inference", {
+      estimatedInferenceUsd: directorEst,
     });
+    if (directorBlocked) {
+      notes.push(`research_director_budget_blocked:${directorBlocked}`);
+      break;
+    }
+    let directorCombinedReserved = 0;
+    if (input.combinedBudget && directorEst > 0) {
+      try {
+        directorCombinedReserved = input.combinedBudget.reserve(
+          directorEst,
+          `lab_v3_research_director:${input.brief.storyId}:t${turn}`,
+        );
+      } catch (err) {
+        notes.push(
+          `research_director_combined_blocked:${err instanceof Error ? err.message : String(err)}`,
+        );
+        break;
+      }
+    }
+
+    let decision: Awaited<ReturnType<typeof input.director>>;
+    try {
+      decision = await input.director({
+        turn,
+        stateSummary: `v3_research remQ=${gate.remQueries} remTools=${gate.remToolCalls} diversityAttempted=${diversityAttempted} domainDiv=${gate.domainDiversitySatisfied} corr=${gate.corroborationSatisfied} ctx=${ctxFp.slice(0, 8)} spentInv=$${investigativeSpentUsd(state).toFixed(4)}`,
+        storyTitle: input.card.title,
+        storySummary: input.card.snippet ?? "",
+        openQuestions: state.ledger.questions
+          .filter((q) => q.status === "open" || q.status === "partial")
+          .map((q) => ({
+            id: q.id,
+            text: q.text,
+            intent: q.intent,
+            status: q.status,
+            domainHints: q.domainHints,
+          })),
+        availableDocuments: [
+          ...(state.packet?.documents ?? []).map((d) => ({
+            id: String((d as { id?: string }).id ?? ""),
+            title: String((d as { title?: string }).title ?? ""),
+            url: String((d as { url?: string }).url ?? ""),
+            publisher: String((d as { publisher?: string }).publisher ?? ""),
+            sourceClass: String((d as { sourceClass?: string }).sourceClass ?? ""),
+          })),
+          ...investigativeContext.candidateSources
+            .filter((c) => !state.intakenIds.includes(c.id))
+            .map((c) => ({
+              id: c.id,
+              title: c.title,
+              url: c.url,
+              publisher: c.publisher,
+              sourceClass: c.sourceClass,
+            })),
+        ],
+        lastTool: state.lastTool,
+        investigativeContext,
+        budgetPolicy,
+      });
+    } finally {
+      if (directorCombinedReserved > 0) {
+        input.combinedBudget?.release(directorCombinedReserved);
+      }
+    }
     if (!decision) {
       notes.push("director_null");
       break;

@@ -36,10 +36,14 @@ export {
   type RunLabV3PipelineInput,
 } from "./pipeline.js";
 export {
+  assessCorroborationFromIndependentSources,
+  chunkTextForSemanticVerify,
   lexicalDraftDiagnostics,
   verifyClaimsAgainstCitedEvidence,
   verifyHeadlineBodySemantically,
   verifyDraftAgainstCitedEvidence,
+  V3_BODY_SEMANTIC_CHUNK_CHARS,
+  type ClaimCorroborationFromSources,
   type ClaimEvidenceVerification,
   type HeadlineBodySemanticVerification,
   type LexicalDraftDiagnostics,

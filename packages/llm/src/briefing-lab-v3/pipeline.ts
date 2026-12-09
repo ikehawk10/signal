@@ -7,7 +7,6 @@ import {
   LAB_V3_DEFAULT_STAGE_BUDGETS,
   ClaimLedgerEntrySchema,
   EvidencePacketSchema,
-  assessClaimCorroboration,
   computeLabV2VerificationLabels,
   bodyPassesCompletenessGate,
   planLabV2Budget,
@@ -42,6 +41,7 @@ import {
   type LabV3Journalist,
 } from "./journalist.js";
 import {
+  assessCorroborationFromIndependentSources,
   lexicalDraftDiagnostics,
   verifyClaimsAgainstCitedEvidence,
   verifyHeadlineBodySemantically,
@@ -749,7 +749,10 @@ export async function runLabV3Pipeline(
     }
   }
 
-  const claimLedger: ClaimLedgerEntry[] = draft.claims.map((c) => {
+  // Corroboration from independently supported sources (not citation counts).
+  const claimLedger: ClaimLedgerEntry[] = [];
+  const corroborationHolds: string[] = [];
+  for (const c of draft.claims) {
     const assessment = claimEvidence.assessments.find((a) => a.claimId === c.id);
     const semanticOk =
       assessment == null
@@ -758,42 +761,59 @@ export async function runLabV3Pipeline(
           ? true
           : false;
     const lexicalOk = assessment?.lexicalOk ?? false;
-    const corroboration = assessClaimCorroboration({
-      claim: {
-        text: c.text,
-        sourceIds: c.sourceIds,
-        consequential: c.consequential,
-        epistemic: "attribution",
-      },
-      packet,
-      // Authoritative-primary only when semantic explicitly supported — never
-      // auto-promote a primary citation without claim-specific assessment.
-      allowAuthoritativePrimary: true,
-      semanticSupported: semanticOk,
-    });
+    const corr = c.consequential
+      ? await assessCorroborationFromIndependentSources({
+          claim: {
+            id: c.id,
+            text: c.text,
+            sourceIds: c.sourceIds,
+            consequential: c.consequential,
+          },
+          dossier,
+          packet,
+          assessor,
+        })
+      : {
+          mode: "none" as const,
+          independentGroupIds: [] as string[],
+          primaryDocIds: [] as string[],
+          supportingSourceIds: [] as string[],
+          perSource: [],
+        };
+    if (c.consequential && semanticOk === true && corr.mode === "none") {
+      corroborationHolds.push(
+        `corroboration_none:${c.id}:supporting=${corr.supportingSourceIds.length}`,
+      );
+    }
     const supported =
       c.consequential
-        ? semanticOk === true && c.sourceIds.length > 0
+        ? semanticOk === true &&
+          c.sourceIds.length > 0 &&
+          corr.mode !== "none"
         : lexicalOk && c.sourceIds.length > 0;
-    return ClaimLedgerEntrySchema.parse({
-      id: c.id,
-      text: c.text,
-      epistemic: "attribution",
-      consequential: c.consequential,
-      sourceIds: c.sourceIds,
-      corroboration,
-      verification: {
-        lexicalOk,
-        semanticOk,
-        class: supported
-          ? "attributed_statement"
-          : "unsupported",
-        disposition: supported ? "keep" : "flag",
-      },
-    });
-  });
+    claimLedger.push(
+      ClaimLedgerEntrySchema.parse({
+        id: c.id,
+        text: c.text,
+        epistemic: "attribution",
+        consequential: c.consequential,
+        sourceIds: c.sourceIds,
+        corroboration: {
+          mode: corr.mode,
+          independentGroupIds: corr.independentGroupIds,
+          primaryDocIds: corr.primaryDocIds,
+        },
+        verification: {
+          lexicalOk,
+          semanticOk,
+          class: supported ? "attributed_statement" : "unsupported",
+          disposition: supported ? "keep" : "flag",
+        },
+      }),
+    );
+  }
 
-  const holdParts: string[] = [];
+  const holdParts: string[] = [...corroborationHolds];
   if (!claimEvidence.ok) {
     holdParts.push(...claimEvidence.errors.map((e) => `claim_evidence:${e}`));
   }

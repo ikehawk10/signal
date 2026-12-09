@@ -270,4 +270,52 @@ describe("Lab V3 adversarial verification gates", () => {
       /journalism_budget_exhausted|inference/i,
     );
   });
+
+  it("blocks research director when stage inference budget is exhausted before the call", async () => {
+    const { card, slateItem } = nvidiaCardAndSlate();
+    const brief = buildLabV3ResearchBrief({ card, slateItem });
+    const stageBudgets = new LabV3StageBudgetTracker({
+      ...LAB_V3_DEFAULT_STAGE_BUDGETS,
+      research: {
+        ...LAB_V3_DEFAULT_STAGE_BUDGETS.research,
+        maxInferenceUsd: 0,
+        maxToolCalls: 4,
+        maxQueries: 2,
+        maxExtracts: 1,
+        maxDurationMs: 60_000,
+        reservedUsd: 0,
+      },
+    });
+    const { runLabV3ResearchStage, createScriptedV3Researcher } = await import(
+      "./index.js"
+    );
+    const { FixtureResearchProvider } = await import(
+      "../research/providers/fixture.js"
+    );
+    const research = await runLabV3ResearchStage({
+      card,
+      slateItem,
+      brief,
+      provider: new FixtureResearchProvider({ documents: [] }),
+      director: createScriptedV3Researcher([
+        {
+          tool: "stop",
+          args: {
+            decision: "hold",
+            rationale: "should not run — budget blocked first",
+            unresolvedQuestionIds: [],
+          },
+        },
+      ]),
+      stageBudgets,
+      maxQueries: 2,
+      maxExtracts: 1,
+      maxToolCalls: 4,
+    });
+    expect(
+      research.notes.some((n) =>
+        n.includes("research_director_budget_blocked"),
+      ),
+    ).toBe(true);
+  });
 });
