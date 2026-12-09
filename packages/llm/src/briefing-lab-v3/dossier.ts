@@ -13,6 +13,7 @@ import {
 } from "@signal/domain";
 import { normalizeRetrievalUrl } from "../briefing-lab-v2/lifecycle.js";
 import type { LabV2HostState } from "../briefing-lab-v2/tool-host.js";
+import { unwrapCanonicalSourceText } from "./source-text.js";
 
 export type RetainedExtract = {
   id: string;
@@ -62,7 +63,7 @@ function asDoc(input: {
   questionIds?: string[];
 }): LabV3DossierDocument {
   const url = input.url;
-  const excerpt = (input.excerpt ?? "").slice(0, 8000);
+  const excerpt = unwrapCanonicalSourceText(input.excerpt ?? "").slice(0, 8000);
   return {
     id: input.id,
     url,
@@ -99,7 +100,7 @@ function mergeDoc(
         : existing.provenance;
   return {
     ...existing,
-    excerpt: richerExcerpt.slice(0, 8000),
+    excerpt: unwrapCanonicalSourceText(richerExcerpt).slice(0, 8000),
     quotations: [
       ...new Set([...(existing.quotations ?? []), ...(incoming.quotations ?? [])]),
     ].slice(0, 8),

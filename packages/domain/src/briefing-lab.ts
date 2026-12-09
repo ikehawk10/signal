@@ -518,6 +518,11 @@ export const LabResultSchema = z.object({
       .optional(),
     /** Lab research engine used for this run (default v1). */
     researchEngine: z.enum(["v1", "v2", "v3"]).default("v1"),
+    /**
+     * V3 per-story stage traces, costs, and dossier provenance diagnostics.
+     * Metadata only — never includes model I/O or raw source bodies.
+     */
+    v3DiagnosticsByStory: z.record(z.string(), z.unknown()).optional(),
   }),
   slate: LabSlateSchema,
   stories: z.array(LabStorySchema),

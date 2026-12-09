@@ -26,7 +26,12 @@ import {
   type LabV2HostState,
 } from "../briefing-lab-v2/index.js";
 import type { ContentExtractPort } from "../briefing-lab-v2/extract.js";
+import {
+  scoreTextRelevance,
+  tokenizeForRelevance,
+} from "../briefing-lab-v2/director-context.js";
 import type { LabCombinedBudget } from "../briefing-lab-budget.js";
+import type { ResearchBudgetTracker } from "../research/budgets.js";
 import {
   assessResearchExitGate,
   recordDiversityAttemptFromSearchArgs,
@@ -34,6 +39,7 @@ import {
 } from "./diversity.js";
 import type { RetainedExtract } from "./dossier.js";
 import { LabV3StageBudgetTracker } from "./stage-budget.js";
+import { unwrapCanonicalSourceText } from "./source-text.js";
 
 export type LabV3ResearchStageResult = {
   state: LabV2HostState;
@@ -99,6 +105,13 @@ export async function runLabV3ResearchStage(input: {
   maxExtracts?: number;
   investigativeHeadroomUsd?: number;
   combinedBudget?: LabCombinedBudget;
+  /** Durable search/extract budget — must settle the unified ledger. */
+  budget?: ResearchBudgetTracker;
+  /**
+   * Override provider id for reserve estimates (tests may use fixture bodies
+   * with tavily-shaped worst-case reserves).
+   */
+  providerId?: string;
   stageBudgets?: LabV3StageBudgetTracker;
   onInferenceSpend?: (usd: number) => void;
 }): Promise<LabV3ResearchStageResult> {
@@ -132,6 +145,8 @@ export async function runLabV3ResearchStage(input: {
 
   const host = new LabV2ToolHost(state, {
     provider: input.provider,
+    providerId: input.providerId ?? input.provider.id,
+    budget: input.budget,
     maxQueries,
     maxExtracts,
     extractAdapter: input.extractAdapter,
@@ -290,23 +305,88 @@ export async function runLabV3ResearchStage(input: {
         notes.push(
           `research_exit_blocked:${gate.reasonBlocked}:forced_continue=${forcedContinueCount}`,
         );
-        tool = "search_web";
-        const corr = input.brief.objectives.find(
-          (o) => o.intent === "independent_corroboration",
+
+        // Prefer protected assessment capacity, then promising extracts, then diversity search.
+        const unevaluated = input.brief.objectives.find((obj) => {
+          const attempt = objectiveAttempts.get(obj.questionId);
+          return !attempt || attempt.evaluateAttempts < 1;
+        });
+        const needle = tokenizeForRelevance(
+          [
+            input.card.title,
+            input.card.snippet ?? "",
+            ...input.brief.objectives.map((o) => o.text),
+          ].join(" "),
         );
-        args = {
-          query:
-            corr?.text?.slice(0, 160) ||
-            `${input.card.title} independent corroboration`,
-          questionIds: corr
-            ? [corr.questionId]
-            : [input.brief.objectives[0]!.questionId],
-          includeDomains: corr?.domainHints?.length
-            ? corr.domainHints
-            : ["reuters.com", "apnews.com", "nytimes.com"],
-          excludeDomains: ["senate.gov", "congress.gov"],
-          maxResults: 5,
-        };
+        const promisingUnextracted = [...state.candidates.values()]
+          .filter((c) => !c.extractedBody)
+          .map((c) => ({
+            cand: c,
+            score: scoreTextRelevance(
+              `${c.title} ${c.rawSnippet || c.snippet}`,
+              needle,
+            ),
+          }))
+          .filter((r) => r.score >= 0.08)
+          .sort((a, b) => b.score - a.score);
+
+        if (unevaluated && gate.remToolCalls > 0) {
+          tool = "evaluate_evidence";
+          const supporting = [...state.candidates.values()]
+            .filter((c) => c.extractedBody || state.intakenIds.includes(c.id))
+            .slice(0, 4)
+            .map((c) => c.id);
+          args = {
+            questionId: unevaluated.questionId,
+            status: supporting.length > 0 ? "partial" : "unanswerable",
+            supportingDocIds: supporting,
+            rationale:
+              supporting.length > 0
+                ? "Host-forced evidence assessment before research exit."
+                : "resources_exhausted_before_evidence_assessment:no_retained_support",
+            nextHint:
+              supporting.length > 0
+                ? "Continue only if another objective lacks assessment."
+                : "No further extract capacity or candidates.",
+          };
+        } else if (
+          promisingUnextracted.length > 0 &&
+          gate.remExtracts > 0 &&
+          gate.remToolCalls > 0
+        ) {
+          const target = promisingUnextracted[0]!.cand;
+          tool = "extract_content";
+          args = {
+            url: target.url,
+            questionIds: [
+              input.brief.objectives.find(
+                (o) => o.intent === "independent_corroboration",
+              )?.questionId ?? input.brief.objectives[0]!.questionId,
+            ],
+            maxChars: 8000,
+          };
+          notes.push(
+            `forced_extract_promising:${target.id}:score=${promisingUnextracted[0]!.score.toFixed(3)}`,
+          );
+        } else {
+          tool = "search_web";
+          const corr = input.brief.objectives.find(
+            (o) => o.intent === "independent_corroboration",
+          );
+          args = {
+            query:
+              corr?.text?.slice(0, 160) ||
+              `${input.card.title} independent corroboration`,
+            questionIds: corr
+              ? [corr.questionId]
+              : [input.brief.objectives[0]!.questionId],
+            includeDomains: corr?.domainHints?.length
+              ? corr.domainHints
+              : ["reuters.com", "apnews.com", "nytimes.com"],
+            excludeDomains: ["senate.gov", "congress.gov"],
+            maxResults: 5,
+          };
+        }
       } else if (stopDecision === "complete" || stopDecision === "hold") {
         state.stopped = true;
         toolTraceSummaries.push(`stop:${stopDecision}`);
@@ -423,12 +503,13 @@ export async function runLabV3ResearchStage(input: {
       const cand = [...state.candidates.values()].find(
         (c) => normalizeRetrievalUrl(c.url) === key,
       );
-      const excerpt =
+      const excerpt = unwrapCanonicalSourceText(
         cand?.extractedBody ||
-        String(
-          (result.diagnostics as { excerpt?: string } | undefined)?.excerpt ??
-            "",
-        );
+          String(
+            (result.diagnostics as { excerpt?: string } | undefined)?.excerpt ??
+              "",
+          ),
+      );
       const qids = Array.isArray(args.questionIds)
         ? (args.questionIds as string[])
         : [];
@@ -456,7 +537,7 @@ export async function runLabV3ResearchStage(input: {
         publisher: cand.publisher,
         sourceClass: cand.sourceClass,
         independenceGroup: cand.independenceGroup,
-        excerpt: cand.extractedBody.slice(0, 8000),
+        excerpt: unwrapCanonicalSourceText(cand.extractedBody).slice(0, 8000),
         quotations: prev?.quotations ?? [],
         questionIds: prev?.questionIds ?? [],
       });
@@ -468,6 +549,21 @@ export async function runLabV3ResearchStage(input: {
     turn += 1;
   }
 
+  // Stamp explicit unresolved reasons when capacity ended before assessment.
+  const remToolsAtExit = Math.max(0, maxToolCalls - state.toolCalls);
+  for (const obj of input.brief.objectives) {
+    const q = state.ledger.questions.find((x) => x.id === obj.questionId);
+    const attempt = objectiveAttempts.get(obj.questionId);
+    if (!q) continue;
+    if (attempt && attempt.evaluateAttempts > 0) continue;
+    if (q.status === "answered") continue;
+    if (!q.rationale) {
+      q.rationale =
+        remToolsAtExit <= 0
+          ? "resources_exhausted_before_evidence_assessment"
+          : "no_evidence_assessment_before_research_exit";
+    }
+  }
   const finalGate = assessResearchExitGate({
     brief: input.brief,
     state,

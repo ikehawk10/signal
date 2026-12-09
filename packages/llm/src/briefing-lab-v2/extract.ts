@@ -47,13 +47,16 @@ export interface ContentExtractPort {
   extract(req: ExtractRequest): Promise<ExtractResult>;
 }
 
-function wrapBody(url: string, body: string, maxChars: number): string {
-  const trimmed = body.slice(0, maxChars);
+/**
+ * Wrap already-bounded canonical body for LLM entry.
+ * Never slice the wrapped result — end markers must remain intact.
+ */
+function wrapBody(url: string, body: string): string {
   const wrapped = wrapRetrievedDocument({
     label: `extracted:${url}`,
-    body: trimmed,
+    body,
     allowedUrls: [url],
-    maxLen: maxChars,
+    maxLen: Math.max(body.length, 1),
   });
   return `${RETRIEVED_CONTENT_HARD_RULES.join("\n")}\n\n${wrapped}`;
 }
@@ -122,7 +125,7 @@ export class MockContentExtractAdapter implements ContentExtractPort {
       costUsd,
       billed: costUsd > 0,
       warnings: [],
-      wrappedBody: wrapBody(req.url, body, req.maxChars),
+      wrappedBody: wrapBody(req.url, body),
       providerId: this.id,
     };
   }
@@ -257,7 +260,7 @@ export class TavilyExtractAdapter implements ContentExtractPort {
         costUsd,
         billed: costUsd > 0,
         warnings,
-        wrappedBody: wrapBody(req.url, body, req.maxChars),
+        wrappedBody: wrapBody(req.url, body),
         providerId: this.id,
       };
     } catch (err) {
