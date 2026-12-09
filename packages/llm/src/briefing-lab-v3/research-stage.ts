@@ -1,39 +1,57 @@
 /**
  * V3 Research stage — bounded agentic loop reusing LabV2ToolHost.
  * write_narrative is banned here; journalism is a later dedicated stage.
- * Host refuses research-complete while diversity gate fails and remQ>0.
+ * Host refuses research-complete while diversity/corr gates fail and remQ>0.
+ * Director receives evidence-aware investigative context (PR #37).
  */
-import type {
-  LabCandidateCard,
-  LabSlateItem,
-  LabV3ResearchBrief,
-  ResearchProvider,
+import {
+  LAB_V3_DEFAULT_STAGE_BUDGETS,
+  type LabCandidateCard,
+  type LabSlateItem,
+  type LabV3ResearchBrief,
+  type ResearchProvider,
 } from "@signal/domain";
 import {
-  LAB_V2_BOUNDS,
   LabV2ToolHost,
+  buildDirectorBudgetPolicy,
+  buildLabV2DirectorContext,
   createInitialHostState,
+  defaultLifecycleBounds,
+  investigativeSpentUsd,
+  labV2DirectorContextFingerprint,
+  normalizeRetrievalUrl,
+  resolveLifecyclePhase,
   type LabV2AgentDirector,
   type LabV2AgentTurn,
   type LabV2HostState,
 } from "../briefing-lab-v2/index.js";
 import type { ContentExtractPort } from "../briefing-lab-v2/extract.js";
-import { normalizeRetrievalUrl } from "../briefing-lab-v2/lifecycle.js";
+import type { LabCombinedBudget } from "../briefing-lab-budget.js";
 import {
   assessResearchExitGate,
   recordDiversityAttemptFromSearchArgs,
+  type ObjectiveAttemptRecord,
 } from "./diversity.js";
 import type { RetainedExtract } from "./dossier.js";
-import { LAB_V3_DEFAULT_STAGE_BUDGETS } from "@signal/domain";
+import { LabV3StageBudgetTracker } from "./stage-budget.js";
 
 export type LabV3ResearchStageResult = {
   state: LabV2HostState;
   retainedExtracts: Map<string, RetainedExtract>;
   diversityAttempted: boolean;
   diversitySatisfied: boolean;
+  corroborationSatisfied: boolean;
   forcedContinueCount: number;
   toolTraceSummaries: string[];
   notes: string[];
+  unresolvedReasons: string[];
+  stageSpend: {
+    searchUsd: number;
+    extractUsd: number;
+    inferenceUsd: number;
+    spentUsd: number;
+    reservedUsd: number;
+  };
 };
 
 const RESEARCH_TOOLS = new Set([
@@ -45,6 +63,27 @@ const RESEARCH_TOOLS = new Set([
   "evaluate_evidence",
   "stop",
 ]);
+
+function touchObjective(
+  map: Map<string, ObjectiveAttemptRecord>,
+  questionId: string,
+  intent: ObjectiveAttemptRecord["intent"],
+  kind: "search" | "extract" | "evaluate",
+  rationale?: string,
+) {
+  const cur = map.get(questionId) ?? {
+    questionId,
+    intent,
+    searchAttempts: 0,
+    extractAttempts: 0,
+    evaluateAttempts: 0,
+  };
+  if (kind === "search") cur.searchAttempts += 1;
+  if (kind === "extract") cur.extractAttempts += 1;
+  if (kind === "evaluate") cur.evaluateAttempts += 1;
+  if (rationale) cur.lastRationale = rationale.slice(0, 240);
+  map.set(questionId, cur);
+}
 
 export async function runLabV3ResearchStage(input: {
   card: LabCandidateCard;
@@ -58,11 +97,17 @@ export async function runLabV3ResearchStage(input: {
   maxQueries?: number;
   maxToolCalls?: number;
   maxExtracts?: number;
+  investigativeHeadroomUsd?: number;
+  combinedBudget?: LabCombinedBudget;
+  stageBudgets?: LabV3StageBudgetTracker;
+  onInferenceSpend?: (usd: number) => void;
 }): Promise<LabV3ResearchStageResult> {
   const budgets = LAB_V3_DEFAULT_STAGE_BUDGETS.research;
   const maxQueries = input.maxQueries ?? budgets.maxQueries;
   const maxToolCalls = input.maxToolCalls ?? budgets.maxToolCalls;
   const maxExtracts = input.maxExtracts ?? budgets.maxExtracts;
+  const stageBudgets = input.stageBudgets ?? new LabV3StageBudgetTracker();
+  stageBudgets.start("research");
 
   const state = createInitialHostState({
     storyId: input.card.id,
@@ -71,7 +116,6 @@ export async function runLabV3ResearchStage(input: {
     topics: input.card.topics ?? [],
     slateObjectives: input.slateItem.researchObjectives ?? [],
   });
-  // Seed questions from brief so ledger matches durable objectives.
   state.ledger.questions = input.brief.objectives.map((o) => ({
     id: o.questionId,
     text: o.text,
@@ -93,11 +137,12 @@ export async function runLabV3ResearchStage(input: {
     extractAdapter: input.extractAdapter,
     allowPaidSearch: input.allowPaidSearch,
     allowPaidExtract: input.allowPaidExtract,
-    primaryMode: "fixture",
-    investigativeHeadroomUsd: 0.5,
+    primaryMode: input.allowPaidSearch ? "live" : "fixture",
+    investigativeHeadroomUsd: input.investigativeHeadroomUsd ?? 0.5,
   });
 
   const retainedExtracts = new Map<string, RetainedExtract>();
+  const objectiveAttempts = new Map<string, ObjectiveAttemptRecord>();
   let diversityAttempted = false;
   let forcedContinueCount = 0;
   const notes: string[] = [];
@@ -106,6 +151,25 @@ export async function runLabV3ResearchStage(input: {
   let turn = 0;
   while (turn < maxToolCalls + 2 && !state.stopped && !state.holdReason) {
     if (state.toolCalls >= maxToolCalls) break;
+    const durationBlock = stageBudgets.assertAllow("research", "none");
+    if (durationBlock?.includes("duration_exhausted")) {
+      notes.push(durationBlock);
+      break;
+    }
+
+    const lifecycle = defaultLifecycleBounds({
+      maxToolCalls,
+      maxQueries,
+      maxExtracts,
+      investigativeHeadroomUsd: input.investigativeHeadroomUsd ?? 0.5,
+      combinedRemainingUsd: input.combinedBudget
+        ? input.combinedBudget.remainingUsd()
+        : null,
+    });
+    state.phase = resolveLifecyclePhase(state, lifecycle);
+    const budgetPolicy = buildDirectorBudgetPolicy(state, lifecycle);
+    const investigativeContext = buildLabV2DirectorContext(state);
+    const ctxFp = labV2DirectorContextFingerprint(investigativeContext);
 
     const gate = assessResearchExitGate({
       brief: input.brief,
@@ -114,11 +178,12 @@ export async function runLabV3ResearchStage(input: {
       maxExtracts,
       maxToolCalls,
       diversityAttempted,
+      objectiveAttempts,
     });
 
     const decision = await input.director({
       turn,
-      stateSummary: `v3_research remQ=${gate.remQueries} remTools=${gate.remToolCalls} diversityAttempted=${diversityAttempted} diversitySatisfied=${gate.diversitySatisfied}`,
+      stateSummary: `v3_research remQ=${gate.remQueries} remTools=${gate.remToolCalls} diversityAttempted=${diversityAttempted} domainDiv=${gate.domainDiversitySatisfied} corr=${gate.corroborationSatisfied} ctx=${ctxFp.slice(0, 8)} spentInv=$${investigativeSpentUsd(state).toFixed(4)}`,
       storyTitle: input.card.title,
       storySummary: input.card.snippet ?? "",
       openQuestions: state.ledger.questions
@@ -138,15 +203,19 @@ export async function runLabV3ResearchStage(input: {
           publisher: String((d as { publisher?: string }).publisher ?? ""),
           sourceClass: String((d as { sourceClass?: string }).sourceClass ?? ""),
         })),
-        ...[...state.candidates.values()].map((c) => ({
-          id: c.id,
-          title: c.title,
-          url: c.url,
-          publisher: c.publisher,
-          sourceClass: c.sourceClass,
-        })),
+        ...investigativeContext.candidateSources
+          .filter((c) => !state.intakenIds.includes(c.id))
+          .map((c) => ({
+            id: c.id,
+            title: c.title,
+            url: c.url,
+            publisher: c.publisher,
+            sourceClass: c.sourceClass,
+          })),
       ],
       lastTool: state.lastTool,
+      investigativeContext,
+      budgetPolicy,
     });
     if (!decision) {
       notes.push("director_null");
@@ -172,7 +241,6 @@ export async function runLabV3ResearchStage(input: {
       continue;
     }
 
-    // Diversity gate: refuse premature stop/complete while resources remain.
     if (tool === "stop") {
       const stopDecision = String(args.decision ?? "hold");
       if (!gate.mayCompleteResearch) {
@@ -180,7 +248,6 @@ export async function runLabV3ResearchStage(input: {
         notes.push(
           `research_exit_blocked:${gate.reasonBlocked}:forced_continue=${forcedContinueCount}`,
         );
-        // Force a diversity-oriented search instead of exiting.
         tool = "search_web";
         const corr = input.brief.objectives.find(
           (o) => o.intent === "independent_corroboration",
@@ -189,7 +256,9 @@ export async function runLabV3ResearchStage(input: {
           query:
             corr?.text?.slice(0, 160) ||
             `${input.card.title} independent corroboration`,
-          questionIds: corr ? [corr.questionId] : [input.brief.objectives[0]!.questionId],
+          questionIds: corr
+            ? [corr.questionId]
+            : [input.brief.objectives[0]!.questionId],
           includeDomains: corr?.domainHints?.length
             ? corr.domainHints
             : ["reuters.com", "apnews.com", "nytimes.com"],
@@ -197,14 +266,28 @@ export async function runLabV3ResearchStage(input: {
           maxResults: 5,
         };
       } else if (stopDecision === "complete" || stopDecision === "hold") {
-        // Research-stage stop means freeze research — not final story HOLD.
         state.stopped = true;
         toolTraceSummaries.push(`stop:${stopDecision}`);
         break;
       }
     }
 
+    if (tool === "rank_and_intake") {
+      const ids = (args.candidateIds as string[] | undefined) ?? [];
+      if (ids.includes("__ALL__") || ids.length === 0) {
+        args = { ...args, candidateIds: [...state.candidates.keys()] };
+      }
+    }
+
     if (tool === "search_web") {
+      const blocked = stageBudgets.assertAllow("research", "search", {
+        toolCall: true,
+        query: true,
+      });
+      if (blocked) {
+        notes.push(blocked);
+        break;
+      }
       if (
         recordDiversityAttemptFromSearchArgs({
           includeDomains: args.includeDomains as string[] | null,
@@ -212,23 +295,85 @@ export async function runLabV3ResearchStage(input: {
       ) {
         diversityAttempted = true;
       }
+      for (const qid of (args.questionIds as string[] | undefined) ?? []) {
+        const q = state.ledger.questions.find((x) => x.id === qid);
+        touchObjective(
+          objectiveAttempts,
+          qid,
+          (q?.intent ?? "dated_fact") as ObjectiveAttemptRecord["intent"],
+          "search",
+        );
+      }
     }
 
-    if (tool === "rank_and_intake") {
-      const ids = (args.candidateIds as string[] | undefined) ?? [];
-      if (ids.includes("__ALL__") || ids.length === 0) {
-        args = {
-          ...args,
-          candidateIds: [...state.candidates.keys()],
-        };
+    if (tool === "extract_content") {
+      const blocked = stageBudgets.assertAllow("research", "extract", {
+        toolCall: true,
+        extract: true,
+      });
+      if (blocked) {
+        notes.push(blocked);
+        break;
+      }
+      for (const qid of (args.questionIds as string[] | undefined) ?? []) {
+        const q = state.ledger.questions.find((x) => x.id === qid);
+        touchObjective(
+          objectiveAttempts,
+          qid,
+          (q?.intent ?? "dated_fact") as ObjectiveAttemptRecord["intent"],
+          "extract",
+        );
+      }
+    }
+
+    if (tool === "evaluate_evidence") {
+      const qid = String(args.questionId ?? "");
+      const q = state.ledger.questions.find((x) => x.id === qid);
+      touchObjective(
+        objectiveAttempts,
+        qid || "unknown",
+        (q?.intent ?? "dated_fact") as ObjectiveAttemptRecord["intent"],
+        "evaluate",
+        String(args.rationale ?? ""),
+      );
+    }
+
+    if (tool !== "search_web" && tool !== "extract_content") {
+      const blocked = stageBudgets.assertAllow("research", "none", {
+        toolCall: true,
+      });
+      if (blocked && tool !== "stop") {
+        notes.push(blocked);
+        break;
       }
     }
 
     const result = await host.execute(tool as never, args);
     toolTraceSummaries.push(
-      `${tool}:${result.ok ? "ok" : "fail"}:${(result.warnings ?? []).join(",")}`
-        .slice(0, 160),
+      `${tool}:${result.ok ? "ok" : "fail"}:${(result.warnings ?? []).join(",")}`.slice(
+        0,
+        160,
+      ),
     );
+
+    const billed = Number(result.costUsd ?? 0);
+    if (tool === "search_web") {
+      stageBudgets.record("research", {
+        kind: "search",
+        usd: billed,
+        toolCall: true,
+        query: true,
+      });
+    } else if (tool === "extract_content") {
+      stageBudgets.record("research", {
+        kind: "extract",
+        usd: billed,
+        toolCall: true,
+        extract: true,
+      });
+    } else {
+      stageBudgets.record("research", { kind: "none", toolCall: true });
+    }
 
     if (tool === "extract_content" && result.ok) {
       const url = String(args.url ?? "");
@@ -242,6 +387,9 @@ export async function runLabV3ResearchStage(input: {
           (result.diagnostics as { excerpt?: string } | undefined)?.excerpt ??
             "",
         );
+      const qids = Array.isArray(args.questionIds)
+        ? (args.questionIds as string[])
+        : [];
       retainedExtracts.set(key, {
         id: cand?.id ?? `extract:${key.slice(0, 24)}`,
         url,
@@ -250,23 +398,15 @@ export async function runLabV3ResearchStage(input: {
         sourceClass: cand?.sourceClass ?? "secondary",
         independenceGroup: cand?.independenceGroup ?? "unknown",
         excerpt: excerpt.slice(0, 8000),
-        questionIds: Array.isArray(args.questionIds)
-          ? (args.questionIds as string[])
-          : [],
+        quotations: [],
+        questionIds: qids,
       });
-      // Also retain from candidate map after host mutation.
-      if (cand?.extractedBody) {
-        retainedExtracts.set(key, {
-          ...retainedExtracts.get(key)!,
-          excerpt: cand.extractedBody.slice(0, 8000),
-        });
-      }
     }
 
-    // After extract, prefer retaining host candidate extracted bodies.
     for (const cand of state.candidates.values()) {
       if (!cand.extractedBody) continue;
       const key = normalizeRetrievalUrl(cand.url);
+      const prev = retainedExtracts.get(key);
       retainedExtracts.set(key, {
         id: cand.id,
         url: cand.url,
@@ -275,18 +415,17 @@ export async function runLabV3ResearchStage(input: {
         sourceClass: cand.sourceClass,
         independenceGroup: cand.independenceGroup,
         excerpt: cand.extractedBody.slice(0, 8000),
-        questionIds: [],
+        quotations: prev?.quotations ?? [],
+        questionIds: prev?.questionIds ?? [],
       });
     }
 
     if (forcedContinueCount >= 3 && tool === "search_web") {
-      // Avoid infinite force loops in pathological directors.
       notes.push("diversity_force_cap_reached");
     }
     turn += 1;
   }
 
-  // Clear research-stage stop flag so later stages aren't confused with story HOLD.
   const finalGate = assessResearchExitGate({
     brief: input.brief,
     state,
@@ -294,23 +433,34 @@ export async function runLabV3ResearchStage(input: {
     maxExtracts,
     maxToolCalls,
     diversityAttempted,
+    objectiveAttempts,
   });
   state.stopped = false;
   state.holdReason = undefined;
   state.directorHold = undefined;
 
+  const spend = stageBudgets.snapshot("research");
   return {
     state,
     retainedExtracts,
     diversityAttempted,
     diversitySatisfied: finalGate.diversitySatisfied,
+    corroborationSatisfied: finalGate.corroborationSatisfied,
     forcedContinueCount,
     toolTraceSummaries,
     notes,
+    unresolvedReasons: finalGate.unresolvedReasons,
+    stageSpend: {
+      searchUsd: spend.searchUsd,
+      extractUsd: spend.extractUsd,
+      inferenceUsd: spend.inferenceUsd,
+      spentUsd: spend.spentUsd,
+      reservedUsd: spend.reservedUsd,
+    },
   };
 }
 
-/** Scripted researcher for offline STRUCTURAL tests. */
+/** Scripted researcher for offline STRUCTURAL tests only. */
 export function createScriptedV3Researcher(
   turns: LabV2AgentTurn[],
 ): LabV2AgentDirector {

@@ -8,6 +8,7 @@ export {
   assessResearchExitGate,
   recordDiversityAttemptFromSearchArgs,
   type DiversitySnapshot,
+  type ObjectiveAttemptRecord,
 } from "./diversity.js";
 export {
   buildLabV3EvidenceDossier,
@@ -21,6 +22,10 @@ export {
   type LabV3Journalist,
 } from "./journalist.js";
 export {
+  createLlmJournalist,
+  type CreateLlmJournalistOptions,
+} from "./llm-journalist.js";
+export {
   createScriptedV3Researcher,
   runLabV3ResearchStage,
   type LabV3ResearchStageResult,
@@ -31,6 +36,14 @@ export {
   type RunLabV3PipelineInput,
 } from "./pipeline.js";
 export {
+  verifyDraftAgainstCitedEvidence,
+  type DraftEvidenceVerification,
+} from "./verify.js";
+export {
+  LabV3StageBudgetTracker,
+  type StageBudgetSnapshot,
+} from "./stage-budget.js";
+export {
   createOllamaLabV3Journalist,
   runOllamaJournalistOnDossier,
 } from "./ollama-journalist.js";
@@ -38,6 +51,8 @@ export {
   nvidiaCardAndSlate,
   nvidiaExtractFixtures,
   nvidiaFixtureDocuments,
+  loadNvidiaArtifactFixtures,
+  buildFrozenDossierFromArtifact,
   NVIDIA_STORY_ID,
   WARREN_QUESTIONING_URL,
   WARREN_OPENING_URL,

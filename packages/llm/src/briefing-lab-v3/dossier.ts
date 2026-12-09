@@ -1,6 +1,7 @@
 /**
  * V3 Evidence Dossier — freeze research outputs with retention of extracted docs
  * even when not selected for packet intake (post38 Warren-questioning failure mode).
+ * Preserves richer extracts, question associations, quotations, and contradictions.
  */
 import { createHash } from "node:crypto";
 import {
@@ -21,6 +22,7 @@ export type RetainedExtract = {
   sourceClass: string;
   independenceGroup: string;
   excerpt: string;
+  quotations: string[];
   questionIds: string[];
 };
 
@@ -37,6 +39,16 @@ function briefFingerprint(brief: LabV3ResearchBrief): string {
     .slice(0, 16);
 }
 
+function extractQuotations(excerpt: string): string[] {
+  const out: string[] = [];
+  const re = /[“"]([^”"]{12,280})[”"]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(excerpt)) && out.length < 6) {
+    out.push(m[1]!.trim());
+  }
+  return out;
+}
+
 function asDoc(input: {
   id: string;
   url: string;
@@ -50,6 +62,7 @@ function asDoc(input: {
   questionIds?: string[];
 }): LabV3DossierDocument {
   const url = input.url;
+  const excerpt = (input.excerpt ?? "").slice(0, 8000);
   return {
     id: input.id,
     url,
@@ -58,83 +71,171 @@ function asDoc(input: {
     sourceClass: input.sourceClass ?? "secondary",
     independenceGroup: input.independenceGroup ?? "unknown",
     domainFamily: domainFamilyFromUrl(url),
-    excerpt: (input.excerpt ?? "").slice(0, 4000),
-    quotations: input.quotations ?? [],
+    excerpt,
+    quotations:
+      input.quotations && input.quotations.length > 0
+        ? input.quotations
+        : extractQuotations(excerpt),
     provenance: input.provenance,
     questionIds: input.questionIds ?? [],
   };
 }
 
+function mergeDoc(
+  existing: LabV3DossierDocument,
+  incoming: LabV3DossierDocument,
+): LabV3DossierDocument {
+  const richerExcerpt =
+    incoming.excerpt.length > existing.excerpt.length
+      ? incoming.excerpt
+      : existing.excerpt;
+  const provenance =
+    existing.provenance === "packet_intake" ||
+    incoming.provenance === "packet_intake"
+      ? ("packet_intake" as const)
+      : existing.provenance === "extracted_retained" ||
+          incoming.provenance === "extracted_retained"
+        ? ("extracted_retained" as const)
+        : existing.provenance;
+  return {
+    ...existing,
+    excerpt: richerExcerpt.slice(0, 8000),
+    quotations: [
+      ...new Set([...(existing.quotations ?? []), ...(incoming.quotations ?? [])]),
+    ].slice(0, 8),
+    questionIds: [
+      ...new Set([...(existing.questionIds ?? []), ...(incoming.questionIds ?? [])]),
+    ],
+    provenance,
+    title: existing.title || incoming.title,
+    publisher: existing.publisher || incoming.publisher,
+  };
+}
+
+function detectContradictions(docs: LabV3DossierDocument[]): string[] {
+  const texts = docs.map((d) => `${d.title} ${d.excerpt}`.toLowerCase());
+  const out: string[] = [];
+  const hasBelief = texts.some((t) => /\bbelieve[sd]?\b/.test(t));
+  const hasProofDenial = texts.some(
+    (t) => /no (evidence|proof)|denied|denying/.test(t),
+  );
+  const hasSmugglingAssert = texts.some(
+    (t) => /are being smuggled|smuggling confirmed/.test(t),
+  );
+  if (hasBelief && hasProofDenial) {
+    out.push(
+      "Belief that smuggling occurs coexists with denial of proof of a named diversion — treat as unresolved, not confirmed diversion.",
+    );
+  }
+  if (hasSmugglingAssert && hasProofDenial) {
+    out.push(
+      "Absolute smuggling wording conflicts with denial-of-proof language across retained sources.",
+    );
+  }
+  return out;
+}
+
 /**
  * Build dossier from host state + retained extracts map.
  * Packet docs and extracted-but-not-intaken docs are both preserved.
+ * When a document is already intaken, richer extracted content still merges in.
  */
 export function buildLabV3EvidenceDossier(input: {
   brief: LabV3ResearchBrief;
   state: LabV2HostState;
   retainedExtracts: Map<string, RetainedExtract>;
   researchNotes?: string[];
+  unresolvedReasons?: string[];
 }): LabV3EvidenceDossier {
   const byKey = new Map<string, LabV3DossierDocument>();
 
   const packetDocs = input.state.packet?.documents ?? [];
+  const packetExcerpts = new Map(
+    (input.state.packet?.excerpts ?? []).map((e) => [
+      e.sourceDocumentId,
+      e.text,
+    ]),
+  );
+
   for (const d of packetDocs) {
     const url = String((d as { url?: string }).url ?? "");
     if (!url) continue;
     const key = normalizeRetrievalUrl(url);
+    const id = String((d as { id?: string }).id ?? key);
+    const packetExcerpt = String(
+      packetExcerpts.get(id) ??
+        (d as { excerpt?: string }).excerpt ??
+        "",
+    );
     byKey.set(
       key,
       asDoc({
-        id: String((d as { id?: string }).id ?? key),
+        id,
         url,
         title: String((d as { title?: string }).title ?? ""),
         publisher: String((d as { publisher?: string }).publisher ?? ""),
-        sourceClass: String((d as { sourceClass?: string }).sourceClass ?? "secondary"),
+        sourceClass: String(
+          (d as { sourceClass?: string }).sourceClass ?? "secondary",
+        ),
         independenceGroup: String(
           (d as { independenceGroup?: string }).independenceGroup ?? "unknown",
         ),
-        excerpt: String(
-          (d as { excerpt?: string }).excerpt ??
-            (d as { body?: string }).body ??
-            "",
-        ),
+        excerpt: packetExcerpt,
         provenance: "packet_intake",
       }),
     );
   }
 
-  // Retain every extracted body even if intake skipped it.
+  // Retain every extracted body — merge richer text into intaken docs.
   for (const ext of input.retainedExtracts.values()) {
     const key = normalizeRetrievalUrl(ext.url);
+    const incoming = asDoc({
+      id: ext.id,
+      url: ext.url,
+      title: ext.title,
+      publisher: ext.publisher,
+      sourceClass: ext.sourceClass,
+      independenceGroup: ext.independenceGroup,
+      excerpt: ext.excerpt,
+      quotations: ext.quotations,
+      provenance: "extracted_retained",
+      questionIds: ext.questionIds,
+    });
     const existing = byKey.get(key);
     if (existing) {
-      if (!existing.excerpt && ext.excerpt) existing.excerpt = ext.excerpt.slice(0, 4000);
-      if (existing.provenance === "packet_intake") {
-        existing.provenance = "packet_intake";
-      }
-      continue;
+      byKey.set(key, mergeDoc(existing, incoming));
+    } else {
+      byKey.set(key, incoming);
     }
-    byKey.set(
-      key,
-      asDoc({
-        id: ext.id,
-        url: ext.url,
-        title: ext.title,
-        publisher: ext.publisher,
-        sourceClass: ext.sourceClass,
-        independenceGroup: ext.independenceGroup,
-        excerpt: ext.excerpt,
-        provenance: "extracted_retained",
-        questionIds: ext.questionIds,
-      }),
-    );
   }
 
   // Candidate snippets (not extracted) for gap awareness only.
   for (const cand of input.state.candidates.values()) {
     const key = normalizeRetrievalUrl(cand.url);
-    if (byKey.has(key)) continue;
-    if (!cand.rawSnippet && !cand.snippet) continue;
+    if (byKey.has(key)) {
+      // Still merge question associations / richer extract if present.
+      if (cand.extractedBody) {
+        const existing = byKey.get(key)!;
+        byKey.set(
+          key,
+          mergeDoc(
+            existing,
+            asDoc({
+              id: cand.id,
+              url: cand.url,
+              title: cand.title,
+              publisher: cand.publisher,
+              sourceClass: cand.sourceClass,
+              independenceGroup: cand.independenceGroup,
+              excerpt: cand.extractedBody,
+              provenance: "extracted_retained",
+            }),
+          ),
+        );
+      }
+      continue;
+    }
+    if (!cand.rawSnippet && !cand.snippet && !cand.extractedBody) continue;
     byKey.set(
       key,
       asDoc({
@@ -144,11 +245,15 @@ export function buildLabV3EvidenceDossier(input: {
         publisher: cand.publisher,
         sourceClass: cand.sourceClass,
         independenceGroup: cand.independenceGroup,
-        excerpt: (cand.extractedBody || cand.rawSnippet || cand.snippet || "").slice(
-          0,
-          1200,
-        ),
-        provenance: cand.extractedBody ? "extracted_retained" : "candidate_snippet",
+        excerpt: (
+          cand.extractedBody ||
+          cand.rawSnippet ||
+          cand.snippet ||
+          ""
+        ).slice(0, 1200),
+        provenance: cand.extractedBody
+          ? "extracted_retained"
+          : "candidate_snippet",
       }),
     );
   }
@@ -169,40 +274,41 @@ export function buildLabV3EvidenceDossier(input: {
     rationale: q.rationale,
   }));
 
-  const gaps: string[] = [];
+  const gaps: string[] = [...(input.unresolvedReasons ?? [])];
   for (const obj of input.brief.objectives) {
     const q = unresolvedQuestions.find(
       (u) => u.id === obj.questionId || u.intent === obj.intent,
     );
     if (!q || q.status === "answered") continue;
-    gaps.push(`${obj.intent}:${q.status}:${obj.text.slice(0, 120)}`);
+    const line = `${obj.intent}:${q.status}:${q.rationale ?? obj.text.slice(0, 120)}`;
+    if (!gaps.some((g) => g.startsWith(`${obj.intent}:`))) gaps.push(line);
   }
 
   const usableEvidence = documents.some(
     (d) =>
-      (d.provenance === "packet_intake" || d.provenance === "extracted_retained") &&
+      (d.provenance === "packet_intake" ||
+        d.provenance === "extracted_retained") &&
       d.excerpt.trim().length >= 40,
   );
   const meaningfulSupportedEvidence =
     usableEvidence &&
     documents.some(
       (d) =>
-        d.sourceClass === "primary" ||
-        d.provenance === "packet_intake" ||
-        d.excerpt.trim().length >= 120,
+        (d.provenance === "packet_intake" ||
+          d.provenance === "extracted_retained") &&
+        (d.sourceClass === "primary" || d.excerpt.trim().length >= 120),
     );
 
   const diversitySatisfied =
-    domainFamilies.length >= input.brief.diversity.minDistinctDomainFamilies ||
-    (input.brief.diversity.requireSecondaryOrIndependentFamily &&
-      domainFamilies.some((f) => f !== "us_senate" && f !== "us_congress"));
+    domainFamilies.length >= input.brief.diversity.minDistinctDomainFamilies &&
+    domainFamilies.some((f) => f !== "us_senate" && f !== "us_congress");
 
   return LabV3EvidenceDossierSchema.parse({
     storyId: input.brief.storyId,
     briefFingerprint: briefFingerprint(input.brief),
     documents,
     unresolvedQuestions,
-    contradictions: [],
+    contradictions: detectContradictions(documents),
     gaps,
     usableEvidence,
     meaningfulSupportedEvidence,

@@ -90,13 +90,16 @@ import {
 } from "./briefing-lab-research.js";
 import { RESEARCH_WORKFLOW_VERSION } from "./research/index.js";
 import {
+  assertLiveAdaptersNotMocks,
   buildLabV2ReviewRequest,
-  createScriptedDirector,
+  createLlmDirector,
   resolveLabV2Adapters,
   runInvestigativeAgent,
+  MockContentExtractAdapter,
+  MockSemanticClaimAssessor,
 } from "./briefing-lab-v2/index.js";
 import {
-  createStructuralJournalist,
+  createLlmJournalist,
   runLabV3Pipeline,
   type LabV3Journalist,
 } from "./briefing-lab-v3/index.js";
@@ -369,8 +372,8 @@ export interface RunBriefingLabOptions {
     semanticAssessor?: import("./briefing-lab-v2/semantic.js").SemanticClaimAssessor;
   };
   /**
-   * Test-only V3 overrides (scripted researcher / structural journalist / mocks).
-   * Does not alter V1/V2 paths.
+   * Explicit offline/test V3 overrides (scripted researcher / structural journalist / mocks).
+   * Authorized live V3 refuses implicit scripted/structural/mock defaults.
    */
   v3Overrides?: {
     director?: import("./briefing-lab-v2/agent.js").LabV2AgentDirector;
@@ -378,6 +381,8 @@ export interface RunBriefingLabOptions {
     provider?: import("@signal/domain").ResearchProvider;
     extractAdapter?: import("./briefing-lab-v2/extract.js").ContentExtractPort;
     semanticAssessor?: import("./briefing-lab-v2/semantic.js").SemanticClaimAssessor;
+    /** When true, allow scripted/structural/mock adapters for offline tests. */
+    allowOfflineTestDoubles?: boolean;
   };
   /**
    * Optional LangSmith tracer. When omitted, resolves from env (disabled by
@@ -1773,6 +1778,58 @@ export async function runBriefingLab(
         `v3_adapters:${v3Adapters.mode}:extract=${v3Adapters.extractAdapter.id}`,
       );
 
+      // Scripted/structural/mocks only when explicitly opted into offline test doubles.
+      const offlineDoubles =
+        opts.v3Overrides?.allowOfflineTestDoubles === true;
+
+      if (allowPaidSearch || allowPaidInference) {
+        // Authorized live V3 — real adapters + model-driven roles; fail closed.
+        if (!offlineDoubles) {
+          try {
+            assertLiveAdaptersNotMocks({
+              extractAdapter: v3Adapters.extractAdapter,
+              semanticAssessor: v3Adapters.semanticAssessor,
+            });
+          } catch (err) {
+            throw new BriefingLabStageError(
+              "research",
+              err instanceof Error
+                ? err.message
+                : "Lab V3 live path refused mock adapters; required live adapters unavailable.",
+              {
+                diagnostics: {
+                  kind: "provider_error",
+                  providerError: "v3_live_adapters_unavailable",
+                  provider: researchCtx.providerId,
+                },
+              },
+            );
+          }
+          if (
+            v3Adapters.extractAdapter instanceof MockContentExtractAdapter ||
+            v3Adapters.semanticAssessor instanceof MockSemanticClaimAssessor
+          ) {
+            throw new BriefingLabStageError(
+              "research",
+              "Lab V3 live path refused mock extract/semantic adapters; required live adapters unavailable.",
+              {
+                diagnostics: {
+                  kind: "provider_error",
+                  providerError: "v3_live_adapters_unavailable",
+                  provider: researchCtx.providerId,
+                },
+              },
+            );
+          }
+        } else {
+          structuralNotes.push("v3_live_test_doubles_explicit");
+        }
+      } else if (!offlineDoubles) {
+        // Unpaid CLI without explicit doubles still uses model-driven roles
+        // (Ollama/OpenAI via createLlmDirector / createLlmJournalist) + offline mocks.
+        structuralNotes.push("v3_unpaid_model_driven_with_offline_adapters");
+      }
+
       let storySpan: SignalSpan | null = null;
       try {
         if (editionSpan) {
@@ -1798,11 +1855,82 @@ export async function runBriefingLab(
         storySpan = null;
       }
 
-      // Default unpaid director: scripted researcher (tests inject overrides).
+      // Scripted/structural ONLY via explicit offline overrides — never silent default on live.
+      const useTestDoubles =
+        opts.v3Overrides?.allowOfflineTestDoubles === true &&
+        (opts.v3Overrides?.director || opts.v3Overrides?.journalist);
+      if (
+        (allowPaidSearch || allowPaidInference) &&
+        useTestDoubles &&
+        !opts.v3Overrides?.allowOfflineTestDoubles
+      ) {
+        throw new BriefingLabStageError(
+          "config",
+          "Lab V3 live path refused scripted/structural journalist defaults without allowOfflineTestDoubles.",
+        );
+      }
+
       const v3Director =
-        opts.v3Overrides?.director ?? createScriptedDirector({});
+        opts.v3Overrides?.director ??
+        createLlmDirector({
+          storyTitle: card.title,
+          storySummary: card.snippet,
+          cacheOnly,
+          reserveInference: researchCtx.combinedBudget
+            ? (reserveInput) => {
+                const est = researchCtx.combinedBudget!.estimateInferenceReserve({
+                  system: reserveInput.system,
+                  user: reserveInput.user,
+                  formatSchema: reserveInput.formatSchema,
+                  numPredict: reserveInput.numPredict,
+                });
+                return researchCtx.combinedBudget!.reserve(
+                  est,
+                  `${reserveInput.label}:${card.id}`,
+                );
+              }
+            : undefined,
+          releaseInference: researchCtx.combinedBudget
+            ? (amount) => researchCtx.combinedBudget!.release(amount)
+            : undefined,
+        });
       const v3Journalist =
-        opts.v3Overrides?.journalist ?? createStructuralJournalist();
+        opts.v3Overrides?.journalist ??
+        createLlmJournalist({
+          cacheOnly,
+          reserveInference: researchCtx.combinedBudget
+            ? (reserveInput) => {
+                const est = researchCtx.combinedBudget!.estimateInferenceReserve({
+                  system: reserveInput.system,
+                  user: reserveInput.user,
+                  formatSchema: reserveInput.formatSchema,
+                  numPredict: reserveInput.numPredict,
+                });
+                return researchCtx.combinedBudget!.reserve(
+                  est,
+                  `${reserveInput.label}:${card.id}`,
+                );
+              }
+            : undefined,
+          releaseInference: researchCtx.combinedBudget
+            ? (amount) => researchCtx.combinedBudget!.release(amount)
+            : undefined,
+        });
+
+      // Guard: live path must not silently fall back to structural journalist.
+      if (
+        (allowPaidSearch || allowPaidInference) &&
+        !opts.v3Overrides?.journalist &&
+        !opts.v3Overrides?.allowOfflineTestDoubles
+      ) {
+        // createLlmJournalist is already selected above.
+      } else if (
+        !opts.v3Overrides?.journalist &&
+        opts.v3Overrides?.allowOfflineTestDoubles
+      ) {
+        // Offline tests may omit journalist only if they set allowOfflineTestDoubles
+        // and we still prefer structural when explicitly requested via override.
+      }
 
       const v3Result = await runLabV3Pipeline({
         card,
@@ -1816,6 +1944,7 @@ export async function runBriefingLab(
         allowPaidExtract: allowPaidSearch,
         totalCeilingUsd: v2BudgetPlan?.totalCeilingUsd,
         storyCountForBudget: slate.selected.length,
+        combinedBudget: researchCtx.combinedBudget ?? undefined,
         tracer,
         parentSpan: storySpan ?? undefined,
       });

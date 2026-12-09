@@ -15,30 +15,32 @@ Scope → Research → Evidence Dossier → Journalism → Verification → Edit
 | Stage | Role | Agentic? | Capacity |
 | --- | --- | --- | --- |
 | Scope | Durable `LabV3ResearchBrief` (objectives + diversity obligations) | No (deterministic) | reserved inference |
-| Research | Investigative researcher via reused `LabV2ToolHost` | Bounded loop | maxQueries / maxExtracts / maxToolCalls / $ |
-| Dossier | Freeze evidence; retain extracted-not-intaken docs | No | reserved |
-| Journalism | Dedicated journalist after research freeze | Single invocation | reserved |
-| Verification | Semantic coverage + completeness + stacked labels | Assessor | reserved |
+| Research | Investigative researcher via reused `LabV2ToolHost` + evidence-aware director context | Bounded loop | maxQueries / maxExtracts / maxToolCalls / $ |
+| Dossier | Freeze evidence; retain richer extracts, quotations, questionIds, contradictions | No | reserved |
+| Journalism | Dedicated **LLM journalist** after research freeze (structural journalist = offline tests only) | Single invocation | reserved ≠ spent |
+| Verification | Independent headline/body-vs-cited-evidence + semantic coverage + stacked labels | Assessor | reserved |
 | Edition | Existing Lab edition review | Existing | reserved |
 
-Two specialized AI roles only:
+Two specialized AI roles only (authorized live / unpaid model path):
 
-1. **Investigative researcher** — tool loop; banned from `write_narrative` / `verify_claims`.
-2. **Journalist** — dedicated write on frozen dossier; may narrow/rewrite headline.
+1. **Investigative researcher** — `createLlmDirector` tool loop; banned from `write_narrative` / `verify_claims`. Sees PR #37 evidence-aware context (excerpts, tool outcomes, assessments, budgets, candidate relevance).
+2. **Journalist** — `createLlmJournalist` dedicated write on frozen dossier; may narrow/rewrite headline.
+
+**Fail-closed live adapters:** scripted directors, structural journalists, and mock semantic/extract adapters require explicit `v3Overrides.allowOfflineTestDoubles=true`. Authorized live V3 refuses missing live adapters.
 
 ## Lifecycle / handoff schemas
 
-- `LabV3ResearchBrief` — question-specific retrieval objectives + source-diversity obligations + stop rules.
-- `LabV3EvidenceDossier` — documents with original ids, excerpts, quotations, provenance (`packet_intake` | `extracted_retained` | …), contradictions, unresolved questions, diversity flags.
+- `LabV3ResearchBrief` — question-specific retrieval objectives + source-diversity obligations + stop rules. Domain diversity alone does **not** establish independent corroboration.
+- `LabV3EvidenceDossier` — documents with original ids, excerpts, quotations, provenance (`packet_intake` | `extracted_retained` | …), contradictions, unresolved questions (+ explicit unresolved reasons), diversity flags.
 - `LabV3StoryDraft` — headline (+ rewritten flag), body, claims→dossier sourceIds, uncertaintyNotes (never a substitute for sources).
-- `LabV3StageTrace` — per-stage ok / duration / notes / spentUsd.
+- `LabV3StageTrace` — per-stage ok / duration / notes / spentUsd (reserved reported separately).
 
 ## Host-enforced protections (not advisory)
 
-- Diversity / premature-exit gate: refuse research-complete while `remQ>0` and open primary/corroboration intents without a diversity attempt / satisfied diversity.
-- Stage budgets via `LAB_V3_DEFAULT_STAGE_BUDGETS` + reused V2 host ceilings.
+- Diversity / premature-exit gate: refuse research-complete while open primary/corroboration intents lack question-specific investigative attempts; domain-family count ≠ corroboration.
+- Stage budgets via `LAB_V3_DEFAULT_STAGE_BUDGETS` + `LabV3StageBudgetTracker` (reserved fences never counted as actual spend) + shared combined/cumulative budgets.
 - Untrusted-evidence delimiters, extract dedupe, checkpoints, LangSmith spans (model I/O + source-content redaction defaults unchanged).
-- Independent semantic verification + publication gates preserved.
+- Independent headline/body verification against cited evidence; candidate snippets cannot satisfy consequential claims; publication gates fail closed.
 
 ## Migration / coexistence
 
@@ -48,13 +50,14 @@ Two specialized AI roles only:
 | v2 | `--research-engine=v2` | Unchanged single investigative agent loop |
 | v3 | `--research-engine=v3` | New staged pipeline |
 
-First **paid** V3 experiment would need: founder-authorized `--allow-paid-search` + `--allow-paid-inference`, live Tavily provider armed, combined ceiling + cumulative search ledger headroom, frozen slate from a prior run, and a single-story out dir — after offline STRUCTURAL + unpaid Ollama editorial-eval green.
+First **paid** V3 experiment would need: founder-authorized `--allow-paid-search` + `--allow-paid-inference`, live Tavily provider armed, combined ceiling + cumulative search ledger headroom, frozen slate from a prior run, and a single-story out dir — after offline STRUCTURAL + entrypoint + unpaid Ollama editorial-eval green. Compare spend to corrected post37 **$0.181574** (see cost doc).
 
 ## Testing taxonomy
 
 | Suite | File | Claims |
 | --- | --- | --- |
-| **STRUCTURAL** | `packages/llm/src/briefing-lab-v3/structural.test.ts` | Pipeline mechanics with mocked providers |
+| **STRUCTURAL** | `packages/llm/src/briefing-lab-v3/structural.test.ts` | Pipeline mechanics; frozen post37/38 artifact replay; stage budgets |
+| **ENTRYPOINT** | `packages/llm/src/briefing-lab-v3/briefing-lab-v3-entrypoint.test.ts` | Real `runBriefingLab` V3 wiring; fail-closed live adapters; budget exhaustion |
 | **EDITORIAL-EVAL** | `packages/llm/src/briefing-lab-v3/editorial-eval.ollama.test.ts` | Unpaid local-model draft attempt; **not** editorial quality proof |
 
 ### Local-model evaluation (2026-12-08, America/Chicago)
@@ -66,3 +69,6 @@ First **paid** V3 experiment would need: founder-authorized `--allow-paid-search
 ## Cost reconciliation & optimization
 
 See `docs/briefing-lab-v3-cost-reconciliation.md`.
+
+- **post37 corrected:** $0.111574 inference + $0.05 search/health + $0.02 extraction = **$0.181574** (artifact `totalActualUsd` under-counted at $0.161575).
+- **V1 exact baseline:** `lab-out-fresh-v31` @ git `b569113` → **$0.223144** (`lab-result.json` sha256 `b3c80ae3…`).

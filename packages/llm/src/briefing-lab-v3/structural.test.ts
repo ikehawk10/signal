@@ -16,12 +16,16 @@ import { MockSemanticClaimAssessor } from "../briefing-lab-v2/semantic.js";
 import type { LabV2AgentTurn } from "../briefing-lab-v2/agent.js";
 import {
   assertDraftGroundedInDossier,
+  buildFrozenDossierFromArtifact,
   buildLabV3EvidenceDossier,
   buildLabV3ResearchBrief,
   createScriptedV3Researcher,
   createStructuralJournalist,
+  LabV3StageBudgetTracker,
+  loadNvidiaArtifactFixtures,
   runLabV3Pipeline,
   runLabV3ResearchStage,
+  verifyDraftAgainstCitedEvidence,
 } from "./index.js";
 import {
   BANKS_RELEASE_URL,
@@ -398,6 +402,8 @@ describe("Lab V3 STRUCTURAL — evidence scenarios via frozen dossiers", () => {
       slateItem,
       provider,
       director: createScriptedV3Researcher([]),
+      journalist: createStructuralJournalist(),
+      semanticAssessor: new MockSemanticClaimAssessor(),
       dossierOverride: dossier,
       briefOverride: brief,
     });
@@ -410,26 +416,12 @@ describe("Lab V3 STRUCTURAL — evidence scenarios via frozen dossiers", () => {
 
   it("rejects consequential claims that use uncertainty as evidence", () => {
     const dossier = frozenPost38DossierPartial();
-    const bad = {
-      headline: "Uncertain claim",
-      headlineRewritten: true,
-      body: "Something happened according to unnamed certainty. Second sentence confirms structure.",
-      uncertaintyNotes: ["everything uncertain"],
-      claims: [
-        {
-          id: "c_bad",
-          text: "Consequential claim with no sources",
-          consequential: true,
-          sourceIds: [] as string[],
-          uncertain: true,
-        },
-      ],
-      narrowedScope: true,
-    };
-    // Schema requires min(1) sourceIds — simulate post-parse mutation path.
     const grounded = assertDraftGroundedInDossier(
       {
-        ...bad,
+        headline: "Uncertain claim",
+        headlineRewritten: true,
+        body: "Something happened according to unnamed certainty. Second sentence confirms structure.",
+        uncertaintyNotes: ["everything uncertain"],
         claims: [
           {
             id: "c_bad",
@@ -439,6 +431,7 @@ describe("Lab V3 STRUCTURAL — evidence scenarios via frozen dossiers", () => {
             uncertain: true,
           },
         ],
+        narrowedScope: true,
       },
       dossier,
     );
@@ -446,6 +439,210 @@ describe("Lab V3 STRUCTURAL — evidence scenarios via frozen dossiers", () => {
     expect(grounded.errors.some((e) => e.startsWith("claim_unknown_source"))).toBe(
       true,
     );
+  });
+
+  it("verifies headline and body independently against cited evidence", () => {
+    const dossier = LabV3EvidenceDossierSchema.parse({
+      ...frozenPost38DossierPartial(),
+      documents: [
+        ...frozenPost38DossierPartial().documents,
+        {
+          id: "doc_reuters",
+          url: REUTERS_CORR_URL,
+          title: "Independent Reuters corroboration",
+          publisher: "Reuters",
+          sourceClass: "secondary",
+          independenceGroup: "reuters",
+          domainFamily: "reuters",
+          excerpt:
+            "Reuters: Nvidia CEO Jensen Huang told a U.S. Senate hearing he believes computers with Nvidia chips are being smuggled.",
+          quotations: [],
+          provenance: "packet_intake",
+          questionIds: ["q_independent_corroboration"],
+        },
+      ],
+    });
+    const okDraft = {
+      headline:
+        "Huang told Senate hearing he believes Nvidia chips are being smuggled",
+      headlineRewritten: true,
+      body: "Reuters reported that Nvidia CEO Jensen Huang told a U.S. Senate hearing he believes computers with Nvidia chips are being smuggled. Senate Banking materials identify the hearing venue.",
+      uncertaintyNotes: ["Hearing calendar date not established in dossier"],
+      claims: [
+        {
+          id: "c1",
+          text: "Huang said he believes chips are being smuggled",
+          consequential: true,
+          sourceIds: ["doc_reuters"],
+          uncertain: false,
+        },
+      ],
+      narrowedScope: true,
+    };
+    const ok = verifyDraftAgainstCitedEvidence(okDraft, dossier);
+    expect(ok.ok).toBe(true);
+    expect(ok.headlineSupported).toBe(true);
+    expect(ok.bodySupported).toBe(true);
+
+    const snippetOnly = LabV3EvidenceDossierSchema.parse({
+      ...dossier,
+      documents: [
+        {
+          id: "doc_snip",
+          url: "https://example.com/cand",
+          title: "Candidate only",
+          publisher: "Web",
+          sourceClass: "secondary",
+          independenceGroup: "web",
+          domainFamily: "other",
+          excerpt: "Huang smuggling chips Senate hearing Nvidia",
+          quotations: [],
+          provenance: "candidate_snippet",
+          questionIds: [],
+        },
+      ],
+    });
+    const bypass = verifyDraftAgainstCitedEvidence(
+      {
+        headline: "Huang smuggling chips Senate hearing Nvidia",
+        headlineRewritten: true,
+        body: "Huang smuggling chips Senate hearing Nvidia candidate text only.",
+        uncertaintyNotes: ["guess"],
+        claims: [
+          {
+            id: "c_snip",
+            text: "Huang smuggling chips",
+            consequential: true,
+            sourceIds: ["doc_snip"],
+            uncertain: false,
+          },
+        ],
+        narrowedScope: true,
+      },
+      snippetOnly,
+    );
+    expect(bypass.ok).toBe(false);
+    expect(bypass.errors.some((e) => e.startsWith("claim_snippet_only"))).toBe(
+      true,
+    );
+  });
+});
+
+describe("Lab V3 STRUCTURAL — frozen post37/post38 artifact replay", () => {
+  it("loads sanitized excerpts from frozen artifact JSON", () => {
+    const art = loadNvidiaArtifactFixtures();
+    expect(art.storyId).toBe(nvidiaCardAndSlate().card.id);
+    expect(art.post37.documents.length).toBeGreaterThanOrEqual(3);
+    expect(art.post38.extractedRetained.length).toBeGreaterThanOrEqual(1);
+    expect(
+      art.post38.extractedRetained.some((d) =>
+        d.url.includes("warren-questioning"),
+      ),
+    ).toBe(true);
+    expect(art.source).toMatch(/lab-out-v2-single-6460-post3[78]/);
+  });
+
+  it("builds dossiers from post37 and post38 artifact checkpoints", async () => {
+    const post37 = buildFrozenDossierFromArtifact("post37");
+    const post38 = buildFrozenDossierFromArtifact("post38");
+    expect(post37.documents.length).toBeGreaterThanOrEqual(3);
+    expect(post38.documents.some((d) => d.url.includes("warren-questioning"))).toBe(
+      true,
+    );
+    expect(post37.usableEvidence).toBe(true);
+
+    const { card, slateItem } = nvidiaCardAndSlate();
+    const brief = buildLabV3ResearchBrief({ card, slateItem });
+    const result = await runLabV3Pipeline({
+      card,
+      slateItem,
+      provider: new FixtureResearchProvider({ documents: [] }),
+      director: createScriptedV3Researcher([]),
+      journalist: createStructuralJournalist(),
+      semanticAssessor: new MockSemanticClaimAssessor(),
+      dossierOverride: post38,
+      briefOverride: brief,
+    });
+    expect(result.stageTrace.some((s) => s.stage === "journalism")).toBe(true);
+    expect(result.dossier?.documents.some((d) => d.excerpt.length > 80)).toBe(
+      true,
+    );
+  });
+});
+
+describe("Lab V3 STRUCTURAL — stage budget reservations", () => {
+  it("tracks spent separately from reserved and exhausts query budget", () => {
+    const tracker = new LabV3StageBudgetTracker({
+      scope: {
+        maxToolCalls: 0,
+        maxQueries: 0,
+        maxExtracts: 0,
+        maxDurationMs: 60_000,
+        maxInferenceUsd: 0,
+        reservedUsd: 0.01,
+      },
+      research: {
+        maxToolCalls: 4,
+        maxQueries: 1,
+        maxExtracts: 1,
+        maxDurationMs: 60_000,
+        maxInferenceUsd: 0.05,
+        reservedUsd: 0.1,
+      },
+      dossier: {
+        maxToolCalls: 0,
+        maxQueries: 0,
+        maxExtracts: 0,
+        maxDurationMs: 5_000,
+        maxInferenceUsd: 0,
+        reservedUsd: 0.01,
+      },
+      journalism: {
+        maxToolCalls: 1,
+        maxQueries: 0,
+        maxExtracts: 0,
+        maxDurationMs: 30_000,
+        maxInferenceUsd: 0.05,
+        reservedUsd: 0.08,
+      },
+      verification: {
+        maxToolCalls: 1,
+        maxQueries: 0,
+        maxExtracts: 0,
+        maxDurationMs: 30_000,
+        maxInferenceUsd: 0.05,
+        reservedUsd: 0.05,
+      },
+      edition: {
+        maxToolCalls: 1,
+        maxQueries: 0,
+        maxExtracts: 0,
+        maxDurationMs: 30_000,
+        maxInferenceUsd: 0.02,
+        reservedUsd: 0.05,
+      },
+    });
+    tracker.start("research");
+    expect(
+      tracker.assertAllow("research", "search", { toolCall: true, query: true }),
+    ).toBeNull();
+    tracker.record("research", {
+      kind: "search",
+      usd: 0.01,
+      toolCall: true,
+      query: true,
+    });
+    expect(
+      tracker.assertAllow("research", "search", { toolCall: true, query: true }),
+    ).toMatch(/queries_exhausted/);
+    tracker.record("research", { kind: "inference", usd: 0.02 });
+    const snap = tracker.snapshot("research");
+    expect(snap.spentUsd).toBe(0.03);
+    expect(snap.reservedUsd).toBe(0.1);
+    expect(snap.spentUsd).not.toBe(snap.reservedUsd);
+    const totals = tracker.totals();
+    expect(totals.reservedUsd).toBeGreaterThan(totals.spentUsd);
+    expect(totals.spentUsd).toBe(0.03);
   });
 });
 

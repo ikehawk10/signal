@@ -25,10 +25,10 @@ import {
 import type { LabV2AgentDirector } from "../briefing-lab-v2/agent.js";
 import type { ContentExtractPort } from "../briefing-lab-v2/extract.js";
 import {
-  MockSemanticClaimAssessor,
   assessNarrativeLedgerCoverage,
   type SemanticClaimAssessor,
 } from "../briefing-lab-v2/semantic.js";
+import type { LabCombinedBudget } from "../briefing-lab-budget.js";
 import type { SignalSpan, SignalTracer } from "../langsmith/tracer.js";
 import { LANGSMITH_SPAN, withSpan } from "../langsmith/instrumentation.js";
 import { buildLabV3ResearchBrief } from "./scope.js";
@@ -36,9 +36,10 @@ import { runLabV3ResearchStage } from "./research-stage.js";
 import { buildLabV3EvidenceDossier } from "./dossier.js";
 import {
   assertDraftGroundedInDossier,
-  createStructuralJournalist,
   type LabV3Journalist,
 } from "./journalist.js";
+import { verifyDraftAgainstCitedEvidence } from "./verify.js";
+import { LabV3StageBudgetTracker } from "./stage-budget.js";
 import { LAB_V3_PIPELINE_VERSION, LAB_V3_PROMPT_VERSION } from "./constants.js";
 
 export type LabV3PipelineResult = {
@@ -57,6 +58,9 @@ export type LabV3PipelineResult = {
       searchCostUsd: number;
       extractCostUsd: number;
       agentInferenceUsd: number;
+      /** Reserved fences — not actual spending. */
+      reservedUsd: number;
+      spentUsd: number;
     };
     notes: string[];
   };
@@ -68,19 +72,21 @@ export type RunLabV3PipelineInput = {
   slateItem: LabSlateItem;
   provider: ResearchProvider;
   director: LabV2AgentDirector;
-  journalist?: LabV3Journalist;
+  /** Required — caller must inject structural (tests) or LLM journalist. */
+  journalist: LabV3Journalist;
   extractAdapter?: ContentExtractPort;
-  semanticAssessor?: SemanticClaimAssessor;
+  /** Required — caller must inject mock (tests) or LLM assessor. */
+  semanticAssessor: SemanticClaimAssessor;
   allowPaidSearch?: boolean;
   allowPaidExtract?: boolean;
   totalCeilingUsd?: number;
   storyCountForBudget?: number;
+  combinedBudget?: LabCombinedBudget;
   tracer?: SignalTracer;
   parentSpan?: SignalSpan;
-  /** Inject a prebuilt brief (tests). */
   briefOverride?: LabV3ResearchBrief;
-  /** Inject a frozen dossier and skip research (replay tests). */
   dossierOverride?: LabV3EvidenceDossier;
+  stageBudgets?: LabV3StageBudgetTracker;
 };
 
 function heldStory(
@@ -129,11 +135,16 @@ export async function runLabV3Pipeline(
   const budgetPlan = planLabV2Budget({
     totalCeilingUsd: input.totalCeilingUsd ?? 0.5,
     storyCount: input.storyCountForBudget ?? 1,
+    narrativePerStoryUsd: LAB_V3_DEFAULT_STAGE_BUDGETS.journalism.reservedUsd,
+    verificationPerStoryUsd:
+      LAB_V3_DEFAULT_STAGE_BUDGETS.verification.reservedUsd,
+    editionReviewUsd: LAB_V3_DEFAULT_STAGE_BUDGETS.edition.reservedUsd,
   });
+  const stageBudgets = input.stageBudgets ?? new LabV3StageBudgetTracker();
   const stageTrace: LabV3StageTrace[] = [];
   const notes: string[] = [];
-  const journalist = input.journalist ?? createStructuralJournalist();
-  const assessor = input.semanticAssessor ?? new MockSemanticClaimAssessor();
+  const journalist = input.journalist;
+  const assessor = input.semanticAssessor;
 
   const root = input.parentSpan;
   const runStage = async <T,>(
@@ -159,6 +170,7 @@ export async function runLabV3Pipeline(
   };
 
   // ——— SCOPE ———
+  stageBudgets.start("scope");
   const t0 = Date.now();
   const brief =
     input.briefOverride ??
@@ -168,12 +180,17 @@ export async function runLabV3Pipeline(
         slateItem: input.slateItem,
       }),
     ));
+  // Scope is deterministic by default — reserved fence only, $0 actual.
   stageTrace.push({
     stage: "scope",
     ok: true,
     durationMs: Date.now() - t0,
-    notes: [`objectives=${brief.objectives.length}`],
-    spentUsd: LAB_V3_DEFAULT_STAGE_BUDGETS.scope.reservedUsd,
+    notes: [
+      `objectives=${brief.objectives.length}`,
+      `reservedUsd=${LAB_V3_DEFAULT_STAGE_BUDGETS.scope.reservedUsd}`,
+      "spentUsd=0",
+    ],
+    spentUsd: 0,
   });
 
   let dossier: LabV3EvidenceDossier | null = input.dossierOverride ?? null;
@@ -196,12 +213,27 @@ export async function runLabV3Pipeline(
           extractAdapter: input.extractAdapter,
           allowPaidSearch: input.allowPaidSearch,
           allowPaidExtract: input.allowPaidExtract,
+          investigativeHeadroomUsd: budgetPlan.investigativeHeadroomUsd,
+          combinedBudget: input.combinedBudget,
+          stageBudgets,
+          onInferenceSpend: (usd) => {
+            agentInferenceUsd = Number(
+              (agentInferenceUsd + usd).toFixed(6),
+            );
+          },
         }),
     );
     notes.push(...research.notes);
-    searchCostUsd = research.state.costs.searchCostUsd;
-    extractCostUsd = research.state.costs.extractCostUsd;
-    agentInferenceUsd = research.state.costs.agentInferenceUsd;
+    searchCostUsd = research.stageSpend.searchUsd || research.state.costs.searchCostUsd;
+    extractCostUsd =
+      research.stageSpend.extractUsd || research.state.costs.extractCostUsd;
+    agentInferenceUsd = Number(
+      (
+        agentInferenceUsd +
+        research.stageSpend.inferenceUsd +
+        research.state.costs.agentInferenceUsd
+      ).toFixed(6),
+    );
     stageTrace.push({
       stage: "research",
       ok: true,
@@ -210,17 +242,22 @@ export async function runLabV3Pipeline(
         `forcedContinue=${research.forcedContinueCount}`,
         `diversityAttempted=${research.diversityAttempted}`,
         `diversitySatisfied=${research.diversitySatisfied}`,
+        `corroborationSatisfied=${research.corroborationSatisfied}`,
+        `spentUsd=${research.stageSpend.spentUsd}`,
+        `reservedUsd=${research.stageSpend.reservedUsd}`,
         ...research.toolTraceSummaries.slice(0, 12),
       ],
-      spentUsd: Number((searchCostUsd + extractCostUsd).toFixed(6)),
+      spentUsd: research.stageSpend.spentUsd,
     });
 
     const t2 = Date.now();
+    stageBudgets.start("dossier");
     dossier = buildLabV3EvidenceDossier({
       brief,
       state: research.state,
       retainedExtracts: research.retainedExtracts,
       researchNotes: research.notes,
+      unresolvedReasons: research.unresolvedReasons,
     });
     stageTrace.push({
       stage: "dossier",
@@ -231,8 +268,11 @@ export async function runLabV3Pipeline(
         `retained_extract_provenance=${dossier.documents.filter((d) => d.provenance === "extracted_retained").length}`,
         `usable=${dossier.usableEvidence}`,
         `meaningful=${dossier.meaningfulSupportedEvidence}`,
+        `contradictions=${dossier.contradictions.length}`,
+        "spentUsd=0",
+        `reservedUsd=${LAB_V3_DEFAULT_STAGE_BUDGETS.dossier.reservedUsd}`,
       ],
-      spentUsd: LAB_V3_DEFAULT_STAGE_BUDGETS.dossier.reservedUsd,
+      spentUsd: 0,
     });
   } else {
     stageTrace.push({
@@ -251,9 +291,10 @@ export async function runLabV3Pipeline(
     });
   }
 
-  // ——— JOURNALISM (guaranteed when meaningful evidence exists) ———
+  // ——— JOURNALISM ———
   let draft: LabV3StoryDraft | null = null;
   const t3 = Date.now();
+  stageBudgets.start("journalism");
   if (!dossier.meaningfulSupportedEvidence) {
     stageTrace.push({
       stage: "journalism",
@@ -262,9 +303,9 @@ export async function runLabV3Pipeline(
       notes: ["skipped:no_meaningful_supported_evidence"],
       spentUsd: 0,
     });
-    const reason = "v3_hold:insufficient_evidence_for_journalism";
+    const totals = stageBudgets.totals();
     return {
-      story: heldStory(input, reason),
+      story: heldStory(input, "v3_hold:insufficient_evidence_for_journalism"),
       held: true,
       packet: null,
       brief,
@@ -275,7 +316,13 @@ export async function runLabV3Pipeline(
         pipelineVersion: LAB_V3_PIPELINE_VERSION,
         promptVersion: LAB_V3_PROMPT_VERSION,
         researchEngine: "v3",
-        costs: { searchCostUsd, extractCostUsd, agentInferenceUsd },
+        costs: {
+          searchCostUsd,
+          extractCostUsd,
+          agentInferenceUsd,
+          reservedUsd: totals.reservedUsd,
+          spentUsd: totals.spentUsd,
+        },
         notes,
       },
       budgetPlan,
@@ -293,8 +340,9 @@ export async function runLabV3Pipeline(
       ok: false,
       durationMs: Date.now() - t3,
       notes: [`journalist_error:${message}`],
-      spentUsd: 0,
+      spentUsd: stageBudgets.snapshot("journalism").spentUsd,
     });
+    const totals = stageBudgets.totals();
     return {
       story: heldStory(input, `v3_hold:journalist_failed:${message}`),
       held: true,
@@ -307,7 +355,13 @@ export async function runLabV3Pipeline(
         pipelineVersion: LAB_V3_PIPELINE_VERSION,
         promptVersion: LAB_V3_PROMPT_VERSION,
         researchEngine: "v3",
-        costs: { searchCostUsd, extractCostUsd, agentInferenceUsd },
+        costs: {
+          searchCostUsd,
+          extractCostUsd,
+          agentInferenceUsd,
+          reservedUsd: totals.reservedUsd,
+          spentUsd: totals.spentUsd,
+        },
         notes: [...notes, message],
       },
       budgetPlan,
@@ -315,18 +369,21 @@ export async function runLabV3Pipeline(
   }
 
   const grounded = assertDraftGroundedInDossier(draft, dossier);
-  if (!grounded.ok) {
+  const evidenceVerify = verifyDraftAgainstCitedEvidence(draft, dossier);
+  if (!grounded.ok || !evidenceVerify.ok) {
+    const errs = [...grounded.errors, ...evidenceVerify.errors];
     stageTrace.push({
       stage: "journalism",
       ok: false,
       durationMs: Date.now() - t3,
-      notes: grounded.errors,
-      spentUsd: LAB_V3_DEFAULT_STAGE_BUDGETS.journalism.reservedUsd,
+      notes: errs,
+      spentUsd: stageBudgets.snapshot("journalism").spentUsd,
     });
+    const totals = stageBudgets.totals();
     return {
       story: heldStory(
         input,
-        `v3_hold:draft_not_grounded:${grounded.errors.join("|")}`,
+        `v3_hold:draft_not_grounded:${errs.join("|")}`,
       ),
       held: true,
       packet: null,
@@ -338,8 +395,14 @@ export async function runLabV3Pipeline(
         pipelineVersion: LAB_V3_PIPELINE_VERSION,
         promptVersion: LAB_V3_PROMPT_VERSION,
         researchEngine: "v3",
-        costs: { searchCostUsd, extractCostUsd, agentInferenceUsd },
-        notes: [...notes, ...grounded.errors],
+        costs: {
+          searchCostUsd,
+          extractCostUsd,
+          agentInferenceUsd,
+          reservedUsd: totals.reservedUsd,
+          spentUsd: totals.spentUsd,
+        },
+        notes: [...notes, ...errs],
       },
       budgetPlan,
     };
@@ -352,12 +415,17 @@ export async function runLabV3Pipeline(
       `headlineRewritten=${draft.headlineRewritten}`,
       `narrowedScope=${draft.narrowedScope}`,
       `claims=${draft.claims.length}`,
+      `headlineSupported=${evidenceVerify.headlineSupported}`,
+      `bodySupported=${evidenceVerify.bodySupported}`,
+      `spentUsd=${stageBudgets.snapshot("journalism").spentUsd}`,
+      `reservedUsd=${LAB_V3_DEFAULT_STAGE_BUDGETS.journalism.reservedUsd}`,
     ],
-    spentUsd: LAB_V3_DEFAULT_STAGE_BUDGETS.journalism.reservedUsd,
+    spentUsd: stageBudgets.snapshot("journalism").spentUsd,
   });
 
   // ——— VERIFICATION ———
   const t4 = Date.now();
+  stageBudgets.start("verification");
   const nowIso = new Date().toISOString();
   const claimLedger: ClaimLedgerEntry[] = draft.claims.map((c) =>
     ClaimLedgerEntrySchema.parse({
@@ -395,32 +463,44 @@ export async function runLabV3Pipeline(
     ),
     independentSourceCount: dossier.independenceGroups.length,
     supportingEvidence: dossier.documents
+      .filter(
+        (d) =>
+          d.provenance === "packet_intake" ||
+          d.provenance === "extracted_retained",
+      )
       .map((d) => d.excerpt.slice(0, 240))
       .filter(Boolean)
       .slice(0, 6),
+    conflictingEvidence: dossier.contradictions,
     unresolvedQuestions: dossier.gaps,
-    documents: dossier.documents.map((d) => ({
-      id: d.id,
-      url: d.url,
-      title: d.title,
-      publisher: d.publisher,
-      retrievedAt: nowIso,
-      sourceClass: (["primary", "secondary", "wire", "opinion", "dataset"].includes(
-        d.sourceClass,
-      )
-        ? d.sourceClass
-        : "unknown") as
-        | "primary"
-        | "secondary"
-        | "wire"
-        | "opinion"
-        | "dataset"
-        | "unknown",
-      independenceGroup: d.independenceGroup,
-      coverageMode: "extended_excerpt" as const,
-    })),
+    documents: dossier.documents
+      .filter((d) => d.provenance !== "candidate_snippet")
+      .map((d) => ({
+        id: d.id,
+        url: d.url,
+        title: d.title,
+        publisher: d.publisher,
+        retrievedAt: nowIso,
+        sourceClass: (["primary", "secondary", "wire", "opinion", "dataset"].includes(
+          d.sourceClass,
+        )
+          ? d.sourceClass
+          : "unknown") as
+          | "primary"
+          | "secondary"
+          | "wire"
+          | "opinion"
+          | "dataset"
+          | "unknown",
+        independenceGroup: d.independenceGroup,
+        coverageMode: "extended_excerpt" as const,
+      })),
     excerpts: dossier.documents
-      .filter((d) => d.excerpt.trim().length > 0)
+      .filter(
+        (d) =>
+          d.excerpt.trim().length > 0 &&
+          d.provenance !== "candidate_snippet",
+      )
       .map((d, i) => ({
         id: `ex_${i}_${d.id}`,
         sourceDocumentId: d.id,
@@ -431,10 +511,10 @@ export async function runLabV3Pipeline(
 
   const coverage = await runStage(LANGSMITH_SPAN.verifyClaims, async () =>
     assessNarrativeLedgerCoverage({
-      body: draft!.body,
+      body: `${draft!.headline}\n\n${draft!.body}`,
       claimLedger,
       assessor,
-      requireAssessor: false,
+      requireAssessor: Boolean(input.allowPaidSearch),
     }),
   );
 
@@ -449,8 +529,9 @@ export async function runLabV3Pipeline(
       ok: false,
       durationMs: Date.now() - t4,
       notes: parts,
-      spentUsd: LAB_V3_DEFAULT_STAGE_BUDGETS.verification.reservedUsd,
+      spentUsd: stageBudgets.snapshot("verification").spentUsd,
     });
+    const totals = stageBudgets.totals();
     return {
       story: heldStory(
         input,
@@ -471,14 +552,19 @@ export async function runLabV3Pipeline(
         pipelineVersion: LAB_V3_PIPELINE_VERSION,
         promptVersion: LAB_V3_PROMPT_VERSION,
         researchEngine: "v3",
-        costs: { searchCostUsd, extractCostUsd, agentInferenceUsd },
+        costs: {
+          searchCostUsd,
+          extractCostUsd,
+          agentInferenceUsd,
+          reservedUsd: totals.reservedUsd,
+          spentUsd: totals.spentUsd,
+        },
         notes,
       },
       budgetPlan,
     };
   }
 
-  // Mark semantic + corroboration on claims for label computation (mock path).
   for (const c of claimLedger) {
     c.verification.semanticOk = true;
     c.verification.class = "directly_supported";
@@ -488,19 +574,24 @@ export async function runLabV3Pipeline(
         (d) => d.id === sid && d.sourceClass === "primary",
       ),
     );
+    const groups = [
+      ...new Set(
+        c.sourceIds
+          .map(
+            (sid) =>
+              dossier.documents.find((d) => d.id === sid)?.independenceGroup,
+          )
+          .filter((g): g is string => Boolean(g)),
+      ),
+    ];
     c.corroboration = {
       mode:
-        primaryIds.length > 0 ? "authoritative_primary" : "multi_independent",
-      independentGroupIds: [
-        ...new Set(
-          c.sourceIds
-            .map(
-              (sid) =>
-                dossier.documents.find((d) => d.id === sid)?.independenceGroup,
-            )
-            .filter((g): g is string => Boolean(g)),
-        ),
-      ],
+        primaryIds.length > 0
+          ? "authoritative_primary"
+          : groups.length >= 2
+            ? "multi_independent"
+            : "none",
+      independentGroupIds: groups,
       primaryDocIds: primaryIds,
     };
   }
@@ -510,7 +601,12 @@ export async function runLabV3Pipeline(
     primaryQuestionAnswered: true,
   });
   const completeness = bodyPassesCompletenessGate(draft.body);
-  const verified = Boolean(labels.verified && completeness.pass);
+  const verified = Boolean(
+    labels.verified &&
+      completeness.pass &&
+      evidenceVerify.ok &&
+      grounded.ok,
+  );
 
   stageTrace.push({
     stage: "verification",
@@ -520,8 +616,12 @@ export async function runLabV3Pipeline(
       `verified=${labels.verified}`,
       `completeness=${completeness.pass}`,
       `coverage=true`,
+      `headlineSupported=${evidenceVerify.headlineSupported}`,
+      `bodySupported=${evidenceVerify.bodySupported}`,
+      `spentUsd=${stageBudgets.snapshot("verification").spentUsd}`,
+      `reservedUsd=${LAB_V3_DEFAULT_STAGE_BUDGETS.verification.reservedUsd}`,
     ],
-    spentUsd: LAB_V3_DEFAULT_STAGE_BUDGETS.verification.reservedUsd,
+    spentUsd: stageBudgets.snapshot("verification").spentUsd,
   });
 
   const story = LabStorySchema.parse({
@@ -537,7 +637,9 @@ export async function runLabV3Pipeline(
     theme: input.slateItem.theme,
     groupId: input.slateItem.groupId,
     whyIncluded: input.slateItem.whySelected,
-    sourcesUsed: dossier.documents.map((d) => d.id),
+    sourcesUsed: dossier.documents
+      .filter((d) => d.provenance !== "candidate_snippet")
+      .map((d) => d.id),
     factualClaims: draft.claims.map((c) => ({
       text: c.text,
       sourceIds: c.sourceIds,
@@ -565,6 +667,7 @@ export async function runLabV3Pipeline(
     },
   });
 
+  const totals = stageBudgets.totals();
   return {
     story,
     held: !verified,
@@ -577,7 +680,13 @@ export async function runLabV3Pipeline(
       pipelineVersion: LAB_V3_PIPELINE_VERSION,
       promptVersion: LAB_V3_PROMPT_VERSION,
       researchEngine: "v3",
-      costs: { searchCostUsd, extractCostUsd, agentInferenceUsd },
+      costs: {
+        searchCostUsd,
+        extractCostUsd,
+        agentInferenceUsd,
+        reservedUsd: totals.reservedUsd,
+        spentUsd: totals.spentUsd,
+      },
       notes,
     },
     budgetPlan,
