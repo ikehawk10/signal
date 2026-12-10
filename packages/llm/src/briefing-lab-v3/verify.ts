@@ -15,6 +15,10 @@ import type {
   SemanticClaimAssessment,
 } from "../briefing-lab-v2/semantic.js";
 import { dossierDocIds } from "./dossier.js";
+import {
+  selectRelevantPassage,
+  wrapCanonicalForLlmEntry,
+} from "./source-text.js";
 
 /** Max chars per body semantic chunk — full article is covered via multiple chunks. */
 export const V3_BODY_SEMANTIC_CHUNK_CHARS = 900;
@@ -53,6 +57,7 @@ function citedCorpus(
 function excerptRowsForSourceIds(
   dossier: LabV3EvidenceDossier,
   sourceIds: string[],
+  queryTexts: string[] = [],
 ): Array<{ sourceDocumentId: string; text: string }> {
   const ids = new Set(sourceIds);
   return dossier.documents
@@ -62,10 +67,21 @@ function excerptRowsForSourceIds(
         d.provenance !== "candidate_snippet" &&
         d.excerpt.trim(),
     )
-    .map((d) => ({
-      sourceDocumentId: d.id,
-      text: [d.title, d.excerpt, ...d.quotations].join("\n").slice(0, 4000),
-    }));
+    .map((d) => {
+      const bounded = selectRelevantPassage(
+        [d.title, d.excerpt, ...d.quotations].join("\n"),
+        { maxChars: 4000, queryTexts },
+      );
+      return {
+        sourceDocumentId: d.id,
+        // Complete untrusted fence at every semantic LLM entry — never slice after wrap.
+        text: wrapCanonicalForLlmEntry({
+          label: `verify:${d.id}`,
+          body: bounded,
+          url: d.url,
+        }),
+      };
+    });
 }
 
 /** Pack full text into sentence-aware chunks without silent truncation. */
@@ -194,7 +210,10 @@ export async function verifyClaimsAgainstCitedEvidence(input: {
 
   for (const c of input.draft.claims) {
     if (!c.consequential) continue;
-    const excerpts = excerptRowsForSourceIds(input.dossier, c.sourceIds);
+    const excerpts = excerptRowsForSourceIds(input.dossier, c.sourceIds, [
+      c.text,
+      input.draft.headline,
+    ]);
     const req = {
       claims: [{ id: c.id, text: c.text, sourceIds: [...c.sourceIds] }],
       excerpts,
@@ -270,7 +289,9 @@ export async function assessCorroborationFromIndependentSources(input: {
       });
       continue;
     }
-    const excerpts = excerptRowsForSourceIds(input.dossier, [sid]);
+    const excerpts = excerptRowsForSourceIds(input.dossier, [sid], [
+      input.claim.text,
+    ]);
     const batch = await input.assessor.assess({
       claims: [
         {
@@ -372,7 +393,10 @@ export async function verifyHeadlineBodySemantically(input: {
     errors.push("no_cited_evidence");
   }
 
-  const excerpts = excerptRowsForSourceIds(input.dossier, allCited);
+  const excerpts = excerptRowsForSourceIds(input.dossier, allCited, [
+    input.draft.headline,
+    input.draft.body.slice(0, 500),
+  ]);
   if (excerpts.length === 0 && allCited.length > 0) {
     errors.push("cited_evidence_empty_or_snippet_only");
   }

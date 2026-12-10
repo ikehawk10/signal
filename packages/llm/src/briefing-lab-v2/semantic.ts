@@ -11,6 +11,10 @@ import {
 } from "@signal/domain";
 import { completeJson } from "../provider.js";
 import {
+  selectRelevantPassage,
+  wrapCanonicalForLlmEntry,
+} from "../briefing-lab-v3/source-text.js";
+import {
   LAB_V2_AGENT_PROMPT_VERSION,
   LAB_V2_SEMANTIC_SCHEMA_VERSION,
 } from "./constants.js";
@@ -103,14 +107,35 @@ export function buildSemanticAssessRequest(input: {
   const isolatedExcerpts = input.excerpts.filter((e) =>
     citedIds.has(e.sourceDocumentId),
   );
+  const queryTexts = input.claims.map((c) => c.text);
   return {
     system: SEMANTIC_ASSESS_SYSTEM,
     user: JSON.stringify({
       claims: input.claims,
-      excerpts: isolatedExcerpts.map((e) => ({
-        sourceDocumentId: e.sourceDocumentId,
-        text: e.text.slice(0, 1200),
-      })),
+      excerpts: isolatedExcerpts.map((e) => {
+        // Already-wrapped complete fences must never be sliced (end marker).
+        if (
+          e.text.includes("<<<UNTRUSTED_SOURCE") &&
+          e.text.includes("<<<END_UNTRUSTED_SOURCE")
+        ) {
+          return {
+            sourceDocumentId: e.sourceDocumentId,
+            text: e.text,
+          };
+        }
+        const bounded = selectRelevantPassage(e.text, {
+          maxChars: 1200,
+          queryTexts,
+        });
+        return {
+          sourceDocumentId: e.sourceDocumentId,
+          text: wrapCanonicalForLlmEntry({
+            label: `semantic:${e.sourceDocumentId}`,
+            body: bounded,
+            url: `source://${e.sourceDocumentId}`,
+          }),
+        };
+      }),
     }),
     formatSchema: SEMANTIC_FORMAT as unknown as Record<string, unknown>,
     numPredict: SEMANTIC_ASSESS_NUM_PREDICT,

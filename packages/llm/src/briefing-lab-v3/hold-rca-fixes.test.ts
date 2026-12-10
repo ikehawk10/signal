@@ -27,6 +27,7 @@ import {
   createStructuralJournalist,
   isCitableProvenance,
   reconcileMissedV3NvidiaRetrievalSpend,
+  runV3NvidiaRetrievalReconcileMaintenance,
   runLabV3Pipeline,
   runLabV3ResearchStage,
   selectRelevantPassage,
@@ -34,6 +35,7 @@ import {
   wrapCanonicalForLlmEntry,
   V3_NVIDIA_MISSED_RETRIEVAL_RECONCILE_ID,
   V3_NVIDIA_MISSED_RETRIEVAL_USD,
+  verifyClaimsAgainstCitedEvidence,
   WARREN_OPENING_URL,
   WARREN_QUESTIONING_BODY,
   WARREN_QUESTIONING_URL,
@@ -103,12 +105,17 @@ describe("V3 HOLD RCA — source text hygiene", () => {
 describe("V3 HOLD RCA — durable ledger reconcile", () => {
   it("applies missed $0.05 once and refuses double-count", async () => {
     const store = new MemoryCostLedgerStore();
-    const first = await reconcileMissedV3NvidiaRetrievalSpend(store);
+    const first = await runV3NvidiaRetrievalReconcileMaintenance(store);
     expect(first.applied).toBe(true);
-    expect(first.notes.some((n) => n.includes("applied"))).toBe(true);
+    expect(first.expectedCumulativeDeltaUsd).toBe(V3_NVIDIA_MISSED_RETRIEVAL_USD);
+    expect(first.afterUsd - first.beforeUsd).toBeCloseTo(
+      V3_NVIDIA_MISSED_RETRIEVAL_USD,
+      5,
+    );
 
-    const second = await reconcileMissedV3NvidiaRetrievalSpend(store);
+    const second = await runV3NvidiaRetrievalReconcileMaintenance(store);
     expect(second.applied).toBe(false);
+    expect(second.expectedCumulativeDeltaUsd).toBe(0);
     expect(second.notes.some((n) => n.includes("already_present"))).toBe(true);
 
     const entries = await store.list();
@@ -117,6 +124,26 @@ describe("V3 HOLD RCA — durable ledger reconcile", () => {
     );
     expect(hits).toHaveLength(1);
     expect(hits[0]!.actualUsd).toBe(V3_NVIDIA_MISSED_RETRIEVAL_USD);
+  });
+
+  it("fails closed when an existing reconcile row has the wrong amount", async () => {
+    const store = new MemoryCostLedgerStore();
+    await store.append({
+      id: V3_NVIDIA_MISSED_RETRIEVAL_RECONCILE_ID,
+      stage: "search",
+      provider: "tavily",
+      units: 1,
+      unitKind: "usd_direct",
+      estimatedUsd: 0.01,
+      actualUsd: 0.01,
+      billingStatus: "confirmed",
+      eventId: "6460cbf4-cef3-43c5-82ff-f691c1e5849c",
+      createdAt: new Date().toISOString(),
+      notes: "v3_rca_reconcile:6460cbf4:missed_search_extract_settle:corrupt",
+    });
+    await expect(
+      runV3NvidiaRetrievalReconcileMaintenance(store),
+    ).rejects.toThrow(/v3_rca_reconcile_corrupt/);
   });
 
   it("wires ResearchBudgetTracker into V3 research so search/extract settle", async () => {
@@ -194,7 +221,6 @@ describe("V3 HOLD RCA — durable ledger reconcile", () => {
           rationale: "No independent wire in this fixture turn.",
         },
       },
-      // Remaining objectives get host-forced assessment on stop.
       {
         tool: "stop",
         args: {
@@ -204,7 +230,7 @@ describe("V3 HOLD RCA — durable ledger reconcile", () => {
         },
       },
     ];
-    // Pad evaluates for every objective so exit is allowed.
+    // Pad evaluates for every objective so exit is allowed (model-driven, not host-fabricated).
     for (const obj of brief.objectives) {
       if (
         turns.some(
@@ -405,7 +431,7 @@ describe("V3 HOLD RCA — assessment gate + diagnostics", () => {
       documents: nvidiaFixtureDocuments,
     });
     const extract = new MockContentExtractAdapter(nvidiaExtractFixtures);
-    // Director tries to stop immediately — host must force assessment path.
+    // Director tries to stop immediately — host re-prompts for model-driven evaluate.
     const director = createScriptedV3Researcher([
       {
         tool: "search_web",
@@ -685,5 +711,299 @@ describe("V3 HOLD RCA — frozen artifact replay", () => {
     expect(grounded.errors.some((e) => e.startsWith("claim_snippet_only"))).toBe(
       true,
     );
+  });
+});
+
+describe("V3 HOLD RCA — adversarial regressions (review gaps)", () => {
+  it("never fabricates host-forced evaluate_evidence assessments", async () => {
+    const { card, slateItem } = nvidiaCardAndSlate();
+    const brief = buildLabV3ResearchBrief({ card, slateItem });
+    const provider = new FixtureResearchProvider({
+      documents: nvidiaFixtureDocuments,
+    });
+    const extract = new MockContentExtractAdapter(nvidiaExtractFixtures);
+    const evaluateRationales: string[] = [];
+    const director = createScriptedV3Researcher([
+      {
+        tool: "search_web",
+        args: {
+          query: "nvidia warren",
+          questionIds: [brief.objectives[0]!.questionId],
+          includeDomains: ["senate.gov", "reuters.com"],
+          excludeDomains: [],
+          maxResults: 5,
+        },
+      },
+      {
+        tool: "stop",
+        args: {
+          decision: "complete",
+          rationale: "Premature",
+          unresolvedQuestionIds: [],
+        },
+      },
+    ]);
+    // Wrap scripted director to capture evaluate rationales (including mandatory path).
+    const wrapped: typeof director = async (input) => {
+      const turn = await director(input);
+      if (turn?.tool === "evaluate_evidence") {
+        evaluateRationales.push(
+          String((turn.args as { rationale?: string }).rationale ?? ""),
+        );
+      }
+      return turn;
+    };
+
+    const research = await runLabV3ResearchStage({
+      card,
+      slateItem,
+      brief,
+      provider,
+      director: wrapped,
+      extractAdapter: extract,
+      maxToolCalls: 10,
+      maxQueries: 4,
+      maxExtracts: 3,
+    });
+
+    expect(
+      research.notes.some((n) => n.includes("assessment_reprompt")),
+    ).toBe(true);
+    expect(
+      evaluateRationales.every(
+        (r) =>
+          !r.includes("Host-forced") &&
+          !r.includes("Host forced") &&
+          !/^Host-/i.test(r),
+      ),
+    ).toBe(true);
+    // Assessments that ran came from the model/script path with question-specific rationale.
+    expect(
+      evaluateRationales.some((r) => r.includes("scripted_mandatory_evaluate")),
+    ).toBe(true);
+  });
+
+  it("does not upgrade snippet-only packet intake to citation-eligible packet_intake", () => {
+    const { card, slateItem } = nvidiaCardAndSlate();
+    const brief = buildLabV3ResearchBrief({ card, slateItem });
+    const state = createInitialHostState({
+      storyId: card.id,
+      title: card.title,
+      summary: card.snippet ?? "",
+      topics: card.topics ?? [],
+      slateObjectives: slateItem.researchObjectives ?? [],
+    });
+    const candId = "cand:snippet_only";
+    state.candidates.set(candId, {
+      id: candId,
+      url: "https://www.wsj.com/snippet-only",
+      title: "WSJ blurb",
+      publisher: "WSJ",
+      sourceClass: "secondary",
+      independenceGroup: "wsj.com",
+      snippet: "Huang said I do believe chips are smuggled.",
+      rawSnippet: "Huang said I do believe chips are smuggled.",
+      // intentionally no extractedBody
+      vendorScore: 0.5,
+      retrievedAt: new Date().toISOString(),
+    } as never);
+    state.intakenIds = [candId];
+    state.packet = {
+      packetId: "pkt:test",
+      eventId: card.id,
+      durableEventKey: card.id,
+      documents: [
+        {
+          id: candId,
+          url: "https://www.wsj.com/snippet-only",
+          title: "WSJ blurb",
+          publisher: "WSJ",
+          sourceClass: "secondary",
+          independenceGroup: "wsj.com",
+          retrievedAt: new Date().toISOString(),
+          contentFingerprint: "fp",
+        },
+      ],
+      excerpts: [
+        {
+          id: "ex:cand:snippet_only",
+          sourceDocumentId: candId,
+          text: "Huang said I do believe chips are smuggled.",
+          location: "snippet",
+          retrievedAt: new Date().toISOString(),
+        },
+      ],
+      supportingEvidence: [],
+      historicalContext: [],
+      conflictingEvidence: [],
+      unresolvedQuestions: [],
+      primarySourceCoverage: false,
+      independentSourceCount: 1,
+    } as never;
+
+    const dossier = buildLabV3EvidenceDossier({ brief, state, retainedExtracts: new Map() });
+    const doc = dossier.documents.find((d) => d.id === candId);
+    expect(doc?.provenance).toBe("candidate_snippet");
+    expect(isCitableProvenance(doc!.provenance)).toBe(false);
+    expect(citableDossierDocIds(dossier).has(candId)).toBe(false);
+
+    // Merge with another snippet must not invent packet_intake.
+    const dossier2 = buildLabV3EvidenceDossier({
+      brief,
+      state,
+      retainedExtracts: new Map(),
+    });
+    expect(
+      dossier2.documents.find((d) => d.id === candId)?.provenance,
+    ).toBe("candidate_snippet");
+  });
+
+  it("journalist and semantic verify prompts keep complete untrusted end markers", async () => {
+    const brief = buildLabV3ResearchBrief(nvidiaCardAndSlate());
+    const dossier = LabV3EvidenceDossierSchema.parse({
+      storyId: brief.storyId,
+      briefFingerprint: "fp",
+      documents: [
+        {
+          id: "doc_extracted",
+          url: WARREN_QUESTIONING_URL,
+          title: "Questioning",
+          publisher: "Senate",
+          sourceClass: "primary",
+          independenceGroup: "banking.senate.gov",
+          domainFamily: "us_senate",
+          excerpt: WARREN_QUESTIONING_BODY,
+          provenance: "extracted_retained",
+          quotations: [],
+          questionIds: [],
+        },
+      ],
+      usableEvidence: true,
+      meaningfulSupportedEvidence: true,
+      diversitySatisfied: true,
+      gaps: [],
+      unresolvedQuestions: [],
+      contradictions: [],
+      domainFamilies: ["us_senate"],
+      independenceGroups: ["banking.senate.gov"],
+      researchNotes: [],
+    });
+
+    const prompts = buildLabV3JournalistPrompts({ brief, dossier });
+    expect(prompts.user).toContain("<<<UNTRUSTED_SOURCE");
+    expect(prompts.user).toContain("<<<END_UNTRUSTED_SOURCE");
+
+    const claimText =
+      "Huang stated he believes computers with Nvidia chips are being smuggled.";
+    const result = await verifyClaimsAgainstCitedEvidence({
+      draft: {
+        headline: claimText.slice(0, 80),
+        headlineRewritten: true,
+        body: `${claimText} `.repeat(3),
+        uncertaintyNotes: [],
+        claims: [
+          {
+            id: "c1",
+            text: claimText,
+            consequential: true,
+            sourceIds: ["doc_extracted"],
+            uncertain: false,
+          },
+        ],
+        narrowedScope: true,
+      },
+      dossier,
+      assessor: new MockSemanticClaimAssessor(),
+    });
+    const excerptText = result.assessRequests[0]?.excerpts[0]?.text ?? "";
+    expect(excerptText).toContain("<<<UNTRUSTED_SOURCE");
+    expect(excerptText).toContain("<<<END_UNTRUSTED_SOURCE");
+    // Destructive slice of wrapped text would drop the end marker.
+    expect(excerptText.slice(0, 200).includes("<<<END_UNTRUSTED_SOURCE")).toBe(
+      false,
+    );
+    expect(excerptText.includes("<<<END_UNTRUSTED_SOURCE")).toBe(true);
+  });
+
+  it("selectRelevantPassage runs before destructive truncation on long bodies", async () => {
+    const chrome = "[nav] skip ".repeat(200);
+    const meat =
+      "UNIQUE_TOKEN_SMUGGLING_EVIDENCE Huang believes computers with Nvidia chips are being smuggled.";
+    const longBody = `${chrome}${meat}${chrome}`;
+    const extract = new MockContentExtractAdapter([
+      { url: WARREN_QUESTIONING_URL, body: longBody, costUsd: 0 },
+    ]);
+    const result = await extract.extract({
+      url: WARREN_QUESTIONING_URL,
+      maxChars: 220,
+      queryTexts: ["Huang smuggling Nvidia"],
+    });
+    expect(result.body).toContain("UNIQUE_TOKEN_SMUGGLING_EVIDENCE");
+    expect(result.body.startsWith("[nav]")).toBe(false);
+    expect(result.wrappedBody).toContain("<<<END_UNTRUSTED_SOURCE");
+  });
+
+  it("protects assessment capacity by deferring search when only assess slots remain", async () => {
+    const { card, slateItem } = nvidiaCardAndSlate();
+    const brief = buildLabV3ResearchBrief({ card, slateItem });
+    const provider = new FixtureResearchProvider({
+      documents: nvidiaFixtureDocuments,
+    });
+    const extract = new MockContentExtractAdapter(nvidiaExtractFixtures);
+    const objectiveCount = brief.objectives.length;
+    // After one search, remToolCalls == unevaluatedCount → further search deferred.
+    const maxToolCalls = objectiveCount + 1;
+    const research = await runLabV3ResearchStage({
+      card,
+      slateItem,
+      brief,
+      provider,
+      extractAdapter: extract,
+      maxToolCalls,
+      maxQueries: 8,
+      maxExtracts: 3,
+      director: createScriptedV3Researcher([
+        {
+          tool: "search_web",
+          args: {
+            query: "nvidia",
+            questionIds: [brief.objectives[0]!.questionId],
+            includeDomains: ["senate.gov", "reuters.com"],
+            excludeDomains: [],
+            maxResults: 5,
+          },
+        },
+        // Attempt another search while only assessment slots remain — must be deferred.
+        {
+          tool: "search_web",
+          args: {
+            query: "should be deferred",
+            questionIds: [brief.objectives[0]!.questionId],
+            includeDomains: ["nytimes.com"],
+            excludeDomains: [],
+            maxResults: 5,
+          },
+        },
+        {
+          tool: "stop",
+          args: {
+            decision: "hold",
+            rationale: "done",
+            unresolvedQuestionIds: brief.objectives.map((o) => o.questionId),
+          },
+        },
+      ]),
+    });
+
+    expect(
+      research.notes.some((n) =>
+        n.includes("protected_assessment_capacity:deferred_search_web"),
+      ),
+    ).toBe(true);
+    // Only the first search should have executed as a tool call among searches.
+    const searchTraces = research.toolTraceSummaries.filter((t) =>
+      t.startsWith("search_web:"),
+    );
+    expect(searchTraces.length).toBe(1);
   });
 });

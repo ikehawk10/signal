@@ -66,8 +66,10 @@ export {
 } from "./source-text.js";
 export {
   reconcileMissedV3NvidiaRetrievalSpend,
+  runV3NvidiaRetrievalReconcileMaintenance,
   V3_NVIDIA_MISSED_RETRIEVAL_RECONCILE_ID,
   V3_NVIDIA_MISSED_RETRIEVAL_USD,
+  V3_NVIDIA_STORY_ID,
 } from "./ledger-reconcile.js";
 export {
   citableDossierDocuments,

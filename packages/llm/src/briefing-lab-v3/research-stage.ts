@@ -162,9 +162,19 @@ export async function runLabV3ResearchStage(input: {
   let forcedContinueCount = 0;
   const notes: string[] = [];
   const toolTraceSummaries: string[] = [];
+  /** Model must supply evaluate_evidence; host never fabricates status/rationale. */
+  let pendingMandatoryEvaluate: {
+    questionId: string;
+    intent: string;
+    reprompts: number;
+  } | null = null;
+  const maxForcedContinues = Math.max(
+    6,
+    input.brief.objectives.length * 2 + 2,
+  );
 
   let turn = 0;
-  while (turn < maxToolCalls + 2 && !state.stopped && !state.holdReason) {
+  while (turn < maxToolCalls + 4 && !state.stopped && !state.holdReason) {
     if (state.toolCalls >= maxToolCalls) break;
     const durationBlock = stageBudgets.assertAllow("research", "none");
     if (durationBlock?.includes("duration_exhausted")) {
@@ -231,11 +241,27 @@ export async function runLabV3ResearchStage(input: {
       }
     }
 
+    const unevaluatedForHint = input.brief.objectives.find((obj) => {
+      const attempt = objectiveAttempts.get(obj.questionId);
+      return !attempt || attempt.evaluateAttempts < 1;
+    });
+    const mandatoryHint = pendingMandatoryEvaluate
+      ? ` MANDATORY_NEXT_TOOL=evaluate_evidence questionId=${pendingMandatoryEvaluate.questionId} intent=${pendingMandatoryEvaluate.intent} — return genuine question-specific status/rationale/supportingDocIds from retained evidence; host will not fabricate assessments.`
+      : unevaluatedForHint &&
+          gate.remToolCalls > 0 &&
+          gate.remToolCalls <=
+            input.brief.objectives.filter((obj) => {
+              const attempt = objectiveAttempts.get(obj.questionId);
+              return !attempt || attempt.evaluateAttempts < 1;
+            }).length
+        ? ` PROTECTED_ASSESSMENT_CAPACITY remTools=${gate.remToolCalls} unevaluated=${unevaluatedForHint.questionId} — prefer evaluate_evidence before further search/extract.`
+        : "";
+
     let decision: Awaited<ReturnType<typeof input.director>>;
     try {
       decision = await input.director({
         turn,
-        stateSummary: `v3_research remQ=${gate.remQueries} remTools=${gate.remToolCalls} diversityAttempted=${diversityAttempted} domainDiv=${gate.domainDiversitySatisfied} corr=${gate.corroborationSatisfied} ctx=${ctxFp.slice(0, 8)} spentInv=$${investigativeSpentUsd(state).toFixed(4)}`,
+        stateSummary: `v3_research remQ=${gate.remQueries} remTools=${gate.remToolCalls} diversityAttempted=${diversityAttempted} domainDiv=${gate.domainDiversitySatisfied} corr=${gate.corroborationSatisfied} ctx=${ctxFp.slice(0, 8)} spentInv=$${investigativeSpentUsd(state).toFixed(4)}${mandatoryHint}`,
         storyTitle: input.card.title,
         storySummary: input.card.snippet ?? "",
         openQuestions: state.ledger.questions
@@ -281,6 +307,8 @@ export async function runLabV3ResearchStage(input: {
 
     let tool = decision.tool;
     let args = decision.args as Record<string, unknown>;
+    /** Host diversity/corr remediation must not be deferred by assessment-slot protection. */
+    let hostGateRemediation = false;
 
     if (tool === "write_narrative" || tool === "verify_claims") {
       notes.push(`research_stage_rejected_journalism_tool:${tool}`);
@@ -305,12 +333,24 @@ export async function runLabV3ResearchStage(input: {
         notes.push(
           `research_exit_blocked:${gate.reasonBlocked}:forced_continue=${forcedContinueCount}`,
         );
+        if (forcedContinueCount > maxForcedContinues) {
+          notes.push("forced_continue_cap_reached");
+          break;
+        }
 
-        // Prefer protected assessment capacity, then promising extracts, then diversity search.
-        const unevaluated = input.brief.objectives.find((obj) => {
+        const unevaluatedObjectives = input.brief.objectives.filter((obj) => {
           const attempt = objectiveAttempts.get(obj.questionId);
           return !attempt || attempt.evaluateAttempts < 1;
         });
+        const unevaluated = unevaluatedObjectives[0];
+        // Host diversity/corr remediation is meaningful investigation — do it before
+        // assessment re-prompts. Protected capacity gates director-chosen extras only.
+        const diversityOrCorrBlocked =
+          Boolean(gate.reasonBlocked) &&
+          (gate.reasonBlocked!.includes("diversity") ||
+            gate.reasonBlocked!.includes("corr_gate") ||
+            gate.reasonBlocked!.includes("exit_blocked"));
+
         const needle = tokenizeForRelevance(
           [
             input.card.title,
@@ -330,46 +370,15 @@ export async function runLabV3ResearchStage(input: {
           .filter((r) => r.score >= 0.08)
           .sort((a, b) => b.score - a.score);
 
-        if (unevaluated && gate.remToolCalls > 0) {
-          tool = "evaluate_evidence";
-          const supporting = [...state.candidates.values()]
-            .filter((c) => c.extractedBody || state.intakenIds.includes(c.id))
-            .slice(0, 4)
-            .map((c) => c.id);
-          args = {
-            questionId: unevaluated.questionId,
-            status: supporting.length > 0 ? "partial" : "unanswerable",
-            supportingDocIds: supporting,
-            rationale:
-              supporting.length > 0
-                ? "Host-forced evidence assessment before research exit."
-                : "resources_exhausted_before_evidence_assessment:no_retained_support",
-            nextHint:
-              supporting.length > 0
-                ? "Continue only if another objective lacks assessment."
-                : "No further extract capacity or candidates.",
-          };
-        } else if (
-          promisingUnextracted.length > 0 &&
-          gate.remExtracts > 0 &&
-          gate.remToolCalls > 0
+        if (
+          diversityOrCorrBlocked &&
+          gate.remToolCalls > 0 &&
+          gate.remQueries > 0 &&
+          !diversityAttempted
         ) {
-          const target = promisingUnextracted[0]!.cand;
-          tool = "extract_content";
-          args = {
-            url: target.url,
-            questionIds: [
-              input.brief.objectives.find(
-                (o) => o.intent === "independent_corroboration",
-              )?.questionId ?? input.brief.objectives[0]!.questionId,
-            ],
-            maxChars: 8000,
-          };
-          notes.push(
-            `forced_extract_promising:${target.id}:score=${promisingUnextracted[0]!.score.toFixed(3)}`,
-          );
-        } else {
+          // Diversity search first — extract alone does not record diversityAttempted.
           tool = "search_web";
+          hostGateRemediation = true;
           const corr = input.brief.objectives.find(
             (o) => o.intent === "independent_corroboration",
           );
@@ -386,12 +395,122 @@ export async function runLabV3ResearchStage(input: {
             excludeDomains: ["senate.gov", "congress.gov"],
             maxResults: 5,
           };
+        } else if (
+          diversityOrCorrBlocked &&
+          gate.remToolCalls > 0 &&
+          promisingUnextracted.length > 0 &&
+          gate.remExtracts > 0
+        ) {
+          const target = promisingUnextracted[0]!.cand;
+          tool = "extract_content";
+          hostGateRemediation = true;
+          args = {
+            url: target.url,
+            questionIds: [
+              input.brief.objectives.find(
+                (o) => o.intent === "independent_corroboration",
+              )?.questionId ?? input.brief.objectives[0]!.questionId,
+            ],
+            maxChars: 8000,
+          };
+          notes.push(
+            `forced_extract_promising:${target.id}:score=${promisingUnextracted[0]!.score.toFixed(3)}`,
+          );
+        } else if (diversityOrCorrBlocked && gate.remToolCalls > 0 && gate.remQueries > 0) {
+          tool = "search_web";
+          hostGateRemediation = true;
+          const corr = input.brief.objectives.find(
+            (o) => o.intent === "independent_corroboration",
+          );
+          args = {
+            query:
+              corr?.text?.slice(0, 160) ||
+              `${input.card.title} independent corroboration`,
+            questionIds: corr
+              ? [corr.questionId]
+              : [input.brief.objectives[0]!.questionId],
+            includeDomains: corr?.domainHints?.length
+              ? corr.domainHints
+              : ["reuters.com", "apnews.com", "nytimes.com"],
+            excludeDomains: ["senate.gov", "congress.gov"],
+            maxResults: 5,
+          };
+        } else if (unevaluated && gate.remToolCalls > 0) {
+          // Model-driven assessment: re-prompt director — never fabricate evaluate args.
+          const priorReprompts: number =
+            pendingMandatoryEvaluate !== null &&
+            pendingMandatoryEvaluate.questionId === unevaluated.questionId
+              ? pendingMandatoryEvaluate.reprompts
+              : 0;
+          if (priorReprompts >= 2) {
+            const q = state.ledger.questions.find(
+              (x) => x.id === unevaluated.questionId,
+            );
+            if (q && !q.rationale) {
+              q.rationale =
+                "director_did_not_assess:mandatory_evaluate_refused";
+            }
+            notes.push(
+              `assessment_director_refused:${unevaluated.questionId}`,
+            );
+            pendingMandatoryEvaluate = null;
+            // Move on without inventing evaluate_evidence; next loop may assess others
+            // or hit capacity / force-cap.
+            turn += 1;
+            continue;
+          }
+          pendingMandatoryEvaluate = {
+            questionId: unevaluated.questionId,
+            intent: unevaluated.intent,
+            reprompts: priorReprompts + 1,
+          };
+          notes.push(
+            `assessment_reprompt:${unevaluated.questionId}:n=${priorReprompts + 1}`,
+          );
+          turn += 1;
+          continue;
+        } else {
+          notes.push("assessment_capacity_exhausted_on_stop");
+          break;
         }
       } else if (stopDecision === "complete" || stopDecision === "hold") {
         state.stopped = true;
         toolTraceSummaries.push(`stop:${stopDecision}`);
         break;
       }
+    }
+
+    // Protect assessment capacity: defer director-chosen search/extract when only
+    // assessment slots remain. Host diversity/corr remediation is exempt.
+    if (
+      !hostGateRemediation &&
+      (tool === "search_web" || tool === "extract_content") &&
+      gate.remToolCalls > 0
+    ) {
+      const unevaluatedCount = input.brief.objectives.filter((obj) => {
+        const attempt = objectiveAttempts.get(obj.questionId);
+        return !attempt || attempt.evaluateAttempts < 1;
+      }).length;
+      if (unevaluatedCount > 0 && gate.remToolCalls <= unevaluatedCount) {
+        const target = input.brief.objectives.find((obj) => {
+          const attempt = objectiveAttempts.get(obj.questionId);
+          return !attempt || attempt.evaluateAttempts < 1;
+        })!;
+        notes.push(`protected_assessment_capacity:deferred_${tool}`);
+        pendingMandatoryEvaluate = {
+          questionId: target.questionId,
+          intent: target.intent,
+          reprompts: pendingMandatoryEvaluate?.questionId === target.questionId
+            ? pendingMandatoryEvaluate.reprompts
+            : 0,
+        };
+        turn += 1;
+        continue;
+      }
+    }
+
+    if (tool === "evaluate_evidence") {
+      pendingMandatoryEvaluate = null;
     }
 
     if (tool === "rank_and_intake") {
@@ -598,12 +717,41 @@ export async function runLabV3ResearchStage(input: {
   };
 }
 
-/** Scripted researcher for offline STRUCTURAL tests only. */
+/**
+ * Scripted researcher for offline STRUCTURAL tests only.
+ * When the host demands mandatory evaluate_evidence via stateSummary, honor it
+ * with a genuine scripted evaluate (never host-fabricated status).
+ */
 export function createScriptedV3Researcher(
   turns: LabV2AgentTurn[],
 ): LabV2AgentDirector {
   let i = 0;
-  return async () => {
+  return async (input) => {
+    const mandatory = /MANDATORY_NEXT_TOOL=evaluate_evidence questionId=([^\s]+)/.exec(
+      input.stateSummary,
+    );
+    if (mandatory) {
+      const questionId = mandatory[1]!;
+      const fromScript = turns.find(
+        (t) =>
+          t.tool === "evaluate_evidence" &&
+          String((t.args as { questionId?: string }).questionId ?? "") ===
+            questionId,
+      );
+      if (fromScript) {
+        i = Math.min(i + 1, turns.length);
+        return fromScript;
+      }
+      return {
+        tool: "evaluate_evidence",
+        args: {
+          questionId,
+          status: "unanswerable",
+          supportingDocIds: [],
+          rationale: `scripted_mandatory_evaluate:${questionId}`,
+        },
+      };
+    }
     const turn = turns[Math.min(i, turns.length - 1)]!;
     i += 1;
     return turn;

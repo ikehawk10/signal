@@ -11,7 +11,11 @@ import {
   type LabV3StoryDraft,
 } from "@signal/domain";
 import { dossierDocIds } from "./dossier.js";
-import { isCitableProvenance } from "./source-text.js";
+import {
+  isCitableProvenance,
+  selectRelevantPassage,
+  wrapCanonicalForLlmEntry,
+} from "./source-text.js";
 
 export type LabV3Journalist = (input: {
   brief: LabV3ResearchBrief;
@@ -170,6 +174,7 @@ export function buildLabV3JournalistPrompts(input: {
         diversitySatisfied: input.dossier.diversitySatisfied,
         gaps: input.dossier.gaps,
         // Only citable provenance — candidate_snippet is gap context, not citeable.
+        // Bound by relevance first, then wrap complete untrusted fences (never slice after wrap).
         documents: citableDossierDocuments(input.dossier).map((d) => ({
           id: d.id,
           title: d.title,
@@ -177,7 +182,17 @@ export function buildLabV3JournalistPrompts(input: {
           sourceClass: d.sourceClass,
           domainFamily: d.domainFamily,
           provenance: d.provenance,
-          excerpt: d.excerpt.slice(0, 1500),
+          excerpt: wrapCanonicalForLlmEntry({
+            label: `dossier:${d.id}`,
+            body: selectRelevantPassage(d.excerpt, {
+              maxChars: 1500,
+              queryTexts: [
+                input.brief.headlineSeed,
+                ...input.brief.objectives.map((o) => o.text),
+              ],
+            }),
+            url: d.url,
+          }),
         })),
         nonCitableIds: input.dossier.documents
           .filter((d) => !isCitableProvenance(d.provenance))

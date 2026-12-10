@@ -976,11 +976,21 @@ export class LabV2ToolHost {
 
     const permission: RetrievalPermission =
       existing.sourceClass === "primary" ? "full" : "extended_excerpt";
+    const questionTexts = (args.questionIds ?? [])
+      .map((qid) => this.state.ledger.questions.find((q) => q.id === qid)?.text)
+      .filter((t): t is string => Boolean(t && t.trim()));
+    const queryTexts = [
+      ...questionTexts,
+      this.state.title,
+      this.state.summary,
+      ...this.state.topics,
+    ];
     const extracted = await this.extractAdapter.extract({
       url: args.url,
       maxChars: args.maxChars,
       retrievalPermission: permission,
       allowPaid: this.opts.allowPaidExtract === true,
+      queryTexts,
     });
     warnings.push(...extracted.warnings);
 
@@ -994,18 +1004,11 @@ export class LabV2ToolHost {
       actualCost = 0;
     }
 
-    const questionTexts = (args.questionIds ?? [])
-      .map((qid) => this.state.ledger.questions.find((q) => q.id === qid)?.text)
-      .filter((t): t is string => Boolean(t && t.trim()));
     // Canonical bounded passage — never store sliced security wrappers.
+    // Adapters already relevance-select; re-apply as a host invariant.
     body = selectRelevantPassage(body, {
       maxChars: args.maxChars,
-      queryTexts: [
-        ...questionTexts,
-        this.state.title,
-        this.state.summary,
-        ...this.state.topics,
-      ],
+      queryTexts,
     });
     const bodyHash = body.trim()
       ? contentHash([body.trim()]).slice(0, 24)
@@ -1137,13 +1140,23 @@ export class LabV2ToolHost {
 
     const excerpts = selected.map((s) => {
       const cand = this.state.candidates.get(s.id)!;
-      const text = unwrapCanonicalSourceText(
+      const raw = unwrapCanonicalSourceText(
         cand.extractedBody || cand.rawSnippet || cand.snippet || "",
-      ).slice(0, 1200);
+      );
+      const text = selectRelevantPassage(raw, {
+        maxChars: 1200,
+        queryTexts: [
+          ...questionTexts,
+          this.state.title,
+          this.state.summary,
+          ...this.state.topics,
+        ],
+      });
       return EvidenceExcerptSchema.parse({
         id: `ex:${cand.id}`,
         sourceDocumentId: cand.id,
         text: text || "(empty)",
+        // Provenance signal: snippet intake is never citation-eligible upstream.
         location: cand.extractedBody ? "extracted_body" : "snippet",
         retrievedAt: cand.retrievedAt || now,
       });

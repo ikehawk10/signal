@@ -100,7 +100,6 @@ import {
 } from "./briefing-lab-v2/index.js";
 import {
   createLlmJournalist,
-  reconcileMissedV3NvidiaRetrievalSpend,
   runLabV3Pipeline,
   type LabV3Journalist,
 } from "./briefing-lab-v3/index.js";
@@ -1442,23 +1441,8 @@ export async function runBriefingLab(
       `search_ledger:${ledgerSource}:historical_spent=${historicalSpentUsd}`,
     );
     structuralNotes.push(...opened.reconcileNotes);
-    // Idempotent one-time adjustment for the first paid V3 Nvidia run's missed
-    // durable search/extract settles ($0.05). Fixed entry id prevents double-count
-    // across file↔PGlite union. Healthcheck ($0.01) was already ledgered.
-    if (researchEngine === "v3") {
-      try {
-        const rca = await reconcileMissedV3NvidiaRetrievalSpend(ledger);
-        structuralNotes.push(...rca.notes);
-        if (rca.applied) {
-          historicalSpentUsd = Number(
-            (historicalSpentUsd + 0.05).toFixed(6),
-          );
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        structuralNotes.push(`v3_rca_reconcile_failed:${message}`);
-      }
-    }
+    // V3 Nvidia $0.05 retrieval reconcile is explicit maintenance only
+    // (CLI --reconcile-v3-nvidia-retrieval) — never an implicit run side-effect.
   } else {
     ledger = opts.costLedger ?? new MemoryCostLedgerStore();
     ledgerSource = opts.costLedger ? "injected" : "memory:unpaid";
