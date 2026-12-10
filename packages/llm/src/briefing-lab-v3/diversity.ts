@@ -137,6 +137,9 @@ export function assessResearchExitGate(input: {
     }
     if (!attempt || attempt.evaluateAttempts < 1) {
       parts.push("no_evidence_assessment");
+      if (remToolCalls <= 0) {
+        parts.push("resources_exhausted_before_evidence_assessment");
+      }
     }
     if (q.rationale) parts.push(`rationale:${q.rationale.slice(0, 80)}`);
     else if (attempt?.lastRationale)
@@ -159,6 +162,16 @@ export function assessResearchExitGate(input: {
     !corroborationSatisfied &&
     (!corrAttempt || corrAttempt.searchAttempts < 1);
 
+  // Protected capacity: require evidence assessment attempts while tool calls remain.
+  // Does NOT require every objective to be answered — only that each was assessed
+  // (answered|partial|blocked|unanswerable) or that capacity is exhausted.
+  const unevaluatedObjectives = input.brief.objectives.filter((obj) => {
+    const attempt = input.objectiveAttempts.get(obj.questionId);
+    return !attempt || attempt.evaluateAttempts < 1;
+  });
+  const needsEvidenceAssessment =
+    unevaluatedObjectives.length > 0 && remToolCalls > 0;
+
   if (
     input.brief.stopRules.requireDiversityBeforeExit &&
     resourcesRemain &&
@@ -180,6 +193,15 @@ export function assessResearchExitGate(input: {
     reasonBlocked =
       reasonBlocked ??
       "exit_blocked:remQ_with_open_primary_or_corr_and_no_diversity_attempt";
+  }
+
+  if (needsEvidenceAssessment) {
+    mayCompleteResearch = false;
+    reasonBlocked =
+      reasonBlocked ??
+      `assessment_gate:unevaluated_objectives=${unevaluatedObjectives
+        .map((o) => o.intent)
+        .join(",")}`;
   }
 
   return {

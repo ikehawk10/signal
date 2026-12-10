@@ -13,6 +13,7 @@ import {
   withRetries,
   type FetchLike,
 } from "../research/providers/http.js";
+import { selectRelevantPassage } from "../briefing-lab-v3/source-text.js";
 import { worstCaseExtractReserveUsd } from "./cost-estimates.js";
 
 export type RetrievalPermission =
@@ -28,7 +29,19 @@ export type ExtractRequest = {
   /** From discovery / connector metadata. */
   retrievalPermission?: RetrievalPermission;
   allowPaid?: boolean;
+  /** Objective/query tokens for relevance-based passage selection before truncation. */
+  queryTexts?: string[];
 };
+
+function boundExtractBody(
+  raw: string,
+  req: ExtractRequest,
+): string {
+  return selectRelevantPassage(raw, {
+    maxChars: req.maxChars,
+    queryTexts: req.queryTexts,
+  });
+}
 
 export type ExtractResult = {
   ok: boolean;
@@ -47,13 +60,16 @@ export interface ContentExtractPort {
   extract(req: ExtractRequest): Promise<ExtractResult>;
 }
 
-function wrapBody(url: string, body: string, maxChars: number): string {
-  const trimmed = body.slice(0, maxChars);
+/**
+ * Wrap already-bounded canonical body for LLM entry.
+ * Never slice the wrapped result — end markers must remain intact.
+ */
+function wrapBody(url: string, body: string): string {
   const wrapped = wrapRetrievedDocument({
     label: `extracted:${url}`,
-    body: trimmed,
+    body,
     allowedUrls: [url],
-    maxLen: maxChars,
+    maxLen: Math.max(body.length, 1),
   });
   return `${RETRIEVED_CONTENT_HARD_RULES.join("\n")}\n\n${wrapped}`;
 }
@@ -113,7 +129,7 @@ export class MockContentExtractAdapter implements ContentExtractPort {
         providerId: this.id,
       };
     }
-    const body = hit.body.slice(0, req.maxChars);
+    const body = boundExtractBody(hit.body, req);
     const costUsd = hit.costUsd || this.defaultCostUsd;
     return {
       ok: body.trim().length > 40,
@@ -122,7 +138,7 @@ export class MockContentExtractAdapter implements ContentExtractPort {
       costUsd,
       billed: costUsd > 0,
       warnings: [],
-      wrappedBody: wrapBody(req.url, body, req.maxChars),
+      wrappedBody: wrapBody(req.url, body),
       providerId: this.id,
     };
   }
@@ -244,7 +260,10 @@ export class TavilyExtractAdapter implements ContentExtractPort {
       attempts = retried.attempts;
       const row = (retried.value.results ?? []).find((r) => r.url === req.url) ??
         (retried.value.results ?? [])[0];
-      const body = (row?.raw_content ?? row?.content ?? "").slice(0, req.maxChars);
+      const body = boundExtractBody(
+        row?.raw_content ?? row?.content ?? "",
+        req,
+      );
       const costUsd = Number((this.estimatedCostUsd * attempts).toFixed(6));
       const fail = (retried.value.failed_results ?? [])[0];
       const warnings: string[] = [];
@@ -257,7 +276,7 @@ export class TavilyExtractAdapter implements ContentExtractPort {
         costUsd,
         billed: costUsd > 0,
         warnings,
-        wrappedBody: wrapBody(req.url, body, req.maxChars),
+        wrappedBody: wrapBody(req.url, body),
         providerId: this.id,
       };
     } catch (err) {

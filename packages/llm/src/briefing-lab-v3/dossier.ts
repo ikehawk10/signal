@@ -13,6 +13,7 @@ import {
 } from "@signal/domain";
 import { normalizeRetrievalUrl } from "../briefing-lab-v2/lifecycle.js";
 import type { LabV2HostState } from "../briefing-lab-v2/tool-host.js";
+import { unwrapCanonicalSourceText } from "./source-text.js";
 
 export type RetainedExtract = {
   id: string;
@@ -62,7 +63,7 @@ function asDoc(input: {
   questionIds?: string[];
 }): LabV3DossierDocument {
   const url = input.url;
-  const excerpt = (input.excerpt ?? "").slice(0, 8000);
+  const excerpt = unwrapCanonicalSourceText(input.excerpt ?? "").slice(0, 8000);
   return {
     id: input.id,
     url,
@@ -81,6 +82,20 @@ function asDoc(input: {
   };
 }
 
+/** Higher rank wins; candidate_snippet never upgrades without extracted evidence. */
+function mergeProvenance(
+  existing: LabV3DossierDocument["provenance"],
+  incoming: LabV3DossierDocument["provenance"],
+): LabV3DossierDocument["provenance"] {
+  const rank: Record<LabV3DossierDocument["provenance"], number> = {
+    extracted_retained: 3,
+    packet_intake: 3,
+    fixture: 2,
+    candidate_snippet: 1,
+  };
+  return rank[incoming] > rank[existing] ? incoming : existing;
+}
+
 function mergeDoc(
   existing: LabV3DossierDocument,
   incoming: LabV3DossierDocument,
@@ -89,24 +104,16 @@ function mergeDoc(
     incoming.excerpt.length > existing.excerpt.length
       ? incoming.excerpt
       : existing.excerpt;
-  const provenance =
-    existing.provenance === "packet_intake" ||
-    incoming.provenance === "packet_intake"
-      ? ("packet_intake" as const)
-      : existing.provenance === "extracted_retained" ||
-          incoming.provenance === "extracted_retained"
-        ? ("extracted_retained" as const)
-        : existing.provenance;
   return {
     ...existing,
-    excerpt: richerExcerpt.slice(0, 8000),
+    excerpt: unwrapCanonicalSourceText(richerExcerpt).slice(0, 8000),
     quotations: [
       ...new Set([...(existing.quotations ?? []), ...(incoming.quotations ?? [])]),
     ].slice(0, 8),
     questionIds: [
       ...new Set([...(existing.questionIds ?? []), ...(incoming.questionIds ?? [])]),
     ],
-    provenance,
+    provenance: mergeProvenance(existing.provenance, incoming.provenance),
     title: existing.title || incoming.title,
     publisher: existing.publisher || incoming.publisher,
   };
@@ -150,11 +157,11 @@ export function buildLabV3EvidenceDossier(input: {
   const byKey = new Map<string, LabV3DossierDocument>();
 
   const packetDocs = input.state.packet?.documents ?? [];
-  const packetExcerpts = new Map(
-    (input.state.packet?.excerpts ?? []).map((e) => [
-      e.sourceDocumentId,
-      e.text,
-    ]),
+  const packetExcerptRows = new Map(
+    (input.state.packet?.excerpts ?? []).map((e) => [e.sourceDocumentId, e]),
+  );
+  const candidatesById = new Map(
+    [...input.state.candidates.values()].map((c) => [c.id, c]),
   );
 
   for (const d of packetDocs) {
@@ -162,10 +169,20 @@ export function buildLabV3EvidenceDossier(input: {
     if (!url) continue;
     const key = normalizeRetrievalUrl(url);
     const id = String((d as { id?: string }).id ?? key);
+    const row = packetExcerptRows.get(id);
+    const cand =
+      candidatesById.get(id) ??
+      [...input.state.candidates.values()].find(
+        (c) => normalizeRetrievalUrl(c.url) === key,
+      );
     const packetExcerpt = String(
-      packetExcerpts.get(id) ??
-        (d as { excerpt?: string }).excerpt ??
-        "",
+      row?.text ?? (d as { excerpt?: string }).excerpt ?? "",
+    );
+    // packet_intake is citation-eligible only when intake retained an extracted body.
+    // Search snippets stay candidate_snippet even after rank_and_intake.
+    const location = String(row?.location ?? "");
+    const hasExtractedBody = Boolean(
+      cand?.extractedBody?.trim() || location === "extracted_body",
     );
     byKey.set(
       key,
@@ -181,7 +198,7 @@ export function buildLabV3EvidenceDossier(input: {
           (d as { independenceGroup?: string }).independenceGroup ?? "unknown",
         ),
         excerpt: packetExcerpt,
-        provenance: "packet_intake",
+        provenance: hasExtractedBody ? "packet_intake" : "candidate_snippet",
       }),
     );
   }

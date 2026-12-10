@@ -5,23 +5,36 @@
  */
 import {
   LabV3StoryDraftSchema,
+  type LabV3DossierDocument,
   type LabV3EvidenceDossier,
   type LabV3ResearchBrief,
   type LabV3StoryDraft,
 } from "@signal/domain";
 import { dossierDocIds } from "./dossier.js";
+import {
+  isCitableProvenance,
+  selectRelevantPassage,
+  wrapCanonicalForLlmEntry,
+} from "./source-text.js";
 
 export type LabV3Journalist = (input: {
   brief: LabV3ResearchBrief;
   dossier: LabV3EvidenceDossier;
 }) => Promise<LabV3StoryDraft>;
 
+/** Documents eligible for consequential claim citation (not candidate_snippet). */
+export function citableDossierDocuments(
+  dossier: LabV3EvidenceDossier,
+): LabV3DossierDocument[] {
+  return dossier.documents.filter((d) => isCitableProvenance(d.provenance));
+}
+
+export function citableDossierDocIds(dossier: LabV3EvidenceDossier): Set<string> {
+  return new Set(citableDossierDocuments(dossier).map((d) => d.id));
+}
+
 function pickPrimaryDocs(dossier: LabV3EvidenceDossier) {
-  return dossier.documents.filter(
-    (d) =>
-      d.provenance === "packet_intake" ||
-      d.provenance === "extracted_retained",
-  );
+  return citableDossierDocuments(dossier);
 }
 
 /**
@@ -105,12 +118,13 @@ export function createStructuralJournalist(): LabV3Journalist {
   };
 }
 
-/** Validate draft claims map exclusively to dossier ids; uncertain ≠ evidenced. */
+/** Validate draft claims map exclusively to citable dossier ids; uncertain ≠ evidenced. */
 export function assertDraftGroundedInDossier(
   draft: LabV3StoryDraft,
   dossier: LabV3EvidenceDossier,
 ): { ok: boolean; errors: string[] } {
   const ids = dossierDocIds(dossier);
+  const citable = citableDossierDocIds(dossier);
   const errors: string[] = [];
   for (const c of draft.claims) {
     if (c.consequential && c.sourceIds.length === 0) {
@@ -118,6 +132,9 @@ export function assertDraftGroundedInDossier(
     }
     for (const sid of c.sourceIds) {
       if (!ids.has(sid)) errors.push(`claim_unknown_source:${c.id}:${sid}`);
+      else if (c.consequential && !citable.has(sid)) {
+        errors.push(`claim_snippet_only:${c.id}:${sid}`);
+      }
     }
     // Uncertainty label cannot replace sources for consequential claims.
     if (c.consequential && c.uncertain && c.sourceIds.length === 0) {
@@ -156,15 +173,30 @@ export function buildLabV3JournalistPrompts(input: {
         meaningfulSupportedEvidence: input.dossier.meaningfulSupportedEvidence,
         diversitySatisfied: input.dossier.diversitySatisfied,
         gaps: input.dossier.gaps,
-        documents: input.dossier.documents.map((d) => ({
+        // Only citable provenance — candidate_snippet is gap context, not citeable.
+        // Bound by relevance first, then wrap complete untrusted fences (never slice after wrap).
+        documents: citableDossierDocuments(input.dossier).map((d) => ({
           id: d.id,
           title: d.title,
           url: d.url,
           sourceClass: d.sourceClass,
           domainFamily: d.domainFamily,
           provenance: d.provenance,
-          excerpt: d.excerpt.slice(0, 1500),
+          excerpt: wrapCanonicalForLlmEntry({
+            label: `dossier:${d.id}`,
+            body: selectRelevantPassage(d.excerpt, {
+              maxChars: 1500,
+              queryTexts: [
+                input.brief.headlineSeed,
+                ...input.brief.objectives.map((o) => o.text),
+              ],
+            }),
+            url: d.url,
+          }),
         })),
+        nonCitableIds: input.dossier.documents
+          .filter((d) => !isCitableProvenance(d.provenance))
+          .map((d) => d.id),
       },
     },
     null,

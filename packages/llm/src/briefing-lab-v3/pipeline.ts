@@ -33,6 +33,7 @@ import type { LabCombinedBudget } from "../briefing-lab-budget.js";
 import { getUsageTotals } from "../provider.js";
 import type { SignalSpan, SignalTracer } from "../langsmith/tracer.js";
 import { LANGSMITH_SPAN, withSpan } from "../langsmith/instrumentation.js";
+import type { ResearchBudgetTracker } from "../research/budgets.js";
 import { buildLabV3ResearchBrief } from "./scope.js";
 import { runLabV3ResearchStage } from "./research-stage.js";
 import { buildLabV3EvidenceDossier } from "./dossier.js";
@@ -49,6 +50,7 @@ import {
 import { createBudgetAwareSemanticAssessor } from "./budget-aware-assessor.js";
 import { LabV3StageBudgetTracker } from "./stage-budget.js";
 import { LAB_V3_PIPELINE_VERSION, LAB_V3_PROMPT_VERSION } from "./constants.js";
+import { unwrapCanonicalSourceText } from "./source-text.js";
 
 /** Estimate + reserve stage/combined inference before a provider call. */
 function reserveStageInference(input: {
@@ -122,6 +124,10 @@ export type RunLabV3PipelineInput = {
   totalCeilingUsd?: number;
   storyCountForBudget?: number;
   combinedBudget?: LabCombinedBudget;
+  /** Durable search/extract budget tracker (unified ledger). */
+  budget?: ResearchBudgetTracker;
+  /** Optional provider id override for reserve estimates (tests). */
+  providerId?: string;
   tracer?: SignalTracer;
   parentSpan?: SignalSpan;
   briefOverride?: LabV3ResearchBrief;
@@ -237,6 +243,8 @@ export async function runLabV3Pipeline(
   let searchCostUsd = 0;
   let extractCostUsd = 0;
   let agentInferenceUsd = 0;
+  let packetQueriesExecuted: EvidencePacket["queriesExecuted"] = [];
+  let researchToolTraceSummaries: string[] = [];
 
   // ——— RESEARCH (+ dossier compress) ———
   if (!dossier) {
@@ -255,6 +263,8 @@ export async function runLabV3Pipeline(
           allowPaidExtract: input.allowPaidExtract,
           investigativeHeadroomUsd: budgetPlan.investigativeHeadroomUsd,
           combinedBudget: input.combinedBudget,
+          budget: input.budget,
+          providerId: input.providerId,
           stageBudgets,
           onInferenceSpend: (usd) => {
             agentInferenceUsd = Number(
@@ -262,6 +272,18 @@ export async function runLabV3Pipeline(
             );
           },
         }),
+    );
+    packetQueriesExecuted = research.state.queryHistory.map((q) => ({
+      id: q.id,
+      text: q.text,
+      objective: q.objective,
+      resultCount: q.resultCount,
+    }));
+    researchToolTraceSummaries = [...research.toolTraceSummaries];
+    notes.push(
+      `research_queries=${research.state.queryHistory.length}`,
+      `research_tool_calls=${research.state.toolCalls}`,
+      `research_extracts=${research.state.extractsExecuted}`,
     );
     notes.push(...research.notes);
     searchCostUsd = research.stageSpend.searchUsd || research.state.costs.searchCostUsd;
@@ -553,6 +575,10 @@ export async function runLabV3Pipeline(
     packetId: `labv3:${input.card.id}:${dossier.briefFingerprint}`,
     eventId: input.card.id,
     createdAt: nowIso,
+    researchObjectives: brief.objectives.map(
+      (o) => `${o.intent}:${o.questionId}:${o.text.slice(0, 120)}`,
+    ),
+    queriesExecuted: packetQueriesExecuted,
     sufficiency: dossier.usableEvidence ? "partial" : "insufficient",
     coverageLabel: "partial_research",
     primarySourceCoverage: dossier.documents.some(
@@ -565,11 +591,12 @@ export async function runLabV3Pipeline(
           d.provenance === "packet_intake" ||
           d.provenance === "extracted_retained",
       )
-      .map((d) => d.excerpt.slice(0, 240))
+      .map((d) => unwrapCanonicalSourceText(d.excerpt).slice(0, 240))
       .filter(Boolean)
       .slice(0, 6),
     conflictingEvidence: dossier.contradictions,
     unresolvedQuestions: dossier.gaps,
+    researchCostUsd: Number((searchCostUsd + extractCostUsd).toFixed(6)),
     documents: dossier.documents
       .filter((d) => d.provenance !== "candidate_snippet")
       .map((d) => ({
@@ -595,16 +622,23 @@ export async function runLabV3Pipeline(
     excerpts: dossier.documents
       .filter(
         (d) =>
-          d.excerpt.trim().length > 0 &&
+          unwrapCanonicalSourceText(d.excerpt).trim().length > 0 &&
           d.provenance !== "candidate_snippet",
       )
       .map((d, i) => ({
         id: `ex_${i}_${d.id}`,
         sourceDocumentId: d.id,
-        text: d.excerpt.slice(0, 2000),
+        text: unwrapCanonicalSourceText(d.excerpt).slice(0, 2000),
         retrievedAt: nowIso,
       })),
   });
+  notes.push(
+    ...researchToolTraceSummaries.slice(0, 16).map((s) => `tool:${s}`),
+    `dossier_provenance=${dossier.documents
+      .map((d) => `${d.id}:${d.provenance}`)
+      .slice(0, 12)
+      .join(",")}`,
+  );
 
   // Shared budget-aware assessor: every assess() (claim-evidence, narrative,
   // headline/body, corroboration) reserves → executes → settles → records.

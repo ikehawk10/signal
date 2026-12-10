@@ -1441,6 +1441,8 @@ export async function runBriefingLab(
       `search_ledger:${ledgerSource}:historical_spent=${historicalSpentUsd}`,
     );
     structuralNotes.push(...opened.reconcileNotes);
+    // V3 Nvidia $0.05 retrieval reconcile is explicit maintenance only
+    // (CLI --reconcile-v3-nvidia-retrieval) — never an implicit run side-effect.
   } else {
     ledger = opts.costLedger ?? new MemoryCostLedgerStore();
     ledgerSource = opts.costLedger ? "injected" : "memory:unpaid";
@@ -1945,6 +1947,7 @@ export async function runBriefingLab(
         totalCeilingUsd: v2BudgetPlan?.totalCeilingUsd,
         storyCountForBudget: slate.selected.length,
         combinedBudget: researchCtx.combinedBudget ?? undefined,
+        budget: researchCtx.tracker,
         tracer,
         parentSpan: storySpan ?? undefined,
       });
@@ -1956,6 +1959,17 @@ export async function runBriefingLab(
             holdReason: v3Result.story.holdReason,
             evidenceStatus: v3Result.story.evidenceStatus,
             stages: v3Result.stageTrace.map((s) => s.stage),
+            stageSpentUsd: v3Result.stageTrace.map((s) => ({
+              stage: s.stage,
+              spentUsd: s.spentUsd,
+              ok: s.ok,
+              durationMs: s.durationMs,
+            })),
+            queriesExecuted: v3Result.packet?.queriesExecuted?.length ?? 0,
+            dossierProvenance: (v3Result.dossier?.documents ?? []).map((d) => ({
+              id: d.id,
+              provenance: d.provenance,
+            })),
           },
           status: v3Result.held ? "hold" : "ok",
           error: v3Result.held ? v3Result.story.holdReason : undefined,
@@ -1964,6 +1978,9 @@ export async function runBriefingLab(
             researchEngine: "v3",
             tavilySearchCostUsd: v3Result.diagnostics.costs.searchCostUsd,
             tavilyExtractCostUsd: v3Result.diagnostics.costs.extractCostUsd,
+            LANGSMITH_ALLOW_MODEL_IO: "false",
+            LANGSMITH_ALLOW_SOURCE_CONTENT: "false",
+            pipelineVersion: v3Result.diagnostics.pipelineVersion,
           },
         });
       } catch {
@@ -1974,12 +1991,24 @@ export async function runBriefingLab(
       v3DiagnosticsByStory[card.id] = {
         stageTrace: v3Result.stageTrace,
         diagnostics: v3Result.diagnostics,
-        briefObjectives: v3Result.brief.objectives.map((o) => o.intent),
+        briefObjectives: v3Result.brief.objectives.map((o) => ({
+          intent: o.intent,
+          questionId: o.questionId,
+        })),
+        queriesExecuted: v3Result.packet?.queriesExecuted ?? [],
+        researchObjectives: v3Result.packet?.researchObjectives ?? [],
         dossierDocCount: v3Result.dossier?.documents.length ?? 0,
+        dossierProvenance: (v3Result.dossier?.documents ?? []).map((d) => ({
+          id: d.id,
+          provenance: d.provenance,
+          sourceClass: d.sourceClass,
+        })),
         retainedExtracts:
           v3Result.dossier?.documents.filter(
             (d) => d.provenance === "extracted_retained",
           ).length ?? 0,
+        unresolvedQuestions: v3Result.dossier?.unresolvedQuestions ?? [],
+        gaps: v3Result.dossier?.gaps ?? [],
       };
       v2ExtractSpendUsd += v3Result.diagnostics.costs.extractCostUsd;
       const storyRetrievalUsd = Number(
@@ -2864,6 +2893,9 @@ export async function runBriefingLab(
       researchSummary,
       researchReadiness: researchReadinessMeta,
       researchEngine,
+      ...(researchEngine === "v3"
+        ? { v3DiagnosticsByStory }
+        : {}),
     },
     slate,
     stories,

@@ -61,7 +61,49 @@ async function main() {
   const preflight = hasFlag("--preflight");
   const recoverAb = hasFlag("--recover-ab-compare");
   const cacheOnly = hasFlag("--cache-only");
+  const reconcileV3Nvidia = hasFlag("--reconcile-v3-nvidia-retrieval");
   const outDir = resolve(argValue("--out") ?? "./briefing-lab-out");
+
+  if (reconcileV3Nvidia) {
+    // Explicit idempotent maintenance — not a lab run side-effect. Fail closed.
+    const { openDurableLabSearchLedger } = await import("./briefing-lab.js");
+    const {
+      runV3NvidiaRetrievalReconcileMaintenance,
+      V3_NVIDIA_MISSED_RETRIEVAL_USD,
+    } = await import("./briefing-lab-v3/ledger-reconcile.js");
+    const prod = await loadProductionSearchLedger();
+    if (!prod.ok && process.env.SIGNAL_LAB_SKIP_PRODUCTION_LEDGER !== "true") {
+      console.error(
+        `[briefing-lab] reconcile-v3-nvidia-retrieval failed to open production ledger (fail-closed): ${prod.error}`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    try {
+      const opened = await openDurableLabSearchLedger({
+        productionSearchLedger: prod.ok ? prod.ledger : undefined,
+        skipProductionLedgerReconcile:
+          process.env.SIGNAL_LAB_SKIP_PRODUCTION_LEDGER === "true",
+      });
+      const result = await runV3NvidiaRetrievalReconcileMaintenance(
+        opened.ledger,
+      );
+      console.log(
+        `[briefing-lab] V3 Nvidia retrieval reconcile maintenance complete.`,
+      );
+      console.log(
+        `applied=${result.applied} before=$${result.beforeUsd} after=$${result.afterUsd} delta=$${result.expectedCumulativeDeltaUsd} expected_entry=$${V3_NVIDIA_MISSED_RETRIEVAL_USD}`,
+      );
+      for (const n of result.notes) console.log(`  ${n}`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[briefing-lab] reconcile-v3-nvidia-retrieval failed closed: ${message}`,
+      );
+      process.exitCode = 1;
+    }
+    return;
+  }
 
   if (recoverAb) {
     const treatmentPath = resolve(

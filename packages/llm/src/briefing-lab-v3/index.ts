@@ -59,6 +59,23 @@ export {
   type StageBudgetSnapshot,
 } from "./stage-budget.js";
 export {
+  unwrapCanonicalSourceText,
+  selectRelevantPassage,
+  wrapCanonicalForLlmEntry,
+  isCitableProvenance,
+} from "./source-text.js";
+export {
+  reconcileMissedV3NvidiaRetrievalSpend,
+  runV3NvidiaRetrievalReconcileMaintenance,
+  V3_NVIDIA_MISSED_RETRIEVAL_RECONCILE_ID,
+  V3_NVIDIA_MISSED_RETRIEVAL_USD,
+  V3_NVIDIA_STORY_ID,
+} from "./ledger-reconcile.js";
+export {
+  citableDossierDocuments,
+  citableDossierDocIds,
+} from "./journalist.js";
+export {
   createOllamaLabV3Journalist,
   runOllamaJournalistOnDossier,
 } from "./ollama-journalist.js";
@@ -71,6 +88,10 @@ export {
   NVIDIA_STORY_ID,
   WARREN_QUESTIONING_URL,
   WARREN_OPENING_URL,
+  WARREN_QUESTIONING_BODY,
+  WARREN_OPENING_BODY,
   BANKS_RELEASE_URL,
+  BANKS_RELEASE_BODY,
   REUTERS_CORR_URL,
+  REUTERS_CORR_BODY,
 } from "./fixtures.js";

@@ -10,7 +10,11 @@ import {
 } from "@signal/domain";
 import { completeJson, type LlmCallResult } from "../provider.js";
 import { LAB_V3_PROMPT_VERSION } from "./constants.js";
-import { buildLabV3JournalistPrompts, type LabV3Journalist } from "./journalist.js";
+import {
+  buildLabV3JournalistPrompts,
+  citableDossierDocIds,
+  type LabV3Journalist,
+} from "./journalist.js";
 
 const JOURNALIST_FORMAT = {
   type: "object",
@@ -73,8 +77,9 @@ export function createLlmJournalist(
     dossier: LabV3EvidenceDossier;
   }): Promise<LabV3StoryDraft> => {
     const prompts = buildLabV3JournalistPrompts({ brief, dossier });
-    const allowed = dossier.documents.map((d) => d.id);
-    const user = `${prompts.user}\n\nAllowed sourceIds ONLY: ${allowed.join(", ")}. Every consequential claim must cite dossier ids. Uncertainty notes are not evidence.`;
+    // Provenance-gated: candidate_snippet ids are never citation-eligible.
+    const allowed = [...citableDossierDocIds(dossier)];
+    const user = `${prompts.user}\n\nAllowed sourceIds ONLY (extracted/intaken/fixture provenance): ${allowed.join(", ") || "(none)"}. Never cite candidate_snippet ids. Every consequential claim must cite allowed dossier ids. Uncertainty notes are not evidence.`;
 
     let reserved = 0;
     if (opts?.reserveInference) {

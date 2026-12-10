@@ -19,7 +19,6 @@ import {
   rankLabV2Candidates,
   selectWithSlotPolicy,
   slateObjectivesToMandatoryIntents,
-  wrapRetrievedDocument,
   type AgentToolName,
   type EditorialQuestion,
   type EvidencePacket,
@@ -32,12 +31,16 @@ import {
   type ResearchQuery,
   type ResearchResult,
   type SlotPolicy,
-  RETRIEVED_CONTENT_HARD_RULES,
 } from "@signal/domain";
 import { z } from "zod";
 import type { ResearchBudgetTracker } from "../research/budgets.js";
 import type { FixtureDocument } from "../research/providers/fixture.js";
 import { FixtureResearchProvider } from "../research/providers/fixture.js";
+import {
+  selectRelevantPassage,
+  unwrapCanonicalSourceText,
+  wrapCanonicalForLlmEntry,
+} from "../briefing-lab-v3/source-text.js";
 import {
   searchAttemptUsd,
   worstCaseExtractReserveUsd,
@@ -106,6 +109,13 @@ export type LabV2HostState = {
   toolTrace: LabV2ToolTraceEntry[];
   costs: LabV2StoryCostBreakdown;
   queriesExecuted: number;
+  /** Reconstructable query history for packet diagnostics. */
+  queryHistory: Array<{
+    id: string;
+    text: string;
+    objective: string;
+    resultCount: number;
+  }>;
   extractsExecuted: number;
   toolCalls: number;
   startedAtMs: number;
@@ -249,6 +259,7 @@ export function createInitialHostState(input: {
       editionReviewUsd: 0,
     },
     queriesExecuted: 0,
+    queryHistory: [],
     extractsExecuted: 0,
     toolCalls: 0,
     startedAtMs: Date.now(),
@@ -313,13 +324,13 @@ function pushTrace(
   });
 }
 
+/** Wrap canonical text for LLM entry — never slice the result. */
 function wrapUntrusted(text: string, url: string): string {
-  const wrapped = wrapRetrievedDocument({
+  return wrapCanonicalForLlmEntry({
     label: `retrieved:${url}`,
-    body: text,
-    allowedUrls: [url],
+    body: unwrapCanonicalSourceText(text),
+    url,
   });
-  return `${RETRIEVED_CONTENT_HARD_RULES.join("\n")}\n\n${wrapped}`;
 }
 
 export class LabV2ToolHost {
@@ -694,12 +705,14 @@ export class LabV2ToolHost {
         this.opts.provider instanceof FixtureResearchProvider
           ? undefined
           : undefined;
+      const snippetText = (r.snippet ?? "").slice(0, 1200);
       const cand: LabV2Candidate = {
         id,
         url: r.url,
         title: r.title,
-        snippet: wrapUntrusted(r.snippet ?? "", r.url).slice(0, 800),
-        rawSnippet: r.snippet ?? "",
+        // Canonical short text only — wrap at LLM entry, never store sliced wraps.
+        snippet: snippetText,
+        rawSnippet: snippetText,
         publisher: r.publisher ?? "unknown",
         publishedAt: r.publishedAt,
         sourceClass: classifyFromUrl(r.url),
@@ -726,6 +739,13 @@ export class LabV2ToolHost {
     if (shortlist.some((c) => !intaken.has(c.id))) {
       this.state.candidateReviewSatisfied = false;
     }
+
+    this.state.queryHistory.push({
+      id: query.id,
+      text: query.text,
+      objective: String(query.objective ?? "development"),
+      resultCount: shortlist.length,
+    });
 
     const result = ToolResultBaseSchema.parse({
       ok: shortlist.length > 0,
@@ -790,12 +810,13 @@ export class LabV2ToolHost {
       }
       const doc = candidateToPrimaryDocument(c);
       const id = `cand:${contentHash([c.url]).slice(0, 12)}`;
+      const snippetText = (c.snippet ?? "").slice(0, 1200);
       this.state.candidates.set(id, {
         id,
         url: c.url,
         title: c.title,
-        snippet: wrapUntrusted(c.snippet ?? "", c.url).slice(0, 800),
-        rawSnippet: c.snippet ?? "",
+        snippet: snippetText,
+        rawSnippet: snippetText,
         publisher: c.publisher,
         publishedAt: c.publishedAt,
         sourceClass: "primary",
@@ -878,9 +899,12 @@ export class LabV2ToolHost {
       )?.extractedBody;
     if (priorByUrl || cachedBody) {
       if (cachedBody && !existing.extractedBody) {
-        existing.extractedBody = cachedBody;
+        existing.extractedBody = unwrapCanonicalSourceText(cachedBody);
         existing.extractUrlKey = urlKey;
+      } else if (existing.extractedBody) {
+        existing.extractedBody = unwrapCanonicalSourceText(existing.extractedBody);
       }
+      const canonical = existing.extractedBody ?? "";
       const result = ToolResultBaseSchema.parse({
         ok: true,
         warnings: ["extract_cache_hit"],
@@ -890,7 +914,7 @@ export class LabV2ToolHost {
           url: args.url,
           urlKey,
           extractCacheHit: true,
-          chars: (existing.extractedBody ?? cachedBody ?? "").length,
+          chars: canonical.length,
           extractCostUsd: this.state.costs.extractCostUsd,
         },
       });
@@ -903,11 +927,14 @@ export class LabV2ToolHost {
         summary: `cache_hit url=${args.url.slice(0, 56)}`,
         diagnostics: result.diagnostics,
       });
+      const directorExcerptCanonical = canonical.slice(0, 600);
       return {
         ...result,
         data: {
           url: args.url,
-          excerpt: (existing.extractedBody ?? "").slice(0, 600),
+          excerpt: directorExcerptCanonical
+            ? wrapUntrusted(directorExcerptCanonical, args.url)
+            : "",
           extractCacheHit: true,
         },
       };
@@ -949,11 +976,21 @@ export class LabV2ToolHost {
 
     const permission: RetrievalPermission =
       existing.sourceClass === "primary" ? "full" : "extended_excerpt";
+    const questionTexts = (args.questionIds ?? [])
+      .map((qid) => this.state.ledger.questions.find((q) => q.id === qid)?.text)
+      .filter((t): t is string => Boolean(t && t.trim()));
+    const queryTexts = [
+      ...questionTexts,
+      this.state.title,
+      this.state.summary,
+      ...this.state.topics,
+    ];
     const extracted = await this.extractAdapter.extract({
       url: args.url,
       maxChars: args.maxChars,
       retrievalPermission: permission,
       allowPaid: this.opts.allowPaidExtract === true,
+      queryTexts,
     });
     warnings.push(...extracted.warnings);
 
@@ -967,7 +1004,12 @@ export class LabV2ToolHost {
       actualCost = 0;
     }
 
-    body = body.slice(0, args.maxChars);
+    // Canonical bounded passage — never store sliced security wrappers.
+    // Adapters already relevance-select; re-apply as a host invariant.
+    body = selectRelevantPassage(body, {
+      maxChars: args.maxChars,
+      queryTexts,
+    });
     const bodyHash = body.trim()
       ? contentHash([body.trim()]).slice(0, 24)
       : "";
@@ -985,10 +1027,7 @@ export class LabV2ToolHost {
     }
 
     if (body.trim()) {
-      existing.extractedBody = (extracted.wrappedBody || wrapUntrusted(body, args.url)).slice(
-        0,
-        args.maxChars,
-      );
+      existing.extractedBody = body;
       existing.rawSnippet = body;
       existing.extractUrlKey = urlKey;
       existing.extractContentHash = bodyHash || undefined;
@@ -1037,11 +1076,16 @@ export class LabV2ToolHost {
       summary: `url=${args.url.slice(0, 64)} chars=${body.length}`,
       diagnostics: result.diagnostics,
     });
+    // Wrap a short canonical window for director re-entry; never slice the wrap.
+    const directorExcerptCanonical = (existing.extractedBody ?? "").slice(0, 600);
+    const directorExcerpt = directorExcerptCanonical
+      ? wrapUntrusted(directorExcerptCanonical, args.url)
+      : "";
     return {
       ...result,
       data: {
         url: args.url,
-        excerpt: existing.extractedBody?.slice(0, 600),
+        excerpt: directorExcerpt,
         extractCacheHit: false,
       },
     };
@@ -1096,14 +1140,23 @@ export class LabV2ToolHost {
 
     const excerpts = selected.map((s) => {
       const cand = this.state.candidates.get(s.id)!;
-      const text = (cand.extractedBody || cand.rawSnippet || cand.snippet).slice(
-        0,
-        1200,
+      const raw = unwrapCanonicalSourceText(
+        cand.extractedBody || cand.rawSnippet || cand.snippet || "",
       );
+      const text = selectRelevantPassage(raw, {
+        maxChars: 1200,
+        queryTexts: [
+          ...questionTexts,
+          this.state.title,
+          this.state.summary,
+          ...this.state.topics,
+        ],
+      });
       return EvidenceExcerptSchema.parse({
         id: `ex:${cand.id}`,
         sourceDocumentId: cand.id,
         text: text || "(empty)",
+        // Provenance signal: snippet intake is never citation-eligible upstream.
         location: cand.extractedBody ? "extracted_body" : "snippet",
         retrievedAt: cand.retrievedAt || now,
       });
@@ -1586,6 +1639,7 @@ export type LabV2HostStateSnapshot = {
   toolTrace: LabV2ToolTraceEntry[];
   costs: LabV2StoryCostBreakdown;
   queriesExecuted: number;
+  queryHistory?: LabV2HostState["queryHistory"];
   extractsExecuted: number;
   toolCalls: number;
   startedAtMs: number;
@@ -1617,6 +1671,7 @@ export function serializeHostState(state: LabV2HostState): LabV2HostStateSnapsho
     toolTrace: structuredClone(state.toolTrace),
     costs: { ...state.costs },
     queriesExecuted: state.queriesExecuted,
+    queryHistory: state.queryHistory.map((q) => ({ ...q })),
     extractsExecuted: state.extractsExecuted,
     toolCalls: state.toolCalls,
     startedAtMs: state.startedAtMs,
@@ -1663,6 +1718,7 @@ export function restoreHostState(
     toolTrace: structuredClone(snapshot.toolTrace),
     costs: { ...snapshot.costs },
     queriesExecuted: snapshot.queriesExecuted,
+    queryHistory: (snapshot.queryHistory ?? []).map((q) => ({ ...q })),
     extractsExecuted: snapshot.extractsExecuted,
     toolCalls: snapshot.toolCalls,
     startedAtMs: snapshot.startedAtMs,
